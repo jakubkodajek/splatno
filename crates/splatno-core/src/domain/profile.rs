@@ -4,8 +4,10 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::address::Address;
+use crate::domain::bank::{self, AccountCheck};
 use crate::domain::numbering::NumberPattern;
 use crate::domain::tax_ids::{self, IcoCheck};
+use crate::domain::text;
 use crate::domain::vat::VatMode;
 use crate::error::{Issue, IssueCode};
 use crate::money::Currency;
@@ -71,6 +73,42 @@ impl Profile {
     /// Format checks run on save.
     pub fn validate(&self) -> Vec<Issue> {
         let mut issues = Vec::new();
+        check_texts(
+            &mut issues,
+            &[
+                (&self.name, "profile.name", text::MAX_NAME_CHARS),
+                (
+                    &self.address.street,
+                    "profile.address.street",
+                    text::MAX_NAME_CHARS,
+                ),
+                (
+                    &self.address.city,
+                    "profile.address.city",
+                    text::MAX_NAME_CHARS,
+                ),
+                (
+                    &self.address.postal_code,
+                    "profile.address.postal_code",
+                    text::MAX_NAME_CHARS,
+                ),
+                (
+                    &self.registration_note,
+                    "profile.registration_note",
+                    text::MAX_SHORT_CHARS,
+                ),
+                (
+                    self.email.as_deref().unwrap_or(""),
+                    "profile.email",
+                    text::MAX_SHORT_CHARS,
+                ),
+                (
+                    self.phone.as_deref().unwrap_or(""),
+                    "profile.phone",
+                    text::MAX_SHORT_CHARS,
+                ),
+            ],
+        );
         check_ico_field(self.ico.as_deref(), "profile.ico", &mut issues);
         check_dic_field(self.dic.as_deref(), "profile.dic", &mut issues);
         check_email_field(self.email.as_deref(), "profile.email", &mut issues);
@@ -138,15 +176,27 @@ impl NewBankAccount {
         self
     }
 
-    /// Format checks only. The account-number checksum and IBAN derivation
-    /// belong to the QR Platba work, which needs them anyway.
+    /// Checks the account number and IBAN with their checksums, and that a
+    /// Czech IBAN points to the same account and bank code.
     pub fn validate(&self) -> Vec<Issue> {
         let mut issues = Vec::new();
-        if !is_valid_account_number(&self.account_number) {
-            issues.push(Issue::new(
-                IssueCode::InvalidFormat,
-                "bank_account.account_number",
-            ));
+        if let Some(code) = text::check(&self.label, text::MAX_NAME_CHARS, false) {
+            issues.push(Issue::new(code, "bank_account.label"));
+        }
+        match bank::check_czech_account(&self.account_number) {
+            AccountCheck::Valid => {}
+            AccountCheck::BadFormat => {
+                issues.push(Issue::new(
+                    IssueCode::InvalidFormat,
+                    "bank_account.account_number",
+                ));
+            }
+            AccountCheck::BadChecksum => {
+                issues.push(Issue::new(
+                    IssueCode::InvalidChecksum,
+                    "bank_account.account_number",
+                ));
+            }
         }
         if self.bank_code.len() != 4 || !self.bank_code.chars().all(|c| c.is_ascii_digit()) {
             issues.push(Issue::new(
@@ -155,26 +205,23 @@ impl NewBankAccount {
             ));
         }
         if let Some(iban) = &self.iban {
-            let ok = (15..=34).contains(&iban.len())
-                && iban.chars().all(|c| c.is_ascii_alphanumeric())
-                && iban.chars().take(2).all(|c| c.is_ascii_uppercase());
-            if !ok {
-                issues.push(Issue::new(IssueCode::InvalidFormat, "bank_account.iban"));
+            match bank::check_iban(iban) {
+                AccountCheck::Valid => {
+                    let expected = bank::czech_iban(&self.account_number, &self.bank_code);
+                    if iban.starts_with("CZ") && expected.is_some_and(|e| &e != iban) {
+                        issues.push(Issue::new(IssueCode::InvalidFormat, "bank_account.iban"));
+                    }
+                }
+                AccountCheck::BadFormat => {
+                    issues.push(Issue::new(IssueCode::InvalidFormat, "bank_account.iban"));
+                }
+                AccountCheck::BadChecksum => {
+                    issues.push(Issue::new(IssueCode::InvalidChecksum, "bank_account.iban"));
+                }
             }
         }
         issues
     }
-}
-
-/// `[prefix-]number` where prefix has up to 6 digits and number 2 to 10.
-fn is_valid_account_number(value: &str) -> bool {
-    let all_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-    let (prefix, number) = match value.split_once('-') {
-        Some((prefix, number)) => (Some(prefix), number),
-        None => (None, value),
-    };
-    let prefix_ok = prefix.is_none_or(|p| all_digits(p) && p.len() <= 6);
-    prefix_ok && all_digits(number) && (2..=10).contains(&number.len())
 }
 
 // --- small helpers shared with contacts ------------------------------------
@@ -187,6 +234,15 @@ pub(crate) fn normalize_id(value: Option<String>) -> Option<String> {
     value
         .map(|v| tax_ids::normalize(&v))
         .filter(|v| !v.is_empty())
+}
+
+/// Runs [`text::check`] on single-line fields: `(value, field, max_chars)`.
+pub(crate) fn check_texts(issues: &mut Vec<Issue>, fields: &[(&str, &'static str, usize)]) {
+    for (value, field, max_chars) in fields {
+        if let Some(code) = text::check(value, *max_chars, false) {
+            issues.push(Issue::new(code, field));
+        }
+    }
 }
 
 pub(crate) fn check_ico_field(ico: Option<&str>, field: &'static str, issues: &mut Vec<Issue>) {
@@ -218,16 +274,6 @@ pub(crate) fn check_email_field(email: Option<&str>, field: &'static str, issues
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn account_number_format() {
-        assert!(is_valid_account_number("2000145399"));
-        assert!(is_valid_account_number("19-2000145399"));
-        assert!(!is_valid_account_number("1234567-2000145399"));
-        assert!(!is_valid_account_number("-2000145399"));
-        assert!(!is_valid_account_number("1"));
-        assert!(!is_valid_account_number("12345678901"));
-    }
 
     #[test]
     fn profile_validation_reports_each_bad_field() {

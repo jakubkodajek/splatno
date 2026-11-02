@@ -8,6 +8,7 @@ edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/jakubkodajek/Splatno"
+publish = false
 
 [workspace.dependencies]
 splatno-core = { path = "crates/splatno-core" }

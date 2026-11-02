@@ -157,6 +157,9 @@ CREATE TABLE pending_actions (
     payload         TEXT NOT NULL DEFAULT '{}',
     -- invoices.revision at the time of the request.
     draft_revision  INTEGER NOT NULL,
+    -- SHA-256 of everything the issued invoice would print (draft, lines,
+    -- customer, supplier, bank account, VAT mode), see service/approvals.rs.
+    draft_sha256    TEXT    NOT NULL,
     requested_by    TEXT NOT NULL CHECK (requested_by IN ('gui', 'mcp', 'cli')),
     created_at      TEXT NOT NULL,
     state           TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'rejected')),
