@@ -324,3 +324,27 @@ fn failing_template_is_reported_and_retried() {
         "not advanced"
     );
 }
+
+#[test]
+fn find_invoice_by_number_or_id() {
+    let (mut db, customer) = ready_db();
+    let draft = common::demo_draft(&mut db, Actor::Gui, &customer);
+    let issued =
+        service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
+    let number = issued.number.clone().expect("number");
+    assert_eq!(
+        service::invoices::find(&db, &number).expect("by number").id,
+        issued.id
+    );
+    assert_eq!(
+        service::invoices::find(&db, &issued.id.to_string())
+            .expect("by id")
+            .id,
+        issued.id
+    );
+    assert!(matches!(
+        service::invoices::find(&db, "nope"),
+        Err(Error::NotFound { .. })
+    ));
+    assert_eq!(recurring::list_templates(&db).expect("list").len(), 0);
+}

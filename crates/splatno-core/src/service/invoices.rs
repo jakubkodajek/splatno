@@ -238,6 +238,17 @@ pub fn mark_paid(db: &mut Database, actor: Actor, id: Uuid, paid_on: NaiveDate) 
     })
 }
 
+/// Finds an invoice by its id or, failing that, by its number (as typed by a
+/// user: `20260001` or a UUID).
+pub fn find(db: &Database, reference: &str) -> Result<Invoice> {
+    let reference = reference.trim();
+    let found = match reference.parse::<Uuid>() {
+        Ok(id) => db::invoices::get(db.conn(), id)?,
+        Err(_) => db::invoices::get_by_number(db.conn(), reference)?,
+    };
+    found.ok_or_else(|| Error::not_found("invoice", reference))
+}
+
 // --- helpers shared with issuing --------------------------------------------
 
 /// Loads an invoice and fails unless it is a draft.

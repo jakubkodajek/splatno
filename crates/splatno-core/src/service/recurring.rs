@@ -160,6 +160,11 @@ pub fn delete_template(db: &mut Database, actor: Actor, id: i64) -> Result<()> {
     })
 }
 
+/// All templates with their lines, by name.
+pub fn list_templates(db: &Database) -> Result<Vec<RecurringTemplate>> {
+    db::recurring::list(db.conn())
+}
+
 /// What one [`run_due`] call did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct RunReport {

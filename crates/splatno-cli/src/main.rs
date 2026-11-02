@@ -179,7 +179,7 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
 fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate) -> Result<()> {
     match command {
         RecurringCommand::List => {
-            let templates = splatno_core::db::recurring::list(db.conn())?;
+            let templates = recurring::list_templates(db)?;
             if templates.is_empty() {
                 out(format_args!("no recurring templates"));
             }
@@ -192,14 +192,7 @@ fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate)
             name,
             schedule,
         } => {
-            let conn = db.conn();
-            let found = match invoice.parse() {
-                Ok(id) => splatno_core::db::invoices::get(conn, id)?,
-                Err(_) => splatno_core::db::invoices::get_by_number(conn, &invoice)?,
-            };
-            let Some(found) = found else {
-                bail!("invoice {invoice} not found");
-            };
+            let found = splatno_core::service::invoices::find(db, &invoice)?;
             let schedule = Schedule {
                 day_of_month: schedule.day,
                 interval_months: schedule.every,
