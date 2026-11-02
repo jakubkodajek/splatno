@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::address::Address;
+use crate::domain::bank::{self, CzechAccount};
 use crate::domain::numbering::NumberPattern;
 use crate::domain::tax_ids::{self, IcoCheck};
 use crate::domain::vat::VatMode;
@@ -138,15 +139,20 @@ impl NewBankAccount {
         self
     }
 
-    /// Format checks only. The account-number checksum and IBAN derivation
-    /// belong to the QR Platba work, which needs them anyway.
+    /// Checks the account number (shape and ČNB mod-11 checksum), the bank
+    /// code and, when given, the IBAN (ISO 13616 checksum).
     pub fn validate(&self) -> Vec<Issue> {
         let mut issues = Vec::new();
-        if !is_valid_account_number(&self.account_number) {
-            issues.push(Issue::new(
+        match CzechAccount::parse(&self.account_number) {
+            None => issues.push(Issue::new(
                 IssueCode::InvalidFormat,
                 "bank_account.account_number",
-            ));
+            )),
+            Some(account) if !account.has_valid_checksum() => issues.push(Issue::new(
+                IssueCode::InvalidChecksum,
+                "bank_account.account_number",
+            )),
+            Some(_) => {}
         }
         if self.bank_code.len() != 4 || !self.bank_code.chars().all(|c| c.is_ascii_digit()) {
             issues.push(Issue::new(
@@ -154,27 +160,13 @@ impl NewBankAccount {
                 "bank_account.bank_code",
             ));
         }
-        if let Some(iban) = &self.iban {
-            let ok = (15..=34).contains(&iban.len())
-                && iban.chars().all(|c| c.is_ascii_alphanumeric())
-                && iban.chars().take(2).all(|c| c.is_ascii_uppercase());
-            if !ok {
-                issues.push(Issue::new(IssueCode::InvalidFormat, "bank_account.iban"));
-            }
+        if let Some(iban) = &self.iban
+            && !bank::is_valid_iban(iban)
+        {
+            issues.push(Issue::new(IssueCode::InvalidChecksum, "bank_account.iban"));
         }
         issues
     }
-}
-
-/// `[prefix-]number` where prefix has up to 6 digits and number 2 to 10.
-fn is_valid_account_number(value: &str) -> bool {
-    let all_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-    let (prefix, number) = match value.split_once('-') {
-        Some((prefix, number)) => (Some(prefix), number),
-        None => (None, value),
-    };
-    let prefix_ok = prefix.is_none_or(|p| all_digits(p) && p.len() <= 6);
-    prefix_ok && all_digits(number) && (2..=10).contains(&number.len())
 }
 
 // --- small helpers shared with contacts ------------------------------------
@@ -220,13 +212,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn account_number_format() {
-        assert!(is_valid_account_number("2000145399"));
-        assert!(is_valid_account_number("19-2000145399"));
-        assert!(!is_valid_account_number("1234567-2000145399"));
-        assert!(!is_valid_account_number("-2000145399"));
-        assert!(!is_valid_account_number("1"));
-        assert!(!is_valid_account_number("12345678901"));
+    fn bank_account_validation() {
+        let account = |number: &str, iban: Option<&str>| NewBankAccount {
+            label: String::new(),
+            account_number: number.into(),
+            bank_code: "0800".into(),
+            iban: iban.map(Into::into),
+            currency: Currency::Czk,
+            is_default: true,
+        };
+        let codes = |a: NewBankAccount| {
+            a.validate()
+                .into_iter()
+                .map(|i| (i.code, i.field))
+                .collect::<Vec<_>>()
+        };
+        assert!(codes(account("19-2000145399", Some("CZ6508000000192000145399"))).is_empty());
+        assert_eq!(
+            codes(account("2000000001", None)),
+            vec![(IssueCode::InvalidChecksum, "bank_account.account_number")]
+        );
+        assert_eq!(
+            codes(account("1234567-2000145399", None)),
+            vec![(IssueCode::InvalidFormat, "bank_account.account_number")]
+        );
+        assert_eq!(
+            codes(account("19-2000145399", Some("CZ6608000000192000145399"))),
+            vec![(IssueCode::InvalidChecksum, "bank_account.iban")]
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Shared fixtures. All data is a generated demo profile: the IČO values pass
-//! the checksum but are made up, and the account numbers are fictional.
+//! the checksum but are made up, and the account number passes the ČNB checksum but is fictional.
 
 #![allow(dead_code)] // each test binary uses a different subset
 
@@ -48,7 +48,7 @@ pub fn demo_profile() -> Profile {
 pub fn demo_account() -> NewBankAccount {
     NewBankAccount {
         label: "Main".into(),
-        account_number: "2000000001".into(),
+        account_number: "1000000005".into(),
         bank_code: "2010".into(),
         iban: None,
         currency: Currency::Czk,

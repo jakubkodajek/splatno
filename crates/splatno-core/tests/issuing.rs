@@ -69,7 +69,7 @@ fn issues_non_payer_invoice() {
     let supplier = invoice.supplier.as_ref().expect("supplier snapshot");
     assert_eq!(supplier.vat_mode, VatMode::NonPayer);
     assert_eq!(supplier.dic, None, "non-payer never prints DIČ");
-    assert_eq!(supplier.bank_account.account_number, "2000000001");
+    assert_eq!(supplier.bank_account.account_number, "1000000005");
     assert_eq!(
         invoice.customer.as_ref().map(|c| c.name.as_str()),
         Some("Odběratel s.r.o.")
