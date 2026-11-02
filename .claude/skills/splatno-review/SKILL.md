@@ -13,7 +13,8 @@ before reporting it, and say when something is a guess.
 
 ## Architecture and code quality
 
-- **Layers.** Front ends call `service` (writes) and `db` (reads) only.
+- **Layers.** Front ends call `service` (and backup/export) only, never
+  `db`.
   No SQL outside `db/`, no business rule in the CLI, the Tauri commands or
   TypeScript. `domain` and `money` have no I/O and no clock.
 - **One write, one transaction, one audit entry.** Every new write is a

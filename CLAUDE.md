@@ -34,8 +34,8 @@ later decisions.
   both together.
 - `splatno-core`: domain, money, validation, numbering, SQLite through
   `rusqlite` (bundled), use cases. No UI, no async runtime.
-- `splatno-cli`: the `splatno` binary (`init`, `info`; later `run-due`,
-  `backup`, `export`). Stdout carries only command output; diagnostics go to
+- `splatno-cli`: the `splatno` binary (`splatno --help` lists its
+  subcommands). Stdout carries only command output; diagnostics go to
   stderr, so a future `mcp` subcommand can own stdout.
 - `apps/splatno-desktop`: Tauri 2 app. Its Rust commands call
   `splatno_core::service` with `Actor::Gui`; the TypeScript frontend only
@@ -94,7 +94,9 @@ The architecture, its invariants and where to change what:
   See the `splatno-legal-rules` skill before touching validation, numbering,
   dates, QR Platba or the PDF text.
 - **Layers call downwards only:** front ends → `service` → `db` →
-  `domain`/`money`. Front ends never write SQL. Totals and rounding are
+  `domain`/`money`. Front ends (desktop app, CLI) call `service` (and the
+  backup/export modules) only, never `db` and never SQL; a read a front end
+  needs is a small service function. Totals and rounding are
   computed only in core.
 - **Every write is a service function:** one `BEGIN IMMEDIATE` transaction
   that validates, changes the data and writes the audit log.

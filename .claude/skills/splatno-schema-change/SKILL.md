@@ -16,8 +16,9 @@ editing the file in an outside SQLite tool.
   `crates/splatno-core/src/db/migrations/NNNN_short_name.sql`, appended to
   `MIGRATIONS` in `db/migrations.rs`. A migration that is on `main` never
   changes, because databases that already ran it would not run it again.
-  `PRAGMA user_version` counts applied migrations; `LATEST_VERSION`
-  follows from the list.
+  `PRAGMA user_version` holds the schema version; follow the scheme and
+  the test described in `db/migrations.rs` for how a file gets its version
+  (it is changing from list position to explicit version numbers).
 - **Coordinate numbers.** Parallel branches may each want the next
   number. Check open pull requests for migrations before picking one, and
   say in the PR which number you took.

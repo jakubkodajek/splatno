@@ -72,7 +72,7 @@ transaction and refuses a draft that changed since the request
 | `crates/splatno-core/src/money.rs` | `Amount` (i64 minor units), `Currency`, the one rounding rule | Multiply through `Decimal`, round here only. |
 | `crates/splatno-core/src/domain/` | plain types and rules | No I/O. `text_enum!` (in `macros.rs`) for enums stored as text. |
 | `crates/splatno-core/src/db/` | SQL per table group, `Database`, migrations | `migrations/NNNN_name.sql`, listed in `MIGRATIONS`. |
-| `crates/splatno-core/src/service/` | use cases, actor checks, audit | The only API front ends write through. |
+| `crates/splatno-core/src/service/` | use cases, actor checks, audit | The only API front ends call. |
 | `crates/splatno-core/src/error.rs` | `Error` with `code()`, `Issue { code, field, line }`, `IssueCode` | Codes are a contract with the GUI. |
 | `crates/splatno-core/src/paths.rs` | default data directory and database path | Per-user local data dir on each OS. |
 | `crates/splatno-core/tests/` | integration tests on real SQLite files | `common/mod.rs` builds a demo profile and contact. |
@@ -104,7 +104,8 @@ transaction and refuses a draft that changed since the request
    from lines in core, never taken from a front end.
 8. **No sentences from core.** Errors are stable codes and field paths; the
    GUI words them in Czech and English.
-9. **Schema is versioned.** `PRAGMA user_version` counts applied migrations;
+9. **Schema is versioned.** `PRAGMA user_version` holds the schema version
+   (see `db/migrations.rs` for how migrations map to versions);
    a file from a newer build is refused (`SchemaTooNew`); shipped
    migrations never change.
 10. **No real personal or bank data** in code, tests, fixtures or docs.

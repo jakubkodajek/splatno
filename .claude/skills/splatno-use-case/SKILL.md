@@ -42,8 +42,8 @@ Each step below is needed.
    Never put a user-facing sentence in core; a new code needs Czech and
    English wording in the desktop app's message catalog. A new
    `Error::Conflict` code is a `&'static str` in snake_case.
-5. **Reads** that front ends need go through `db` functions or a small
-   service read; they do not need an audit entry.
+5. **Reads** that front ends need are small service functions over `db`;
+   front ends never call `db` directly. Reads need no audit entry.
 6. **Tests.** Unit tests for the domain rule next to the code. An
    integration test in `crates/splatno-core/tests/` against a real file
    (`common/mod.rs` has the demo profile and contact): the happy path, the
