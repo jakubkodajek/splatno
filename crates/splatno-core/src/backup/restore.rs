@@ -2,8 +2,11 @@
 //!
 //! Steps:
 //!
-//! 1. Verify the snapshot's database (hash, integrity, documents). File
-//!    copies in `documents/` do not matter here: the database holds them.
+//! 1. Verify the snapshot's database (hash, integrity, schema, documents),
+//!    then copy it to a private file next to the live database and verify
+//!    that copy again, so what is restored is exactly what was checked.
+//!    File copies in `documents/` do not matter here: the database holds
+//!    them.
 //! 2. Open the live database (it is created if missing). If it already has
 //!    data, refuse unless `replace_existing` is set.
 //! 3. Write a safety copy of the current data next to it
@@ -59,6 +62,15 @@ pub fn restore_snapshot(
     // verify_snapshot checked that this is a safe relative path.
     let snapshot_db = snapshot_dir.join(&manifest.database.file);
 
+    // Work on a private copy, checked again, so the file restored is exactly
+    // the file verified even if the backup folder changes meanwhile.
+    let staging = Staging::copy_from(&snapshot_db, db_path, now)?;
+    let mut problems = Vec::new();
+    verify::check_database_file(&staging.path, &manifest, &mut problems)?;
+    if !problems.is_empty() {
+        return Err(Error::BackupInvalid(problems));
+    }
+
     let mut live = Database::open(db_path)?;
     let safety_copy = if has_data(&live)? {
         if !replace_existing {
@@ -71,10 +83,11 @@ pub fn restore_snapshot(
 
     live.conn_mut().restore(
         MAIN_DB,
-        &snapshot_db,
+        &staging.path,
         None::<fn(rusqlite::backup::Progress)>,
     )?;
     drop(live);
+    drop(staging);
 
     let mut restored = Database::open(db_path)?;
     let schema_version = restored.schema_version()?;
@@ -99,6 +112,40 @@ pub fn restore_snapshot(
         issued_invoices: manifest.issued_invoices.len(),
         schema_version,
     })
+}
+
+/// A private copy of the snapshot database next to the live one, removed
+/// when dropped.
+struct Staging {
+    path: PathBuf,
+}
+
+impl Staging {
+    fn copy_from(snapshot_db: &Path, db_path: &Path, now: DateTime<Utc>) -> Result<Staging> {
+        if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            db::create_private_dir(parent)?;
+        }
+        let mut name = db_path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".restoring-{}", snapshot_name(now)));
+        let path = db_path.with_file_name(name);
+        let _ = std::fs::remove_file(&path);
+        let mut source = std::fs::File::open(snapshot_db)?;
+        let staging = Staging { path };
+        db::create_private_file(&staging.path)?;
+        let mut target = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&staging.path)?;
+        std::io::copy(&mut source, &mut target)?;
+        target.sync_all()?;
+        Ok(staging)
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        // Best effort: a leftover copy holds the same data as the backup.
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// True if the database holds a profile, a contact or an invoice.

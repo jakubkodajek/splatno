@@ -19,7 +19,6 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::Utc;
 use clap::Args;
 use splatno_core::backup::{self, BackupProblem, DueBackup, SNAPSHOTS_DIR};
-use splatno_core::db;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::backup::BackupSettings;
 use splatno_core::{Database, export, service};
@@ -78,9 +77,9 @@ pub fn run(db_path: &Path, args: BackupArgs) -> Result<()> {
     }
     let mut db = open(db_path)?;
     if let Some(dir) = &args.set_dir {
-        return set_dir(&mut db, dir, &args);
+        return set_dir(&mut db, db_path, dir, &args);
     }
-    let settings = db::backup_settings::get(db.conn())?;
+    let settings = service::settings::backup_settings(&db)?;
     let root = backup_root(args.to.as_deref(), &settings)?;
     if args.list {
         list(&root)
@@ -106,6 +105,9 @@ fn back_up(db: &Database, root: &Path, settings: &BackupSettings) -> Result<()> 
     let outcome = backup::run_backup(db, ACTOR, root, settings, Utc::now())
         .with_context(|| format!("backup to {} failed", root.display()))?;
     let s = &outcome.snapshot;
+    if s.same_volume {
+        warn_same_volume();
+    }
     println!("snapshot: {}", s.snapshot.path.display());
     println!(
         "issued invoices: {}, documents: {} ({} new), database: {} bytes",
@@ -174,7 +176,7 @@ fn restore(db_path: &Path, args: &BackupArgs) -> Result<()> {
     // A configured folder is only needed to resolve a bare snapshot name, and
     // reading it must not create a database at the target path.
     let configured = if db_path.exists() {
-        db::backup_settings::get(open(db_path)?.conn())?.target_dir
+        service::settings::backup_settings(&open(db_path)?)?.target_dir
     } else {
         None
     };
@@ -200,10 +202,19 @@ fn restore(db_path: &Path, args: &BackupArgs) -> Result<()> {
     Ok(())
 }
 
-fn set_dir(db: &mut Database, dir: &Path, args: &BackupArgs) -> Result<()> {
+fn set_dir(db: &mut Database, db_path: &Path, dir: &Path, args: &BackupArgs) -> Result<()> {
     ensure!(dir.is_dir(), "{} is not an existing folder", dir.display());
     let dir = std::path::absolute(dir)?;
-    let current = db::backup_settings::get(db.conn())?;
+    let placement = backup::check_target(&dir, db_path).map_err(|error| match error.code() {
+        "backup_inside_data_dir" => {
+            anyhow!("the backup folder must not be inside the database folder")
+        }
+        _ => anyhow::Error::new(error),
+    })?;
+    if placement.same_volume {
+        warn_same_volume();
+    }
+    let current = service::settings::backup_settings(db)?;
     let settings = BackupSettings {
         target_dir: Some(dir),
         keep_daily: args.keep_daily.unwrap_or(current.keep_daily),
@@ -270,6 +281,13 @@ pub fn run_due_step(db: &Database) -> Result<()> {
             )
         }
     }
+}
+
+fn warn_same_volume() {
+    eprintln!(
+        "warning: the backup folder is on the same disk as the database; \
+         it will not survive a disk failure. Prefer an external disk or a synced folder."
+    );
 }
 
 fn print_problems(problems: &[BackupProblem]) {

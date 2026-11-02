@@ -317,3 +317,55 @@ fn prune_applies_retention_and_never_touches_documents() {
             .exists()
     );
 }
+
+/// Security review finding: a snapshot rewritten together with its manifest
+/// must not bring back a database without its integrity triggers.
+#[test]
+fn restore_refuses_a_snapshot_with_a_changed_schema() {
+    let f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    let snapshot_db = report.snapshot.path.join(SNAPSHOT_DB_FILE);
+    {
+        let conn = rusqlite::Connection::open(&snapshot_db).expect("open");
+        conn.execute_batch(
+            "DROP TRIGGER invoices_freeze_issued;
+             DROP TRIGGER audit_log_no_delete;
+             DELETE FROM audit_log;",
+        )
+        .expect("tamper");
+    }
+    let mut manifest = Manifest::read(&report.snapshot.path).expect("manifest");
+    let (sha256, bytes) = files::sha256_file(&snapshot_db).expect("hash");
+    manifest.database.sha256 = sha256;
+    manifest.database.bytes = bytes;
+    manifest.write(&report.snapshot.path).expect("write");
+
+    let verify = backup::verify_snapshot(&report.snapshot.path).expect("verify");
+    assert_eq!(verify.database_problems[0].code, "schema_mismatch");
+    assert!(
+        verify.database_problems[0]
+            .subject
+            .contains("trigger invoices_freeze_issued"),
+        "{verify:?}"
+    );
+
+    let fresh = f.backups.join("victim").join("splatno.db");
+    let err = backup::restore_snapshot(&fresh, &report.snapshot.path, Actor::Cli, false, now())
+        .expect_err("tampered");
+    let Error::BackupInvalid(problems) = err else {
+        panic!("expected backup_invalid");
+    };
+    assert_eq!(problems[0].code, "schema_mismatch");
+    assert!(!fresh.exists());
+}
+
+#[test]
+fn backup_folder_inside_the_data_folder_is_refused() {
+    let f = fixture();
+    let inside = f.db_path.parent().expect("data dir").join("backups");
+    std::fs::create_dir(&inside).expect("dir");
+    let err = backup::create_snapshot(&f.db, &inside, now()).expect_err("inside");
+    assert_eq!(err.code(), "backup_inside_data_dir");
+    let placement = backup::check_target(&f.backups, &f.db_path).expect("outside");
+    assert!(placement.same_volume, "temp folders share the volume");
+}

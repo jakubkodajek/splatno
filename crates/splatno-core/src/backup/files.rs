@@ -47,6 +47,13 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(".tmp");
     let tmp = path.with_file_name(tmp_name);
+    // A leftover from a crash. Removing it (a symlink is removed, not
+    // followed) lets `create_new` below guarantee a fresh private file.
+    match std::fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
     {
         let mut file = create_private_file(&tmp)?;
         file.write_all(bytes)?;
@@ -57,11 +64,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Creates (or truncates) a file that only the owner can read on Unix. On
-/// Windows files inherit the folder's ACL.
+/// Creates a new file that only the owner can read on Unix; fails if the
+/// path exists (`O_EXCL`, which also refuses a symlink). On Windows files
+/// inherit the folder's ACL.
 fn create_private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -123,6 +131,31 @@ mod tests {
         assert!(!is_safe_relative(Path::new("documents/../../x")));
         assert!(!is_safe_relative(Path::new("/etc/passwd")));
         assert!(!is_safe_relative(Path::new("")));
+    }
+
+    #[test]
+    fn atomic_write_replaces_a_planted_temp_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("doc.pdf");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, b"keep").expect("write");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&elsewhere, dir.path().join("doc.pdf.tmp")).expect("symlink");
+        #[cfg(not(unix))]
+        std::fs::write(dir.path().join("doc.pdf.tmp"), b"stale").expect("write");
+
+        write_atomic(&target, b"new").expect("write");
+        assert_eq!(std::fs::read(&target).expect("read"), b"new");
+        assert_eq!(std::fs::read(&elsewhere).expect("read"), b"keep");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&target)
+                .expect("meta")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[test]

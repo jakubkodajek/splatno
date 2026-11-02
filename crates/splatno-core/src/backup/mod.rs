@@ -106,6 +106,8 @@ pub struct SnapshotReport {
     /// Document files written to `documents/` by this run (the rest were
     /// already there with the same content).
     pub documents_written: usize,
+    /// The backup folder is on the same volume as the database.
+    pub same_volume: bool,
     /// Stored documents whose bytes no longer match their recorded hash.
     /// The snapshot is still written (it is the best copy there is), but the
     /// caller must tell the user.
@@ -202,6 +204,7 @@ pub fn create_snapshot(db: &Database, root: &Path, now: DateTime<Utc>) -> Result
     if !root.is_dir() {
         return Err(Error::Conflict("backup_folder_missing"));
     }
+    let placement = check_placement(db, root)?;
     let name = snapshot_name(now);
     let snapshots_dir = root.join(SNAPSHOTS_DIR);
     create_private_dir(&snapshots_dir)?;
@@ -234,6 +237,7 @@ pub fn create_snapshot(db: &Database, root: &Path, now: DateTime<Utc>) -> Result
     let mut documents_written = 0;
     let (schema_version, issued_invoices, documents) = {
         let snapshot = Connection::open(&db_file)?;
+        db::harden(&snapshot)?;
         // A self-contained single file: no -wal or -shm next to it, and it
         // can later be opened read-only.
         let _: String =
@@ -285,8 +289,53 @@ pub fn create_snapshot(db: &Database, root: &Path, now: DateTime<Utc>) -> Result
         issued_invoices: manifest.issued_invoices.len(),
         documents_total: manifest.documents.len(),
         documents_written,
+        same_volume: placement.same_volume,
         problems,
     })
+}
+
+/// Where a backup folder sits relative to the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Placement {
+    /// On the same disk or partition as the database: the backup does not
+    /// survive a disk failure. Front ends show a warning.
+    pub same_volume: bool,
+}
+
+/// Refuses a backup folder inside the database's own folder (it would be
+/// backed up into itself and lost with it) and tells whether it is on the
+/// same volume. `db_file` is the database file.
+pub fn check_target(root: &Path, db_file: &Path) -> Result<Placement> {
+    let root = std::fs::canonicalize(root)?;
+    let data_dir = std::fs::canonicalize(crate::paths::data_dir_of(db_file))?;
+    if root.starts_with(&data_dir) {
+        return Err(Error::Conflict("backup_inside_data_dir"));
+    }
+    Ok(Placement {
+        same_volume: same_volume(&root, &data_dir)?,
+    })
+}
+
+/// [`check_target`] for an open database; in-memory databases (tests) have
+/// no folder to compare with.
+fn check_placement(db: &Database, root: &Path) -> Result<Placement> {
+    match db.conn().path().filter(|p| !p.is_empty()) {
+        Some(file) => check_target(root, Path::new(file)),
+        None => Ok(Placement { same_volume: false }),
+    }
+}
+
+/// Device ids on Unix; the drive or share prefix elsewhere.
+fn same_volume(a: &Path, b: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(std::fs::metadata(a)?.dev() == std::fs::metadata(b)?.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(a.components().next() == b.components().next())
+    }
 }
 
 /// Copies one document into `root/documents/` unless an identical copy is

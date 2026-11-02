@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::manifest::{FORMAT_VERSION, Manifest};
 use super::{BackupProblem, SNAPSHOTS_DIR, files};
-use crate::db::migrations::LATEST_VERSION;
+use crate::db::migrations::{self, LATEST_VERSION};
 use crate::db::{self, Database};
 use crate::error::Result;
 
@@ -112,8 +112,18 @@ fn check_database(
         problems.push(BackupProblem::new("unsafe_path", &manifest.database.file));
         return Ok(());
     }
-    let path = snapshot_dir.join(file);
-    let (sha256, bytes) = match files::sha256_file(&path) {
+    check_database_file(&snapshot_dir.join(file), manifest, problems)
+}
+
+/// Checks one database file against `manifest`: hash and size, then
+/// [`check_database_contents`]. Restore runs this on its private copy of
+/// the snapshot, so the file cannot change between the check and the copy.
+pub(crate) fn check_database_file(
+    path: &Path,
+    manifest: &Manifest,
+    problems: &mut Vec<BackupProblem>,
+) -> Result<()> {
+    let (sha256, bytes) = match files::sha256_file(path) {
         Ok(hash) => hash,
         Err(error) => {
             problems.push(BackupProblem::new("database_missing", error.to_string()));
@@ -136,7 +146,7 @@ fn check_database(
     }
 
     // SQL errors here mean a damaged file; report them instead of failing.
-    if let Err(error) = check_database_contents(&path, manifest, problems) {
+    if let Err(error) = check_database_contents(path, manifest, problems) {
         problems.push(BackupProblem::new("database_unreadable", error.to_string()));
     }
     Ok(())
@@ -148,6 +158,7 @@ fn check_database_contents(
     problems: &mut Vec<BackupProblem>,
 ) -> Result<()> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db::harden(&conn)?;
     let integrity: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
     if integrity != "ok" {
         problems.push(BackupProblem::new("database_corrupt", integrity));
@@ -159,6 +170,29 @@ fn check_database_contents(
             "schema_version_mismatch",
             version.to_string(),
         ));
+    }
+    // The manifest hash only shows the file is not damaged: whoever can
+    // write the folder can also rewrite the manifest. So the schema itself
+    // must be exactly what this build creates for that version; a dropped
+    // integrity trigger or an added one would otherwise be restored as is.
+    if version > LATEST_VERSION {
+        problems.push(BackupProblem::new("schema_too_new", version.to_string()));
+        return Ok(());
+    }
+    let actual = migrations::schema_of(&conn)?;
+    let expected = migrations::expected_schema(version)?;
+    if actual != expected {
+        let differing = actual
+            .iter()
+            .filter(|o| !expected.contains(o))
+            .chain(expected.iter().filter(|o| !actual.contains(o)))
+            .map(|(kind, name, _, _)| format!("{kind} {name}"))
+            .collect::<BTreeSet<_>>();
+        problems.push(BackupProblem::new(
+            "schema_mismatch",
+            differing.into_iter().collect::<Vec<_>>().join(", "),
+        ));
+        return Ok(());
     }
 
     let in_db: BTreeSet<_> = db::invoices::issued_keys(&conn)?

@@ -6,6 +6,11 @@ use crate::domain::backup::BackupSettings;
 use crate::error::{Result, check};
 use crate::service::require_not_mcp;
 
+/// The current backup settings (defaults if never saved).
+pub fn backup_settings(db: &Database) -> Result<BackupSettings> {
+    db::backup_settings::get(db.conn())
+}
+
 /// Saves the backup folder and retention counts. Not available to AI clients.
 pub fn save_backup_settings(
     db: &mut Database,

@@ -73,6 +73,7 @@ impl Database {
     }
 
     fn init(mut conn: Connection, require_wal: bool) -> Result<Self> {
+        harden(&conn)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         // SQLite answers with the mode it actually uses. It stays in rollback
         // mode where WAL is impossible, e.g. on a network filesystem
@@ -129,6 +130,20 @@ impl Database {
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))?)
     }
+}
+
+/// Settings for any connection to a file that may have been changed outside
+/// Splatno (SQLite, "Defense against dark arts",
+/// <https://www.sqlite.org/security.html>):
+///
+/// - `SQLITE_DBCONFIG_DEFENSIVE`: no `writable_schema` and no other ways to
+///   corrupt the file through SQL;
+/// - `trusted_schema = OFF`: triggers and views in the file may not call
+///   functions with side effects.
+pub(crate) fn harden(conn: &Connection) -> Result<()> {
+    conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    conn.pragma_update(None, "trusted_schema", "OFF")?;
+    Ok(())
 }
 
 /// Creates `dir` and missing parents; new directories get owner-only
