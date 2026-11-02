@@ -1,0 +1,15 @@
+//! Domain types and business rules. Nothing in here touches the database.
+
+pub mod actor;
+pub mod address;
+pub mod audit;
+pub mod contact;
+pub mod invoice;
+pub mod language;
+pub mod numbering;
+pub mod pending;
+pub mod profile;
+pub mod tax_ids;
+pub mod totals;
+pub mod validation;
+pub mod vat;

@@ -1,0 +1,163 @@
+//! Error types.
+//!
+//! Core never returns sentences meant for the user. Every error has a stable
+//! [`Error::code`], and validation failures carry a list of [`Issue`]s with a
+//! code and a field path. The GUI translates codes into Czech or English; the
+//! MCP server passes them to the model as they are.
+
+use serde::Serialize;
+
+use crate::domain::actor::Actor;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Input or state does not satisfy the business rules.
+    #[error("validation failed: {}", format_issues(.0))]
+    Validation(Vec<Issue>),
+
+    #[error("{entity} {id} not found")]
+    NotFound { entity: &'static str, id: String },
+
+    /// The invoice is no longer a draft, so it cannot be edited or deleted.
+    #[error("invoice {0} is not a draft and cannot be changed")]
+    InvoiceLocked(String),
+
+    /// The action may only be performed from the desktop app.
+    #[error("{action} is allowed only from the desktop app, not from {actor}")]
+    GuiOnly { action: &'static str, actor: Actor },
+
+    /// The request conflicts with the current state (for example approving a
+    /// request that was already decided). The string is a stable code.
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
+
+    #[error("database schema version {found} is newer than this build supports ({supported})")]
+    SchemaTooNew { found: i64, supported: i64 },
+
+    #[error(transparent)]
+    Database(#[from] rusqlite::Error),
+
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+impl Error {
+    /// Stable machine-readable code for front ends and MCP clients.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::Validation(_) => "validation_failed",
+            Error::NotFound { .. } => "not_found",
+            Error::InvoiceLocked(_) => "invoice_locked",
+            Error::GuiOnly { .. } => "gui_only",
+            Error::Conflict(code) => code,
+            Error::SchemaTooNew { .. } => "schema_too_new",
+            Error::Database(_) => "database_error",
+            Error::Json(_) => "serialization_error",
+            Error::Io(_) => "io_error",
+        }
+    }
+
+    /// The validation issues, if this is a validation error.
+    pub fn issues(&self) -> &[Issue] {
+        match self {
+            Error::Validation(issues) => issues,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn not_found(entity: &'static str, id: impl ToString) -> Self {
+        Error::NotFound {
+            entity,
+            id: id.to_string(),
+        }
+    }
+}
+
+text_enum! {
+    /// What is wrong with a field.
+    pub enum IssueCode {
+        /// The field is empty but must be filled.
+        Required => "required",
+        /// The value has the wrong shape (letters in an IČO, a bad pattern).
+        InvalidFormat => "invalid_format",
+        /// The value has the right shape but fails its checksum.
+        InvalidChecksum => "invalid_checksum",
+        /// The value is outside its allowed range.
+        OutOfRange => "out_of_range",
+        /// The field must stay empty in the current VAT mode.
+        NotAllowedForVatMode => "not_allowed_for_vat_mode",
+        /// Two dates are in the wrong order.
+        DateOrder => "date_order",
+        /// The number series for the year has run out of numbers.
+        SequenceExhausted => "sequence_exhausted",
+    }
+}
+
+/// One problem found by validation.
+///
+/// `field` is a dotted path such as `supplier.ico` or `lines.description`;
+/// `line` is the zero-based line index for line fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Issue {
+    pub code: IssueCode,
+    pub field: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+}
+
+impl Issue {
+    pub fn new(code: IssueCode, field: &'static str) -> Self {
+        Issue {
+            code,
+            field,
+            line: None,
+        }
+    }
+
+    pub fn on_line(code: IssueCode, field: &'static str, line: usize) -> Self {
+        Issue {
+            code,
+            field,
+            line: Some(line),
+        }
+    }
+}
+
+impl std::fmt::Display for Issue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.line {
+            Some(line) => write!(f, "{} ({}, line {})", self.field, self.code, line + 1),
+            None => write!(f, "{} ({})", self.field, self.code),
+        }
+    }
+}
+
+fn format_issues(issues: &[Issue]) -> String {
+    issues
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A string that does not match any variant of a text enum.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown {kind} value {value:?}")]
+pub struct UnknownValue {
+    pub kind: &'static str,
+    pub value: String,
+}
+
+/// Turns a list of issues into `Ok(())` or `Err(Error::Validation)`.
+pub(crate) fn check(issues: Vec<Issue>) -> Result<()> {
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Validation(issues))
+    }
+}

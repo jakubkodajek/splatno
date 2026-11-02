@@ -1,0 +1,254 @@
+//! Rules an invoice must satisfy, by VAT mode.
+//!
+//! Two levels:
+//!
+//! - [`check_draft`] runs on every draft save. Drafts may be incomplete, but
+//!   they may never hold something illegal for the VAT mode (a non-payer's
+//!   draft cannot contain a VAT rate at all) or values out of range.
+//! - [`check_issue`] runs before issuing and implements the legal-fields
+//!   table of the spec, one block per row. Sources: iDoklad, "Faktura pro
+//!   neplátce DPH"
+//!   (<https://www.idoklad.cz/blog/faktura-pro-neplatce-dph-jak-ma-vypadat-a-na-co-si-dat-pozor>)
+//!   and § 29 of the VAT act 235/2004 Sb.
+//!   (<https://portal.pohoda.cz/dane-ucetnictvi-mzdy/dph/danovy-doklad/danovy-doklad-a-jeho-nalezitosti/>).
+
+use chrono::Days;
+use rust_decimal::Decimal;
+
+use crate::domain::contact::ContactData;
+use crate::domain::invoice::{
+    DraftPatch, Invoice, InvoiceLine, IssueDates, LineInput, MAX_LINES, MAX_TEXT_CHARS,
+};
+use crate::domain::profile::{BankAccount, MAX_DUE_DAYS, Profile};
+use crate::domain::tax_ids::{self, IcoCheck};
+use crate::domain::vat::VatMode;
+use crate::error::{Issue, IssueCode};
+use crate::money::{Amount, Currency};
+
+/// A VAT payer issues the tax document within 15 days of the taxable supply
+/// (§ 28 odst. 8 of the VAT act).
+pub const PAYER_ISSUE_DEADLINE_DAYS: u64 = 15;
+
+/// Draft-level checks on the fields a draft input or patch sets.
+pub fn check_draft(
+    due_days: Option<u32>,
+    note: Option<&str>,
+    lines: Option<&[LineInput]>,
+    mode: VatMode,
+) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    if due_days.is_some_and(|d| d > MAX_DUE_DAYS) {
+        issues.push(Issue::new(IssueCode::OutOfRange, "due_days"));
+    }
+    if note.is_some_and(|n| n.chars().count() > MAX_TEXT_CHARS) {
+        issues.push(Issue::new(IssueCode::OutOfRange, "note"));
+    }
+    if let Some(lines) = lines {
+        check_draft_lines(lines, mode, &mut issues);
+    }
+    issues
+}
+
+/// [`check_draft`] for a patch.
+pub fn check_patch(patch: &DraftPatch, mode: VatMode) -> Vec<Issue> {
+    check_draft(
+        patch.due_days,
+        patch.note.as_deref(),
+        patch.lines.as_deref(),
+        mode,
+    )
+}
+
+fn check_draft_lines(lines: &[LineInput], mode: VatMode, issues: &mut Vec<Issue>) {
+    if lines.len() > MAX_LINES {
+        issues.push(Issue::new(IssueCode::OutOfRange, "lines"));
+        return;
+    }
+    for (i, line) in lines.iter().enumerate() {
+        if line.description.chars().count() > MAX_TEXT_CHARS {
+            issues.push(Issue::on_line(
+                IssueCode::OutOfRange,
+                "lines.description",
+                i,
+            ));
+        }
+        if line.unit.chars().count() > MAX_TEXT_CHARS {
+            issues.push(Issue::on_line(IssueCode::OutOfRange, "lines.unit", i));
+        }
+        if !line.unit_price.is_within_limit() {
+            issues.push(Issue::on_line(IssueCode::OutOfRange, "lines.unit_price", i));
+        }
+        let total = crate::money::line_total(line.quantity, line.unit_price);
+        if !total.is_some_and(Amount::is_within_limit) {
+            issues.push(Issue::on_line(IssueCode::OutOfRange, "lines.quantity", i));
+        }
+        // Non-payer: printing VAT would make the supplier liable to pay it,
+        // so the field cannot be filled at all. Identified person: payer field
+        // set, but no VAT charged.
+        if line.vat_rate.is_some() && !mode.charges_vat() {
+            issues.push(Issue::on_line(
+                IssueCode::NotAllowedForVatMode,
+                "lines.vat_rate",
+                i,
+            ));
+        }
+    }
+}
+
+/// Everything [`check_issue`] looks at.
+#[derive(Debug, Clone, Copy)]
+pub struct IssueContext<'a> {
+    /// VAT mode valid on the issue date.
+    pub mode: VatMode,
+    pub profile: Option<&'a Profile>,
+    /// Default account in the invoice currency.
+    pub bank_account: Option<&'a BankAccount>,
+    pub customer: Option<&'a ContactData>,
+    pub invoice: &'a Invoice,
+    pub dates: IssueDates,
+}
+
+/// All problems that block issuing. Empty means the invoice can be issued.
+pub fn check_issue(ctx: &IssueContext<'_>) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    check_supplier(ctx, &mut issues);
+    check_customer(ctx, &mut issues);
+    check_lines(&ctx.invoice.lines, ctx.mode, &mut issues);
+    check_dates(ctx, &mut issues);
+    check_payment(ctx, &mut issues);
+    issues
+}
+
+fn check_supplier(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
+    let Some(profile) = ctx.profile else {
+        issues.push(Issue::new(IssueCode::Required, "supplier"));
+        return;
+    };
+    // Row "Supplier name and registered address": mandatory in every mode.
+    if profile.name.trim().is_empty() {
+        issues.push(Issue::new(IssueCode::Required, "supplier.name"));
+    }
+    if !profile.address.is_complete() {
+        issues.push(Issue::new(IssueCode::Required, "supplier.address"));
+    }
+    // Row "Supplier IČO": mandatory for non-payers; Splatno always prints it.
+    match profile.ico.as_deref().map(tax_ids::check_ico) {
+        None => issues.push(Issue::new(IssueCode::Required, "supplier.ico")),
+        Some(IcoCheck::BadFormat) => {
+            issues.push(Issue::new(IssueCode::InvalidFormat, "supplier.ico"))
+        }
+        Some(IcoCheck::BadChecksum) => {
+            issues.push(Issue::new(IssueCode::InvalidChecksum, "supplier.ico"));
+        }
+        Some(IcoCheck::Valid) => {}
+    }
+    // Row "Registration note": mandatory for non-payers; always printed.
+    if profile.registration_note.trim().is_empty() {
+        issues.push(Issue::new(
+            IssueCode::Required,
+            "supplier.registration_note",
+        ));
+    }
+    // Row "Supplier DIČ": mandatory for payers (§ 29/1 b) and for identified
+    // persons invoicing abroad; not printed on other domestic invoices.
+    if ctx.mode.prints_supplier_dic(customer_is_domestic(ctx)) {
+        match profile.dic.as_deref() {
+            None => issues.push(Issue::new(IssueCode::Required, "supplier.dic")),
+            Some(dic) if !tax_ids::is_valid_dic(dic) => {
+                issues.push(Issue::new(IssueCode::InvalidFormat, "supplier.dic"));
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+/// The customer counts as domestic unless its address says otherwise.
+pub fn customer_is_domestic(ctx: &IssueContext<'_>) -> bool {
+    ctx.customer.is_none_or(|c| c.address.country == "CZ")
+}
+
+fn check_customer(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
+    // Row "Customer name and address": recommended for non-payers, mandatory
+    // for payers (§ 29/1 c); Splatno requires it always.
+    let Some(customer) = ctx.customer else {
+        issues.push(Issue::new(IssueCode::Required, "customer"));
+        return;
+    };
+    if customer.name.trim().is_empty() {
+        issues.push(Issue::new(IssueCode::Required, "customer.name"));
+    }
+    if !customer.address.is_complete() {
+        issues.push(Issue::new(IssueCode::Required, "customer.address"));
+    }
+    // Row "Customer DIČ": optional; when present it must look right.
+    if customer
+        .dic
+        .as_deref()
+        .is_some_and(|d| !tax_ids::is_valid_dic(d))
+    {
+        issues.push(Issue::new(IssueCode::InvalidFormat, "customer.dic"));
+    }
+}
+
+fn check_lines(lines: &[InvoiceLine], mode: VatMode, issues: &mut Vec<Issue>) {
+    // Row "Description and quantity": mandatory for payers (§ 29/1 f);
+    // Splatno requires it always.
+    if lines.is_empty() {
+        issues.push(Issue::new(IssueCode::Required, "lines"));
+    }
+    for (i, line) in lines.iter().enumerate() {
+        if line.description.trim().is_empty() {
+            issues.push(Issue::on_line(IssueCode::Required, "lines.description", i));
+        }
+        if line.quantity == Decimal::ZERO {
+            issues.push(Issue::on_line(IssueCode::Required, "lines.quantity", i));
+        }
+        // Row "Unit price excl. VAT, tax base, rate, VAT": payer only.
+        match (mode.charges_vat(), line.vat_rate.is_some()) {
+            (true, false) => issues.push(Issue::on_line(IssueCode::Required, "lines.vat_rate", i)),
+            (false, true) => issues.push(Issue::on_line(
+                IssueCode::NotAllowedForVatMode,
+                "lines.vat_rate",
+                i,
+            )),
+            _ => {}
+        }
+    }
+}
+
+fn check_dates(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
+    let dates = ctx.dates;
+    // Row "Due date": always printed; it cannot precede the issue date.
+    if dates.due < dates.issue {
+        issues.push(Issue::new(IssueCode::DateOrder, "due_date"));
+    }
+    // Row "Date of taxable supply": stored on every issued invoice (it is
+    // always resolved, defaulting to the issue date). The 15-day issue
+    // deadline for payers (§ 28 odst. 8) is a warning, not a block; see
+    // [`issue_deadline_passed`].
+}
+
+/// True when a VAT payer issues later than 15 days after the taxable supply
+/// (§ 28 odst. 8). Front ends show it as a warning; it never blocks issuing.
+pub fn issue_deadline_passed(mode: VatMode, dates: &IssueDates) -> bool {
+    mode == VatMode::Payer
+        && dates
+            .taxable_supply
+            .checked_add_days(Days::new(PAYER_ISSUE_DEADLINE_DAYS))
+            .is_some_and(|deadline| dates.issue > deadline)
+}
+
+fn check_payment(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
+    // Not in the legal table, but every invoice is paid by transfer and
+    // carries QR Platba, so it needs an account in its currency.
+    if ctx
+        .bank_account
+        .is_none_or(|account| account.currency != ctx.invoice.currency)
+    {
+        issues.push(Issue::new(IssueCode::Required, "supplier.bank_account"));
+    }
+    // Foreign-currency invoices store the ČNB rate of the issue date (F7).
+    if ctx.invoice.currency != Currency::Czk && ctx.invoice.exchange_rate.is_none() {
+        issues.push(Issue::new(IssueCode::Required, "exchange_rate"));
+    }
+}
