@@ -1,14 +1,28 @@
 //! Pending actions: requests from AI clients that the user approves in the
 //! desktop app.
+//!
+//! A request pins a fingerprint of everything the issued invoice would print.
+//! Approval recomputes it in the same transaction and refuses if anything
+//! moved, including data outside the draft row such as the customer contact,
+//! which an AI client may edit. The user therefore approves exactly what was
+//! requested.
 
 use chrono::NaiveDate;
+use rusqlite::Connection;
+use serde::Serialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
+use crate::domain::invoice::{CustomerSnapshot, Invoice, InvoiceLine};
+use crate::domain::language::Language;
 use crate::domain::pending::{PendingAction, PendingActionKind, PendingState};
+use crate::domain::profile::{BankAccount, Profile};
+use crate::domain::vat::VatMode;
 use crate::error::{Error, Result};
+use crate::money::Currency;
 use crate::service::invoices::load_draft;
 use crate::service::issuing::issue_in_transaction;
 use crate::service::require_gui;
@@ -19,13 +33,19 @@ pub const SUPERSEDED_REASON: &str = "superseded_by_newer_request";
 /// Asks for a draft to be issued. Any actor may ask.
 ///
 /// Repeating the request for an unchanged draft returns the open request. If
-/// the draft changed since the open request, that request is rejected as
-/// superseded and a new one is created for the current revision.
-pub fn request_issue(db: &mut Database, actor: Actor, invoice_id: Uuid) -> Result<PendingAction> {
+/// the draft or anything it prints changed since the open request, that
+/// request is rejected as superseded and a new one is created.
+pub fn request_issue(
+    db: &mut Database,
+    actor: Actor,
+    invoice_id: Uuid,
+    today: NaiveDate,
+) -> Result<PendingAction> {
     db.write(|tx| {
         let invoice = load_draft(tx, invoice_id)?;
+        let fingerprint = issue_fingerprint(tx, &invoice, today)?;
         if let Some(open) = db::pending::find_open(tx, invoice_id, PendingActionKind::Issue)? {
-            if open.draft_revision == invoice.revision {
+            if open.draft_revision == invoice.revision && open.draft_sha256 == fingerprint {
                 return Ok(open);
             }
             db::pending::decide(tx, open.id, PendingState::Rejected, Some(SUPERSEDED_REASON))?;
@@ -36,6 +56,7 @@ pub fn request_issue(db: &mut Database, actor: Actor, invoice_id: Uuid) -> Resul
             invoice_id,
             payload: json!({}),
             draft_revision: invoice.revision,
+            draft_sha256: fingerprint,
             requested_by: actor,
             created_at: db::sql_now(),
             state: PendingState::Pending,
@@ -49,7 +70,11 @@ pub fn request_issue(db: &mut Database, actor: Actor, invoice_id: Uuid) -> Resul
             "pending_action",
             &action.id.to_string(),
             "request_issue",
-            &json!({ "invoice_id": invoice_id, "draft_revision": invoice.revision }),
+            &json!({
+                "invoice_id": invoice_id,
+                "draft_revision": action.draft_revision,
+                "draft_sha256": action.draft_sha256,
+            }),
         )?;
         Ok(action)
     })
@@ -57,9 +82,10 @@ pub fn request_issue(db: &mut Database, actor: Actor, invoice_id: Uuid) -> Resul
 
 /// Approves a request and performs it in the same transaction. Desktop only.
 ///
-/// Refused with `draft_changed_since_request` if the draft was edited after
-/// the request, so the user never approves something other than what was
-/// asked for.
+/// Refused with `draft_changed_since_request` if the draft, its customer, the
+/// supplier profile, the bank account or the VAT mode changed after the
+/// request, so the user never approves something other than what was asked
+/// for.
 pub fn approve(
     db: &mut Database,
     actor: Actor,
@@ -72,7 +98,9 @@ pub fn approve(
         match action.action {
             PendingActionKind::Issue => {
                 let invoice = load_draft(tx, action.invoice_id)?;
-                if invoice.revision != action.draft_revision {
+                let unchanged = invoice.revision == action.draft_revision
+                    && issue_fingerprint(tx, &invoice, today)? == action.draft_sha256;
+                if !unchanged {
                     return Err(Error::Conflict("draft_changed_since_request"));
                 }
                 issue_in_transaction(tx, actor, action.invoice_id, today)?;
@@ -113,11 +141,63 @@ pub fn reject(db: &mut Database, actor: Actor, id: Uuid, reason: &str) -> Result
     })
 }
 
-fn load_open(conn: &rusqlite::Connection, id: Uuid) -> Result<PendingAction> {
+fn load_open(conn: &Connection, id: Uuid) -> Result<PendingAction> {
     let action =
         db::pending::get(conn, id)?.ok_or_else(|| Error::not_found("pending_action", id))?;
     if action.state != PendingState::Pending {
         return Err(Error::Conflict("pending_action_decided"));
     }
     Ok(action)
+}
+
+/// Everything that ends up printed on the issued invoice. Field order is
+/// fixed by the struct, so the JSON is canonical for a given build.
+#[derive(Serialize)]
+struct IssueInputs<'a> {
+    // Draft row.
+    contact_id: Option<i64>,
+    issue_date: Option<NaiveDate>,
+    taxable_supply_date: Option<NaiveDate>,
+    due_days: u32,
+    currency: Currency,
+    exchange_rate: Option<rust_decimal::Decimal>,
+    language: Language,
+    note: &'a str,
+    lines: &'a [InvoiceLine],
+    // Data the issue snapshots from other tables.
+    customer: Option<CustomerSnapshot>,
+    supplier: Option<Profile>,
+    bank_account: Option<BankAccount>,
+    vat_mode: VatMode,
+}
+
+/// SHA-256 (lowercase hex) of [`IssueInputs`] for `invoice` as of now.
+fn issue_fingerprint(conn: &Connection, invoice: &Invoice, today: NaiveDate) -> Result<String> {
+    let customer = match invoice.contact_id {
+        Some(id) => db::contacts::get(conn, id)?.map(|c| CustomerSnapshot {
+            name: c.data.name,
+            address: c.data.address,
+            ico: c.data.ico,
+            dic: c.data.dic,
+            email: c.data.email,
+        }),
+        None => None,
+    };
+    let inputs = IssueInputs {
+        contact_id: invoice.contact_id,
+        issue_date: invoice.issue_date,
+        taxable_supply_date: invoice.taxable_supply_date,
+        due_days: invoice.due_days,
+        currency: invoice.currency,
+        exchange_rate: invoice.exchange_rate,
+        language: invoice.language,
+        note: &invoice.note,
+        lines: &invoice.lines,
+        customer,
+        supplier: db::profile::get(conn)?,
+        bank_account: db::profile::default_bank_account(conn, invoice.currency)?,
+        vat_mode: db::profile::vat_mode_on(conn, invoice.issue_date.unwrap_or(today))?,
+    };
+    let digest = Sha256::digest(serde_json::to_vec(&inputs)?);
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }

@@ -18,8 +18,6 @@ use crate::money::{Amount, Currency};
 /// Most lines one invoice may have. Keeps sums far from `i64` overflow (see
 /// [`crate::money::MAX_ABS_MINOR`]).
 pub const MAX_LINES: usize = 500;
-/// Longest accepted description, unit or note, in characters.
-pub const MAX_TEXT_CHARS: usize = 2_000;
 
 text_enum! {
     /// Stored invoice state.
