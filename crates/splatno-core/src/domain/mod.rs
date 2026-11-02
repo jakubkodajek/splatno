@@ -3,6 +3,7 @@
 pub mod actor;
 pub mod address;
 pub mod audit;
+pub mod bank;
 pub mod contact;
 pub mod invoice;
 pub mod language;
@@ -10,6 +11,7 @@ pub mod numbering;
 pub mod pending;
 pub mod profile;
 pub mod tax_ids;
+pub mod text;
 pub mod totals;
 pub mod validation;
 pub mod vat;

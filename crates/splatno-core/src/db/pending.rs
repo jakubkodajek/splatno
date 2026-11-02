@@ -10,14 +10,15 @@ use crate::error::Result;
 pub fn insert(conn: &Connection, action: &PendingAction) -> Result<()> {
     conn.execute(
         "INSERT INTO pending_actions (id, action, invoice_id, payload, draft_revision,
-                                      requested_by, created_at, state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                      draft_sha256, requested_by, created_at, state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             action.id.to_string(),
             action.action.as_str(),
             action.invoice_id.to_string(),
             sql::to_json(&action.payload)?,
             action.draft_revision,
+            action.draft_sha256,
             action.requested_by.as_str(),
             action.created_at,
             action.state.as_str(),
@@ -90,6 +91,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<PendingAction> {
         invoice_id: sql::uuid(row, "invoice_id")?,
         payload: sql::json(row, "payload")?,
         draft_revision: row.get("draft_revision")?,
+        draft_sha256: row.get("draft_sha256")?,
         requested_by: sql::parse(row, "requested_by")?,
         created_at: row.get("created_at")?,
         state: sql::parse(row, "state")?,
