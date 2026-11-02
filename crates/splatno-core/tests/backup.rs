@@ -1,0 +1,319 @@
+//! Backups: snapshots, document copies, retention, verify and restore.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Duration, TimeZone, Utc};
+use common::*;
+use rusqlite::params;
+use splatno_core::backup::{self, DueBackup, SNAPSHOT_DB_FILE, files, manifest::Manifest};
+use splatno_core::domain::actor::Actor;
+use splatno_core::domain::backup::BackupSettings;
+use splatno_core::{Database, Error, db, service};
+use tempfile::TempDir;
+
+const PDF_BYTES: &[u8] = b"%PDF-1.7 demo invoice";
+
+fn now() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 11, 2, 21, 59, 0)
+        .single()
+        .expect("time")
+}
+
+/// A file database with one issued invoice that has a stored PDF.
+struct Fixture {
+    db: Database,
+    db_path: PathBuf,
+    backups: PathBuf,
+    number: String,
+    // Last, so the database is closed before the folder is removed (Windows
+    // cannot delete open files).
+    _dir: TempDir,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("data").join("splatno.db");
+    let backups = dir.path().join("backups");
+    std::fs::create_dir(&backups).expect("backup folder");
+    let (mut db, customer) = ready_db_at(&db_path);
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let invoice =
+        service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
+    store_pdf(&db, invoice.id, PDF_BYTES);
+    Fixture {
+        db,
+        db_path,
+        backups,
+        number: invoice.number.expect("number"),
+        _dir: dir,
+    }
+}
+
+/// Stores a document the way the PDF step of issuing will.
+fn store_pdf(db: &Database, invoice_id: uuid::Uuid, bytes: &[u8]) {
+    db.conn()
+        .execute(
+            "INSERT INTO invoice_documents (invoice_id, kind, content, sha256, created_at)
+             VALUES (?1, 'pdf', ?2, ?3, '2026-11-02T00:00:00Z')",
+            params![invoice_id.to_string(), bytes, files::sha256_hex(bytes)],
+        )
+        .expect("store pdf");
+}
+
+fn settings(root: &Path) -> BackupSettings {
+    BackupSettings {
+        target_dir: Some(root.to_path_buf()),
+        ..BackupSettings::default()
+    }
+}
+
+fn contact_count(db: &Database) -> i64 {
+    db.conn()
+        .query_row("SELECT count(*) FROM contacts", [], |row| row.get(0))
+        .expect("count")
+}
+
+#[test]
+fn snapshot_holds_database_manifest_and_documents() {
+    let f = fixture();
+    let outcome = backup::run_backup(&f.db, Actor::Cli, &f.backups, &settings(&f.backups), now())
+        .expect("backup");
+    let report = outcome.snapshot;
+    assert_eq!(report.snapshot.name, "2026-11-02T215900Z");
+    assert_eq!(report.issued_invoices, 1);
+    assert_eq!(report.documents_total, 1);
+    assert_eq!(report.documents_written, 1);
+    assert!(report.problems.is_empty());
+
+    let manifest = Manifest::read(&report.snapshot.path).expect("manifest");
+    assert_eq!(manifest.issued_invoices[0].number, f.number);
+    let pdf = f.backups.join(&manifest.documents[0].file);
+    assert_eq!(
+        pdf,
+        f.backups
+            .join("documents")
+            .join(format!("{}.pdf", f.number))
+    );
+    assert_eq!(std::fs::read(&pdf).expect("pdf copy"), PDF_BYTES);
+
+    // The snapshot is a self-contained file that opens as a database.
+    let snapshot_db = report.snapshot.path.join(SNAPSHOT_DB_FILE);
+    let conn = rusqlite::Connection::open(&snapshot_db).expect("open snapshot");
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .expect("mode");
+    assert_eq!(mode, "delete");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for path in [snapshot_db, pdf] {
+            let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+        }
+    }
+
+    let verify = backup::verify_snapshot(&report.snapshot.path).expect("verify");
+    assert!(verify.is_ok(), "{verify:?}");
+    assert_eq!(verify.documents_checked, 1);
+    assert!(backup::verify_database(&f.db).expect("live").is_empty());
+}
+
+#[test]
+fn second_backup_reuses_document_copies() {
+    let f = fixture();
+    backup::create_snapshot(&f.db, &f.backups, now()).expect("first");
+    let second =
+        backup::create_snapshot(&f.db, &f.backups, now() + Duration::hours(1)).expect("second");
+    assert_eq!(second.documents_written, 0);
+    assert_eq!(backup::list_snapshots(&f.backups).expect("list").len(), 2);
+    let err = backup::create_snapshot(&f.db, &f.backups, now()).expect_err("same second");
+    assert_eq!(err.code(), "backup_exists");
+}
+
+#[test]
+fn a_taken_document_name_is_never_overwritten() {
+    let f = fixture();
+    let documents = f.backups.join("documents");
+    std::fs::create_dir(&documents).expect("documents");
+    let taken = documents.join(format!("{}.pdf", f.number));
+    std::fs::write(&taken, b"someone else's file").expect("write");
+
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    assert_eq!(std::fs::read(&taken).expect("read"), b"someone else's file");
+    let manifest = Manifest::read(&report.snapshot.path).expect("manifest");
+    let file = &manifest.documents[0].file;
+    assert_ne!(file, &format!("documents/{}.pdf", f.number));
+    assert_eq!(
+        std::fs::read(f.backups.join(file)).expect("copy"),
+        PDF_BYTES
+    );
+}
+
+#[test]
+fn missing_backup_folder_is_not_created() {
+    let f = fixture();
+    let unmounted = f.backups.join("usb-disk");
+    let err = backup::create_snapshot(&f.db, &unmounted, now()).expect_err("missing");
+    assert_eq!(err.code(), "backup_folder_missing");
+    assert!(!unmounted.exists());
+}
+
+#[test]
+fn verify_reports_changed_files() {
+    let f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    let manifest = Manifest::read(&report.snapshot.path).expect("manifest");
+
+    // A changed PDF copy: the database is still fine, restore stays possible.
+    std::fs::write(f.backups.join(&manifest.documents[0].file), b"tampered").expect("write");
+    let verify = backup::verify_snapshot(&report.snapshot.path).expect("verify");
+    assert!(verify.can_restore());
+    assert_eq!(verify.file_problems[0].code, "document_file_hash_mismatch");
+
+    // A changed database file: not restorable.
+    let db_file = report.snapshot.path.join(SNAPSHOT_DB_FILE);
+    let mut bytes = std::fs::read(&db_file).expect("read");
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&db_file, bytes).expect("write");
+    let verify = backup::verify_snapshot(&report.snapshot.path).expect("verify");
+    assert!(!verify.can_restore());
+    assert_eq!(verify.database_problems[0].code, "database_hash_mismatch");
+}
+
+#[test]
+fn restore_replaces_data_and_keeps_a_safety_copy() {
+    let mut f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+
+    // Work done after the backup that the restore will roll back.
+    service::contacts::create_contact(&mut f.db, Actor::Gui, demo_customer()).expect("contact");
+    assert_eq!(contact_count(&f.db), 2);
+
+    let later = now() + Duration::hours(2);
+    let err = backup::restore_snapshot(&f.db_path, &report.snapshot.path, Actor::Cli, false, later)
+        .expect_err("not empty");
+    assert_eq!(err.code(), "restore_target_not_empty");
+
+    let restored =
+        backup::restore_snapshot(&f.db_path, &report.snapshot.path, Actor::Cli, true, later)
+            .expect("restore");
+    // The open connection sees the restored data.
+    assert_eq!(contact_count(&f.db), 1);
+    assert_eq!(restored.issued_invoices, 1);
+
+    let safety = restored.safety_copy.expect("safety copy");
+    let old = Database::open(&safety).expect("open safety copy");
+    assert_eq!(contact_count(&old), 2);
+
+    let reopened = Database::open(&f.db_path).expect("reopen");
+    let entries =
+        db::audit::for_entity(reopened.conn(), "database", &report.snapshot.name).expect("audit");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].action, "restore");
+    assert!(
+        backup::verify_database(&reopened)
+            .expect("verify")
+            .is_empty()
+    );
+}
+
+#[test]
+fn restore_onto_a_new_machine() {
+    let f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    let fresh = f.backups.join("new-machine").join("splatno.db");
+    let restored =
+        backup::restore_snapshot(&fresh, &report.snapshot.path, Actor::Cli, false, now())
+            .expect("restore");
+    assert!(restored.safety_copy.is_none());
+    let db = Database::open(&fresh).expect("open");
+    let invoice = db::invoices::get_by_number(db.conn(), &f.number)
+        .expect("query")
+        .expect("restored invoice");
+    assert!(!invoice.is_draft());
+}
+
+#[test]
+fn restore_refuses_a_damaged_snapshot() {
+    let f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    std::fs::write(
+        report.snapshot.path.join(SNAPSHOT_DB_FILE),
+        b"not a database",
+    )
+    .expect("write");
+    let target = f.backups.join("other.db");
+    let err = backup::restore_snapshot(&target, &report.snapshot.path, Actor::Cli, true, now())
+        .expect_err("damaged");
+    assert!(matches!(err, Error::BackupInvalid(_)), "{err}");
+    assert!(!target.exists(), "nothing is created for a refused restore");
+}
+
+#[test]
+fn restore_refuses_a_newer_schema() {
+    let f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    let mut manifest = Manifest::read(&report.snapshot.path).expect("manifest");
+    manifest.schema_version = 999;
+    manifest.write(&report.snapshot.path).expect("write");
+    let err = backup::restore_snapshot(&f.db_path, &report.snapshot.path, Actor::Cli, true, now())
+        .expect_err("too new");
+    let Error::BackupInvalid(problems) = err else {
+        panic!("expected backup_invalid");
+    };
+    assert_eq!(problems[0].code, "schema_too_new");
+}
+
+#[test]
+fn ai_clients_cannot_back_up_or_restore() {
+    let f = fixture();
+    let err = backup::run_backup(&f.db, Actor::Mcp, &f.backups, &settings(&f.backups), now())
+        .expect_err("mcp");
+    assert_eq!(err.code(), "gui_only");
+    let err =
+        backup::restore_snapshot(&f.db_path, &f.backups, Actor::Mcp, true, now()).expect_err("mcp");
+    assert_eq!(err.code(), "gui_only");
+}
+
+#[test]
+fn run_due_backs_up_once_a_day() {
+    let mut f = fixture();
+    let due = backup::run_due_backup(&f.db, Actor::Cli, now()).expect("due");
+    assert!(matches!(due, DueBackup::NotConfigured));
+
+    service::settings::save_backup_settings(&mut f.db, Actor::Cli, settings(&f.backups))
+        .expect("settings");
+    let due = backup::run_due_backup(&f.db, Actor::Cli, now()).expect("due");
+    assert!(matches!(due, DueBackup::Done(_)));
+    let due = backup::run_due_backup(&f.db, Actor::Cli, now() + Duration::hours(1)).expect("due");
+    assert!(matches!(due, DueBackup::AlreadyDone { .. }));
+    let due = backup::run_due_backup(&f.db, Actor::Cli, now() + Duration::days(1)).expect("due");
+    assert!(matches!(due, DueBackup::Done(_)));
+}
+
+#[test]
+fn prune_applies_retention_and_never_touches_documents() {
+    let f = fixture();
+    for day in 0..5 {
+        backup::create_snapshot(&f.db, &f.backups, now() + Duration::days(day)).expect("backup");
+    }
+    // Something that is not a snapshot must survive pruning.
+    let notes = f.backups.join("snapshots").join("notes");
+    std::fs::create_dir(&notes).expect("notes");
+
+    let report = backup::prune(&f.backups, 2, 0, now() + Duration::days(4)).expect("prune");
+    assert_eq!(report.removed.len(), 3);
+    assert_eq!(report.kept, 2);
+    assert!(notes.exists());
+    assert_eq!(backup::list_snapshots(&f.backups).expect("list").len(), 2);
+    assert!(
+        f.backups
+            .join("documents")
+            .join(format!("{}.pdf", f.number))
+            .exists()
+    );
+}

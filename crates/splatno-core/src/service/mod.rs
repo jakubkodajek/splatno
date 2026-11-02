@@ -7,6 +7,7 @@
 //! | Action                                    | GUI | CLI | MCP |
 //! |-------------------------------------------|-----|-----|-----|
 //! | profile, VAT mode, bank accounts          | yes | yes | no  |
+//! | backup settings, backup, restore, export  | yes | yes | no  |
 //! | create / update contacts                  | yes | yes | yes |
 //! | create / update / duplicate drafts        | yes | yes | yes |
 //! | request issue (pending action)            | yes | yes | yes |
@@ -20,6 +21,7 @@ pub mod contacts;
 pub mod invoices;
 pub mod issuing;
 pub mod profile;
+pub mod settings;
 
 use crate::domain::actor::Actor;
 use crate::error::{Error, Result};

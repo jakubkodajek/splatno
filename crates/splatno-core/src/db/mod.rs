@@ -21,7 +21,9 @@
 //! writes in between (<https://www.sqlite.org/lang_transaction.html>).
 
 pub mod audit;
+pub mod backup_settings;
 pub mod contacts;
+pub mod documents;
 pub mod invoices;
 pub mod migrations;
 pub mod numbering;
@@ -115,6 +117,12 @@ impl Database {
         Ok(value)
     }
 
+    /// Mutable access for crate-internal operations that need it (restoring
+    /// a snapshot into this connection).
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
     /// The schema version stored in the file (`PRAGMA user_version`).
     pub fn schema_version(&self) -> Result<i64> {
         Ok(self
@@ -125,7 +133,7 @@ impl Database {
 
 /// Creates `dir` and missing parents; new directories get owner-only
 /// permissions (0700) on Unix. Existing directories are left as they are.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -138,7 +146,7 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
 
 /// Creates an empty file with owner-only permissions if it does not exist.
 /// An empty file is a valid, empty SQLite database.
-fn create_private_file(path: &Path) -> io::Result<()> {
+pub(crate) fn create_private_file(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

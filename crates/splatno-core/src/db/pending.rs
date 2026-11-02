@@ -97,3 +97,10 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<PendingAction> {
         decision_reason: row.get("decision_reason")?,
     })
 }
+
+/// Every request in any state, oldest first (for exports).
+pub fn all(conn: &Connection) -> Result<Vec<PendingAction>> {
+    let mut stmt = conn.prepare("SELECT * FROM pending_actions ORDER BY created_at, id")?;
+    let rows = stmt.query_map([], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}

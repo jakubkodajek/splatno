@@ -13,9 +13,12 @@ crates/splatno-core/      domain model, validation, numbering, money, SQLite sto
   src/db/                 one module per table group, plain SQL
   src/db/migrations/      schema as .sql files (applied in order)
   src/service/            use cases: one transaction + audit entry each
+  src/backup/             snapshots, retention, verify, restore
+  src/export/             full export to JSON, CSV and document files
   tests/                  integration tests against real SQLite
 crates/splatno-cli/       the `splatno` binary
 apps/splatno-desktop/     Tauri app (placeholder)
+docs/                     backups and scheduling guides
 ```
 
 Layers only call downwards: `service` → `db` → `domain`/`money`. Front ends
@@ -37,6 +40,20 @@ cargo fmt --all
 cargo run -p splatno-cli -- init            # create the database in the data dir
 cargo run -p splatno-cli -- --db ./x.db info
 ```
+
+## Backups
+
+```sh
+splatno backup --set-dir /media/backup-disk/splatno   # once
+splatno run-due                                       # daily, from a scheduler
+splatno backup --verify
+splatno backup --restore 2026-11-02T215900Z
+splatno export --to ~/Desktop
+```
+
+See [docs/backups.md](docs/backups.md) for what is stored, retention and
+restore, and [docs/scheduling.md](docs/scheduling.md) for cron, systemd,
+launchd and Task Scheduler.
 
 ## Integrity rules
 
