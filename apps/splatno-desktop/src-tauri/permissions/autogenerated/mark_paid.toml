@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mark-paid"
+description = "Enables the mark_paid command without any pre-configured scope."
+commands.allow = ["mark_paid"]
+
+[[permission]]
+identifier = "deny-mark-paid"
+description = "Denies the mark_paid command without any pre-configured scope."
+commands.deny = ["mark_paid"]

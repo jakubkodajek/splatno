@@ -19,6 +19,7 @@ pub mod approvals;
 pub mod contacts;
 pub mod invoices;
 pub mod issuing;
+pub mod overview;
 pub mod profile;
 
 use crate::domain::actor::Actor;

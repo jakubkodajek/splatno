@@ -1,0 +1,61 @@
+//! The open database, shared by all commands.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use splatno_core::{Database, paths};
+
+use crate::error::{CommandError, CommandResult};
+
+/// Environment variable that points the app at another database file, for
+/// trying things out on a demo copy.
+const DB_ENV: &str = "SPLATNO_DB";
+
+/// Holds the database, or the code of the error that stopped it from
+/// opening, so the window can explain the problem instead of failing to start.
+#[derive(Debug)]
+pub struct AppState {
+    pub db_path: Option<PathBuf>,
+    db: Mutex<Result<Database, String>>,
+}
+
+impl AppState {
+    /// Opens `$SPLATNO_DB` or the platform's default database path.
+    pub fn open_default() -> Self {
+        let db_path = std::env::var_os(DB_ENV)
+            .map(PathBuf::from)
+            .or_else(paths::default_database_path);
+        let db = match &db_path {
+            None => Err("no_data_dir".to_owned()),
+            Some(path) => Database::open(path).map_err(|error| {
+                eprintln!("splatno: cannot open {}: {error}", path.display());
+                error.code().to_owned()
+            }),
+        };
+        AppState {
+            db_path,
+            db: Mutex::new(db),
+        }
+    }
+
+    /// The code of the error that kept the database closed, if any.
+    pub fn open_error(&self) -> Option<String> {
+        match self.db.lock() {
+            Ok(guard) => guard.as_ref().err().cloned(),
+            Err(_) => Some("internal".to_owned()),
+        }
+    }
+
+    /// Runs `f` with the database locked. Commands are short, so one lock
+    /// for the whole app is enough; core opens its own transactions.
+    pub fn with_db<T>(
+        &self,
+        f: impl FnOnce(&mut Database) -> CommandResult<T>,
+    ) -> CommandResult<T> {
+        let mut guard = self.db.lock().map_err(|_| CommandError::code("internal"))?;
+        match guard.as_mut() {
+            Ok(db) => f(db),
+            Err(code) => Err(CommandError::code(code)),
+        }
+    }
+}

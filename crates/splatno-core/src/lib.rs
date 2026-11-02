@@ -13,6 +13,7 @@
 #[macro_use]
 mod macros;
 
+pub mod ares;
 pub mod db;
 pub mod domain;
 pub mod error;

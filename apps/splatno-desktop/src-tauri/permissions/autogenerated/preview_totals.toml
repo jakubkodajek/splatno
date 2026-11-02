@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-totals"
+description = "Enables the preview_totals command without any pre-configured scope."
+commands.allow = ["preview_totals"]
+
+[[permission]]
+identifier = "deny-preview-totals"
+description = "Denies the preview_totals command without any pre-configured scope."
+commands.deny = ["preview_totals"]

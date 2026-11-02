@@ -11,6 +11,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # System libraries Tauri needs on Linux (https://v2.tauri.app/start/prerequisites/).
+  TAURI_LINUX_DEPS: libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev
 
 jobs:
   fmt:
@@ -23,6 +25,25 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all --check
 
+  frontend:
+    name: frontend (svelte-check, contrast, build, audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/splatno-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/splatno-desktop/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run check:contrast
+      - run: npm run build
+      - run: npm audit --audit-level=moderate
+
   test:
     name: clippy + test (${{ matrix.os }})
     strategy:
@@ -32,6 +53,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install Tauri system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $TAURI_LINUX_DEPS
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/splatno-desktop/package-lock.json
+      # The desktop crate embeds dist/ at compile time, so build it first.
+      - name: Build frontend
+        working-directory: apps/splatno-desktop
+        run: npm ci && npm run build
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -44,6 +77,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.89
+      - run: sudo apt-get update && sudo apt-get install -y $TAURI_LINUX_DEPS
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/splatno-desktop/package-lock.json
+      - name: Build frontend
+        working-directory: apps/splatno-desktop
+        run: npm ci && npm run build
+      - uses: dtolnay/rust-toolchain@1.90
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked

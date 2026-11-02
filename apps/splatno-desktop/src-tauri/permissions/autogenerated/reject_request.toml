@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reject-request"
+description = "Enables the reject_request command without any pre-configured scope."
+commands.allow = ["reject_request"]
+
+[[permission]]
+identifier = "deny-reject-request"
+description = "Denies the reject_request command without any pre-configured scope."
+commands.deny = ["reject_request"]

@@ -1,0 +1,81 @@
+// Typed wrappers around the Tauri commands. This file is the only place
+// that calls `invoke`; screens import these functions. Argument names match
+// the Rust parameter names (the commands use rename_all = "snake_case").
+
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AppInfo,
+  ApprovalItem,
+  CommandError,
+  Contact,
+  ContactData,
+  Dashboard,
+  DraftForm,
+  Invoice,
+  InvoiceDetail,
+  InvoiceRow,
+  IsoDate,
+  LineForm,
+  ListFilter,
+  NewBankAccount,
+  PendingAction,
+  Profile,
+  Settings,
+  TotalsPreview,
+  Uuid,
+  VatModeChange,
+} from "./types";
+
+/** Calls a command and normalizes every failure into a CommandError. */
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw toCommandError(error);
+  }
+}
+
+export function toCommandError(error: unknown): CommandError {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof (error as { code: unknown }).code === "string"
+  ) {
+    const e = error as { code: string; issues?: unknown };
+    return { code: e.code, issues: Array.isArray(e.issues) ? e.issues : [] };
+  }
+  return { code: "internal", issues: [] };
+}
+
+export const api = {
+  appInfo: () => call<AppInfo>("app_info"),
+  dashboard: () => call<Dashboard>("get_dashboard"),
+
+  listInvoices: (filter: ListFilter) => call<InvoiceRow[]>("list_invoices", { filter }),
+  getInvoice: (id: Uuid) => call<InvoiceDetail>("get_invoice", { id }),
+  createDraft: (form: DraftForm) => call<Invoice>("create_draft", { form }),
+  updateDraft: (id: Uuid, form: DraftForm) => call<Invoice>("update_draft", { id, form }),
+  previewTotals: (lines: LineForm[]) => call<TotalsPreview>("preview_totals", { lines }),
+  duplicateInvoice: (id: Uuid) => call<Invoice>("duplicate_invoice", { id }),
+  deleteDraft: (id: Uuid) => call<void>("delete_draft", { id }),
+  issueInvoice: (id: Uuid) => call<Invoice>("issue_invoice", { id }),
+  markPaid: (id: Uuid, paidOn: IsoDate) => call<Invoice>("mark_paid", { id, paid_on: paidOn }),
+  renderPreview: (id: Uuid) => call<ArrayBuffer>("render_preview", { id }),
+  openInvoicePdf: (id: Uuid) => call<void>("open_invoice_pdf", { id }),
+
+  listContacts: (query: string) => call<Contact[]>("list_contacts", { query }),
+  getContact: (id: number) => call<Contact>("get_contact", { id }),
+  createContact: (data: ContactData) => call<Contact>("create_contact", { data }),
+  updateContact: (id: number, data: ContactData) => call<Contact>("update_contact", { id, data }),
+  lookupAres: (ico: string) => call<ContactData>("lookup_ares", { ico }),
+
+  listApprovals: () => call<ApprovalItem[]>("list_approvals"),
+  approve: (id: Uuid) => call<PendingAction>("approve_request", { id }),
+  reject: (id: Uuid, reason: string) => call<PendingAction>("reject_request", { id, reason }),
+
+  settings: () => call<Settings>("get_settings"),
+  saveProfile: (profile: Profile) => call<Profile>("save_profile", { profile }),
+  addBankAccount: (account: NewBankAccount) => call<number>("add_bank_account", { account }),
+  setVatMode: (change: VatModeChange) => call<void>("set_vat_mode", { change }),
+};

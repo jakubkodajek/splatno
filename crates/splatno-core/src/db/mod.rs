@@ -25,6 +25,7 @@ pub mod contacts;
 pub mod invoices;
 pub mod migrations;
 pub mod numbering;
+pub mod overview;
 pub mod pending;
 pub mod profile;
 mod sql;

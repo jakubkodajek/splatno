@@ -1,0 +1,43 @@
+//! Declares the app's own commands to Tauri's access control.
+//!
+//! With an app manifest, a command is callable from the frontend only if a
+//! capability grants its `allow-<command>` permission. Our capability
+//! (capabilities/main.json) grants the set in permissions/app.toml, so a new
+//! command must be added in three places: here, in `generate_handler!` in
+//! src/lib.rs, and in permissions/app.toml.
+
+const COMMANDS: &[&str] = &[
+    "app_info",
+    "get_dashboard",
+    "list_invoices",
+    "get_invoice",
+    "create_draft",
+    "update_draft",
+    "preview_totals",
+    "duplicate_invoice",
+    "delete_draft",
+    "issue_invoice",
+    "mark_paid",
+    "render_preview",
+    "open_invoice_pdf",
+    "list_contacts",
+    "get_contact",
+    "create_contact",
+    "update_contact",
+    "lookup_ares",
+    "list_approvals",
+    "approve_request",
+    "reject_request",
+    "get_settings",
+    "save_profile",
+    "add_bank_account",
+    "set_vat_mode",
+];
+
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run tauri-build");
+}
