@@ -21,6 +21,7 @@ thiserror.workspace = true
 typst.workspace = true
 typst-pdf.workspace = true
 typst-layout.workspace = true
+typst-render.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

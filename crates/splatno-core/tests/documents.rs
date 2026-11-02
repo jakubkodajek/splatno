@@ -219,6 +219,12 @@ fn preview_renders_a_draft_without_storing_it() {
     let err = service::documents::issued_pdf(&mut db, draft.id).expect_err("nothing stored");
     assert_eq!(err.code(), "not_found");
 
+    // The same preview as PNG, for web views without a PDF viewer.
+    let pages = service::documents::render_preview_png(&mut db, draft.id, today(), 1.0)
+        .expect("png preview");
+    assert_eq!(pages.len(), 1);
+    assert!(pages[0].starts_with(b"\x89PNG\r\n\x1a\n"));
+
     // A bare draft without a customer still previews.
     let bare = service::invoices::create_draft(&mut db, Actor::Gui, DraftInput::default(), today())
         .expect("bare draft");

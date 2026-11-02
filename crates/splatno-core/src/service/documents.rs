@@ -33,6 +33,18 @@ pub fn render_preview(db: &mut Database, invoice_id: Uuid, today: NaiveDate) -> 
     pdf::render(&invoice, RenderKind::Preview)
 }
 
+/// [`render_preview`] as PNG images, one per page, for web views that cannot
+/// show a PDF inline. `pixel_per_pt` 2.0 is about 144 dpi.
+pub fn render_preview_png(
+    db: &mut Database,
+    invoice_id: Uuid,
+    today: NaiveDate,
+    pixel_per_pt: f64,
+) -> Result<Vec<Vec<u8>>> {
+    let invoice = db.read(|tx| issuing::preview_in(tx, invoice_id, today))?;
+    pdf::render_png(&invoice, RenderKind::Preview, pixel_per_pt)
+}
+
 /// Writes the stored PDF to `dest` (after the hash check). Not for the MCP
 /// server: AI clients must not choose where files are written.
 ///

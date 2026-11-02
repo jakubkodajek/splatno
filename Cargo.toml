@@ -30,6 +30,7 @@ thiserror = "2.0"
 typst = "0.15.1"
 typst-pdf = "0.15.1"
 typst-layout = "0.15.1"
+typst-render = "0.15.1"
 uuid = { version = "1.29", features = ["v4", "serde"] }
 
 [workspace.lints.rust]
@@ -42,3 +43,10 @@ dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
 print_stdout = "warn"
+
+# Typst is slow unoptimised; issuing renders inside the write transaction, so
+# debug builds would hold the SQLite write lock for ~10x longer than release.
+# Optimising dependencies (not our crates) keeps tests and `cargo run` close
+# to release behaviour at the cost of a slower first build.
+[profile.dev.package."*"]
+opt-level = 2

@@ -25,6 +25,7 @@ pub(crate) use view::{currency_has_qr, payee_iban, payment_message};
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use typst::diag::SourceDiagnostic;
 use typst::foundations::{Datetime, Smart};
+use typst::utils::Scalar;
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, PdfStandard, PdfStandards, Timestamp};
 
@@ -48,6 +49,40 @@ pub enum RenderKind {
 /// The invoice must have its supplier and customer snapshots; for a draft,
 /// the preview service fills them from the current profile and contact.
 pub fn render(invoice: &Invoice, kind: RenderKind) -> Result<Vec<u8>> {
+    let document = compile(invoice, kind)?;
+    let options = PdfOptions {
+        ident: Smart::Custom(invoice.id.to_string()),
+        creator: Smart::Custom(Some(format!("Splatno {}", env!("CARGO_PKG_VERSION")))),
+        timestamp: timestamp(invoice.issued_at.unwrap_or(invoice.updated_at)),
+        standards: PdfStandards::new(&[PdfStandard::A_3b])
+            .map_err(|err| render_error(err.message().as_ref()))?,
+        ..PdfOptions::default()
+    };
+    typst_pdf::pdf(&document, &options).map_err(|errors| render_error(&join_diagnostics(&errors)))
+}
+
+/// Renders an invoice to one PNG per page, `pixel_per_pt` pixels per
+/// typographic point (2.0 gives about 144 dpi). For previews in web views
+/// that cannot show a PDF inline (WebKitGTK on Linux).
+pub fn render_png(invoice: &Invoice, kind: RenderKind, pixel_per_pt: f64) -> Result<Vec<Vec<u8>>> {
+    let document = compile(invoice, kind)?;
+    let options = typst_render::RenderOptions {
+        pixel_per_pt: Scalar::new(pixel_per_pt.clamp(0.25, 8.0)),
+        render_bleed: false,
+    };
+    document
+        .pages()
+        .iter()
+        .map(|page| {
+            typst_render::render(page, &options)
+                .encode_png()
+                .map_err(|err| render_error(&format!("PNG: {err}")))
+        })
+        .collect()
+}
+
+/// Lays out the template with the invoice data.
+fn compile(invoice: &Invoice, kind: RenderKind) -> Result<PagedDocument> {
     let preview = kind == RenderKind::Preview;
     let view = InvoiceView::new(invoice, preview)
         .ok_or_else(|| render_error("invoice has no snapshots or its totals overflow"))?;
@@ -67,19 +102,9 @@ pub fn render(invoice: &Invoice, kind: RenderKind) -> Result<Vec<u8>> {
         .map_err(|err| render_error(&format!("QR code: {err}")))?;
 
     let world = world::InvoiceWorld::new(data, qr_svg);
-    let document: PagedDocument = typst::compile(&world)
+    typst::compile(&world)
         .output
-        .map_err(|errors| render_error(&join_diagnostics(&errors)))?;
-
-    let options = PdfOptions {
-        ident: Smart::Custom(invoice.id.to_string()),
-        creator: Smart::Custom(Some(format!("Splatno {}", env!("CARGO_PKG_VERSION")))),
-        timestamp: timestamp(invoice.issued_at.unwrap_or(invoice.updated_at)),
-        standards: PdfStandards::new(&[PdfStandard::A_3b])
-            .map_err(|err| render_error(err.message().as_ref()))?,
-        ..PdfOptions::default()
-    };
-    typst_pdf::pdf(&document, &options).map_err(|errors| render_error(&join_diagnostics(&errors)))
+        .map_err(|errors| render_error(&join_diagnostics(&errors)))
 }
 
 /// The QR Platba string for an invoice.

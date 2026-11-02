@@ -145,9 +145,9 @@ pub(crate) fn preview_in(conn: &Connection, id: Uuid, today: NaiveDate) -> Resul
     let customer = match invoice.contact_id {
         Some(contact_id) => db::contacts::get(conn, contact_id)?.map(|c| c.data),
         None => None,
-    }
-    .unwrap_or_default();
-    let prints_dic = mode.prints_supplier_dic(customer.address.country == "CZ");
+    };
+    let prints_dic = mode.prints_supplier_dic(validation::is_domestic(customer.as_ref()));
+    let customer = customer.unwrap_or_default();
     fill_printed_fields(
         &mut invoice,
         dates,
