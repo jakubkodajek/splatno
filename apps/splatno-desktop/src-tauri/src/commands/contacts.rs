@@ -1,11 +1,9 @@
 //! Contacts and the ARES lookup.
 
 use splatno_core::ares;
-use splatno_core::db;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::contact::{Contact, ContactData};
-use splatno_core::error::Error;
-use splatno_core::service;
+use splatno_core::service::{self, queries};
 use tauri::State;
 
 use crate::error::{CommandError, CommandResult};
@@ -16,19 +14,12 @@ const LIST_LIMIT: u32 = 500;
 
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn list_contacts(state: State<'_, AppState>, query: String) -> CommandResult<Vec<Contact>> {
-    state.with_db(|db| Ok(db::contacts::search(db.conn(), &query, LIST_LIMIT)?))
+    state.with_db(|db| Ok(queries::search_contacts(db, &query, LIST_LIMIT)?))
 }
 
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn get_contact(state: State<'_, AppState>, id: i64) -> CommandResult<Contact> {
-    state.with_db(|db| {
-        db::contacts::get(db.conn(), id)?.ok_or_else(|| {
-            CommandError::from(Error::NotFound {
-                entity: "contact",
-                id: id.to_string(),
-            })
-        })
-    })
+    state.with_db(|db| Ok(queries::contact(db, id)?))
 }
 
 #[tauri::command(async, rename_all = "snake_case")]

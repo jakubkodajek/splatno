@@ -25,7 +25,7 @@ fn dashboard_sums_issued_paid_and_overdue() {
 
     // A draft and an open approval request.
     let draft = demo_draft(&mut db, Actor::Mcp, &customer);
-    service::approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("request");
+    service::approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
 
     let total = october.totals.total;
     assert_eq!(total, november.totals.total);

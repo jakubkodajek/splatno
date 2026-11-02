@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::domain::address::Address;
 use crate::domain::language::Language;
 use crate::domain::profile::{
-    MAX_DUE_DAYS, check_dic_field, check_email_field, check_ico_field, non_empty, normalize_id,
+    MAX_DUE_DAYS, check_dic_field, check_email_field, check_ico_field, check_texts, non_empty,
+    normalize_id,
 };
+use crate::domain::text;
 use crate::error::{Issue, IssueCode};
 
 /// A stored contact.
@@ -53,6 +55,32 @@ impl ContactData {
         if self.name.is_empty() {
             issues.push(Issue::new(IssueCode::Required, "contact.name"));
         }
+        check_texts(
+            &mut issues,
+            &[
+                (&self.name, "contact.name", text::MAX_NAME_CHARS),
+                (
+                    &self.address.street,
+                    "contact.address.street",
+                    text::MAX_NAME_CHARS,
+                ),
+                (
+                    &self.address.city,
+                    "contact.address.city",
+                    text::MAX_NAME_CHARS,
+                ),
+                (
+                    &self.address.postal_code,
+                    "contact.address.postal_code",
+                    text::MAX_NAME_CHARS,
+                ),
+                (
+                    self.email.as_deref().unwrap_or(""),
+                    "contact.email",
+                    text::MAX_SHORT_CHARS,
+                ),
+            ],
+        );
         check_ico_field(self.ico.as_deref(), "contact.ico", &mut issues);
         check_dic_field(self.dic.as_deref(), "contact.dic", &mut issues);
         check_email_field(self.email.as_deref(), "contact.email", &mut issues);

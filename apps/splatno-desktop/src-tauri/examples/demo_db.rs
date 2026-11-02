@@ -54,7 +54,7 @@ fn main() -> AnyResult<()> {
         gui,
         NewBankAccount {
             label: "Hlavní".into(),
-            account_number: "2000000001".into(),
+            account_number: "1000000005".into(),
             bank_code: "2010".into(),
             iban: None,
             currency: Currency::Czk,
@@ -128,7 +128,7 @@ fn main() -> AnyResult<()> {
         },
         today,
     )?;
-    service::approvals::request_issue(&mut db, Actor::Mcp, draft.id)?;
+    service::approvals::request_issue(&mut db, Actor::Mcp, draft.id, today)?;
 
     eprintln!("demo database written to {}", path.display());
     Ok(())

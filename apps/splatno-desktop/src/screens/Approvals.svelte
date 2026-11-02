@@ -76,7 +76,7 @@
         </p>
       </header>
 
-      {#if !item.revision_matches}
+      {#if !item.is_current}
         <p class="warning">{m.changed}</p>
       {/if}
 
@@ -157,7 +157,7 @@
       <div class="decide">
         <button
           class="primary"
-          disabled={busy || !item.revision_matches}
+          disabled={busy || !item.is_current}
           onclick={() => decide(item.request.id, () => api.approve(item.request.id))}
         >
           {m.approve}

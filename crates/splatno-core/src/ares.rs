@@ -127,13 +127,22 @@ pub fn checked_ico(raw: &str) -> Result<String, AresError> {
 }
 
 /// Turns an ARES response into contact data with the raw response kept as
-/// the snapshot. `fetched_at` is when the response arrived.
+/// the snapshot. `fetched_at` is when the response arrived. A response for
+/// another IČO than `requested_ico` is refused, so a wrong or tampered answer
+/// never fills in someone else's company.
 pub fn parse_subject(
     json: serde_json::Value,
+    requested_ico: &str,
     fetched_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<ContactData, AresError> {
     let subject: Subject =
         serde_json::from_value(json.clone()).map_err(|e| AresError::BadResponse(e.to_string()))?;
+    if tax_ids::normalize(&subject.ico) != requested_ico {
+        return Err(AresError::BadResponse(format!(
+            "response is for IČO {}, not {requested_ico}",
+            subject.ico
+        )));
+    }
     let seat = subject.sidlo.unwrap_or_default();
     Ok(ContactData {
         name: subject.obchodni_jmeno,
@@ -185,7 +194,7 @@ pub fn fetch(raw_ico: &str) -> Result<ContactData, AresError> {
         .body_mut()
         .read_json()
         .map_err(|e| AresError::BadResponse(e.to_string()))?;
-    parse_subject(json, chrono::Utc::now())
+    parse_subject(json, &ico, chrono::Utc::now())
 }
 
 #[cfg(test)]
@@ -218,7 +227,7 @@ mod tests {
     #[test]
     fn parses_subject_into_contact() {
         let at = chrono::DateTime::UNIX_EPOCH;
-        let contact = parse_subject(demo_response(), at).expect("parses");
+        let contact = parse_subject(demo_response(), "12345679", at).expect("parses");
         assert_eq!(contact.name, "Demo Software s.r.o.");
         assert_eq!(contact.ico.as_deref(), Some("12345679"));
         assert_eq!(contact.dic.as_deref(), Some("CZ12345679"));
@@ -235,7 +244,7 @@ mod tests {
         let mut response = demo_response();
         response["sidlo"]["nazevUlice"] = serde_json::Value::Null;
         response["sidlo"]["cisloOrientacni"] = serde_json::Value::Null;
-        let contact = parse_subject(response, chrono::Utc::now()).expect("parses");
+        let contact = parse_subject(response, "12345679", chrono::Utc::now()).expect("parses");
         assert_eq!(contact.address.street, "Nové Město 1234");
     }
 
@@ -252,7 +261,13 @@ mod tests {
 
     #[test]
     fn missing_name_is_a_bad_response() {
-        let result = parse_subject(json!({ "ico": "12345679" }), chrono::Utc::now());
+        let result = parse_subject(json!({ "ico": "12345679" }), "12345679", chrono::Utc::now());
+        assert!(matches!(result, Err(AresError::BadResponse(_))));
+    }
+
+    #[test]
+    fn response_for_another_ico_is_refused() {
+        let result = parse_subject(demo_response(), "00000078", chrono::Utc::now());
         assert!(matches!(result, Err(AresError::BadResponse(_))));
     }
 }

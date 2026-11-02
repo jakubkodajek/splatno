@@ -1,0 +1,53 @@
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/
+# Run locally with `cargo deny check`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Fail on any RustSec advisory (vulnerability, unmaintained, unsound, yanked).
+yanked = "deny"
+# "Unmaintained" notices (not vulnerabilities) for crates the Tauri 2 stack
+# pulls in on Linux; there is no alternative without leaving Tauri. Re-check
+# when tauri, wry or gtk-rs update.
+ignore = [
+    # proc-macro-error, via gtk 0.18 (Linux webview).
+    { id = "RUSTSEC-2024-0370", reason = "transitive via tauri/gtk; no fix upstream" },
+    # zvariant, zbus_names, zvariant_derive: folded into zbus, via tauri's
+    # Linux D-Bus support.
+    { id = "RUSTSEC-2026-0370", reason = "transitive via tauri/zbus; no fix upstream" },
+    { id = "RUSTSEC-2026-0371", reason = "transitive via tauri/zbus; no fix upstream" },
+    { id = "RUSTSEC-2026-0372", reason = "transitive via tauri/zbus; no fix upstream" },
+]
+
+[licenses]
+# Licenses compatible with distributing Splatno under MIT.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    # File-level copyleft; only obliges sharing changes to those files.
+    # Used by option-ext (via directories).
+    "MPL-2.0",
+    # Permissive data licence of the Mozilla CA list in webpki-roots (TLS
+    # roots for the ARES client). No copyleft; whoever shares the data must
+    # pass the licence text on, which matters only if binaries are shipped.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between workspace crates (publish = false) are fine.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

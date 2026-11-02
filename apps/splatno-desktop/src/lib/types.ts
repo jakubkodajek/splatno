@@ -239,7 +239,7 @@ export interface ApprovalItem {
   detail: InvoiceDetail;
   profile: Profile | null;
   bank_account: BankAccount | null;
-  revision_matches: boolean;
+  is_current: boolean;
 }
 
 export interface PeriodTotals {

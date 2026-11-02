@@ -21,6 +21,7 @@ pub mod invoices;
 pub mod issuing;
 pub mod overview;
 pub mod profile;
+pub mod queries;
 
 use crate::domain::actor::Actor;
 use crate::error::{Error, Result};

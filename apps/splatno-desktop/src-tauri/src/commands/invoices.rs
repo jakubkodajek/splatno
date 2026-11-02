@@ -4,13 +4,12 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use splatno_core::db::{self, invoices::InvoiceFilter};
 use splatno_core::domain::actor::Actor;
-use splatno_core::domain::contact::Contact;
 use splatno_core::domain::invoice::{Invoice, InvoiceStatus};
-use splatno_core::domain::pending::PendingAction;
 use splatno_core::domain::totals::{self, Totals};
-use splatno_core::error::{Error, Issue, IssueCode};
-use splatno_core::money::{Amount, Currency};
-use splatno_core::service;
+use splatno_core::error::{Issue, IssueCode};
+use splatno_core::money::Amount;
+use splatno_core::service::queries::{InvoiceDetail, InvoiceSummary};
+use splatno_core::service::{self, queries};
 use tauri::State;
 use uuid::Uuid;
 
@@ -33,22 +32,6 @@ pub struct ListFilter {
     pub offset: u32,
 }
 
-/// One row of the invoice table.
-#[derive(Debug, Serialize)]
-pub struct InvoiceRow {
-    pub id: Uuid,
-    pub number: Option<String>,
-    pub status: InvoiceStatus,
-    pub overdue: bool,
-    pub customer_name: String,
-    pub issue_date: Option<NaiveDate>,
-    pub due_date: Option<NaiveDate>,
-    pub paid_at: Option<NaiveDate>,
-    pub total: Amount,
-    pub currency: Currency,
-    pub created_by: Actor,
-}
-
 /// Rows per page; matches core's page size cap.
 const PAGE_SIZE: u32 = db::invoices::MAX_PAGE_SIZE;
 
@@ -56,7 +39,7 @@ const PAGE_SIZE: u32 = db::invoices::MAX_PAGE_SIZE;
 pub fn list_invoices(
     state: State<'_, AppState>,
     filter: ListFilter,
-) -> CommandResult<Vec<InvoiceRow>> {
+) -> CommandResult<Vec<InvoiceSummary>> {
     let year_bounds = |year: i32| {
         (
             NaiveDate::from_ymd_opt(year, 1, 1),
@@ -72,91 +55,12 @@ pub fn list_invoices(
         limit: PAGE_SIZE,
         offset: filter.offset,
     };
-    let today = today();
-    state.with_db(|db| {
-        db.read(|tx| {
-            let invoices = db::invoices::list(tx, &core_filter)?;
-            invoices
-                .into_iter()
-                .map(|invoice| {
-                    let customer_name = customer_name(tx, &invoice)?;
-                    Ok(InvoiceRow {
-                        overdue: invoice.is_overdue(today),
-                        id: invoice.id,
-                        number: invoice.number,
-                        status: invoice.status,
-                        customer_name,
-                        issue_date: invoice.issue_date,
-                        due_date: invoice.due_date,
-                        paid_at: invoice.paid_at,
-                        total: invoice.totals.total,
-                        currency: invoice.currency,
-                        created_by: invoice.created_by,
-                    })
-                })
-                .collect()
-        })
-        .map_err(CommandError::from)
-    })
-}
-
-/// The printed name for issued invoices, the current contact name for drafts.
-fn customer_name(conn: &rusqlite::Connection, invoice: &Invoice) -> Result<String, Error> {
-    if let Some(customer) = &invoice.customer {
-        return Ok(customer.name.clone());
-    }
-    Ok(match invoice.contact_id {
-        Some(id) => db::contacts::get(conn, id)?
-            .map(|c| c.data.name)
-            .unwrap_or_default(),
-        None => String::new(),
-    })
-}
-
-/// Everything the editor and the detail view need about one invoice.
-#[derive(Debug, Serialize)]
-pub struct InvoiceDetail {
-    pub invoice: Invoice,
-    /// The current contact (for drafts this is what will be printed).
-    pub contact: Option<Contact>,
-    pub requests: Vec<PendingAction>,
-    pub overdue: bool,
-    /// Whether lines carry a VAT rate in the VAT mode that applies on the
-    /// invoice's issue date (or today for an undated draft).
-    pub charges_vat: bool,
+    state.with_db(|db| Ok(queries::invoice_summaries(db, &core_filter, today())?))
 }
 
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn get_invoice(state: State<'_, AppState>, id: Uuid) -> CommandResult<InvoiceDetail> {
-    state.with_db(|db| Ok(load_detail(db, id)?))
-}
-
-pub(crate) fn load_detail(
-    db: &mut splatno_core::Database,
-    id: Uuid,
-) -> Result<InvoiceDetail, Error> {
-    let today = today();
-    db.read(|tx| {
-        let invoice = db::invoices::get(tx, id)?.ok_or_else(|| Error::NotFound {
-            entity: "invoice",
-            id: id.to_string(),
-        })?;
-        let contact = match invoice.contact_id {
-            Some(contact_id) => db::contacts::get(tx, contact_id)?,
-            None => None,
-        };
-        let mode = match &invoice.supplier {
-            Some(supplier) => supplier.vat_mode,
-            None => db::profile::vat_mode_on(tx, invoice.issue_date.unwrap_or(today))?,
-        };
-        Ok(InvoiceDetail {
-            overdue: invoice.is_overdue(today),
-            requests: db::pending::for_invoice(tx, id)?,
-            charges_vat: mode.charges_vat(),
-            contact,
-            invoice,
-        })
-    })
+    state.with_db(|db| Ok(queries::invoice_detail(db, id, today())?))
 }
 
 #[tauri::command(async, rename_all = "snake_case")]
