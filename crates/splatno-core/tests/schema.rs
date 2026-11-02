@@ -6,7 +6,7 @@ use common::*;
 use rusqlite::params;
 use splatno_core::db::migrations::LATEST_VERSION;
 use splatno_core::domain::actor::Actor;
-use splatno_core::{Database, Error, service};
+use splatno_core::{Database, Error, db, service};
 
 #[test]
 fn file_database_uses_wal_and_current_schema() {
@@ -39,6 +39,17 @@ fn new_database_file_is_private() {
     Database::open(&path).expect("open");
     let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn new_data_directory_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let data = dir.path().join("data");
+    Database::open(&data.join("splatno.db")).expect("open");
+    let mode = std::fs::metadata(&data).expect("meta").permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
 }
 
 #[test]
@@ -79,10 +90,16 @@ fn trigger_refuses_changes_to_issued_invoice() {
         "UPDATE invoices SET number = '1' WHERE id = ?1",
         params![id],
     ));
-    assert_locked(conn.execute(
-        "UPDATE invoices SET status = 'draft' WHERE id = ?1",
-        params![id],
-    ));
+    let err = conn
+        .execute(
+            "UPDATE invoices SET status = 'draft' WHERE id = ?1",
+            params![id],
+        )
+        .expect_err("no way back to draft");
+    assert!(
+        err.to_string().contains("invalid_status_transition"),
+        "{err}"
+    );
     assert_locked(conn.execute("DELETE FROM invoices WHERE id = ?1", params![id]));
     assert_locked(conn.execute(
         "UPDATE invoice_lines SET unit_price_minor = 1 WHERE invoice_id = ?1",
@@ -162,4 +179,43 @@ fn core_reports_locked_invoice_before_the_trigger() {
     );
     let err = service::invoices::delete_draft(&mut db, Actor::Gui, id).expect_err("locked");
     assert_eq!(err.code(), "invoice_locked");
+}
+
+#[test]
+fn status_moves_forward_only() {
+    let (db, id) = issued_invoice();
+    let set = |status: &str| {
+        db.conn().execute(
+            "UPDATE invoices SET status = ?2 WHERE id = ?1",
+            params![id, status],
+        )
+    };
+    set("paid").expect("issued -> paid");
+    let err = set("issued").expect_err("paid -> issued");
+    assert!(
+        err.to_string().contains("invalid_status_transition"),
+        "{err}"
+    );
+    set("cancelled").expect("paid -> cancelled");
+    let err = set("paid").expect_err("cancelled -> paid");
+    assert!(
+        err.to_string().contains("invalid_status_transition"),
+        "{err}"
+    );
+}
+
+#[test]
+fn duplicate_number_is_a_coded_error() {
+    let (mut db, _) = issued_invoice();
+    // Simulate a sequence rewound by hand in an SQLite tool.
+    db.conn()
+        .execute("UPDATE number_sequences SET next_value = 1", [])
+        .expect("rewind");
+    let customer = db::contacts::get(db.conn(), 1)
+        .expect("get")
+        .expect("contact");
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let err = service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today())
+        .expect_err("number taken");
+    assert_eq!(err.code(), "invoice_number_taken");
 }

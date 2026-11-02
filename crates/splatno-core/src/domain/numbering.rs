@@ -9,7 +9,9 @@
 //! | `{NNNN}`  | counter, zero-padded to the number of `N` | `0042`  |
 //!
 //! Literals may use letters, digits, `-` and `_` (numbers end up in file
-//! names, so no `/`). The counter must appear exactly once.
+//! names, so no `/`). The counter must appear exactly once, and so must a
+//! year token: the counter restarts every year, so without the year the
+//! numbers of two years would collide.
 //!
 //! The variable symbol is the digits of the number. Czech bank symbols have
 //! at most 10 digits [no source — common convention for Czech payment
@@ -43,6 +45,10 @@ pub enum PatternError {
     InvalidChar(char),
     #[error("pattern needs exactly one counter token such as {{NNNN}}")]
     CounterCount,
+    #[error(
+        "pattern needs a year token, {{YYYY}} or {{YY}}, because the counter restarts every year"
+    )]
+    MissingYear,
     #[error("pattern produces {0} digits; a variable symbol allows at most 10")]
     TooManyDigits(usize),
 }
@@ -95,6 +101,12 @@ impl NumberPattern {
             .count();
         if counters != 1 {
             return Err(PatternError::CounterCount);
+        }
+        let has_year = segments
+            .iter()
+            .any(|s| matches!(s, Segment::Year4 | Segment::Year2));
+        if !has_year {
+            return Err(PatternError::MissingYear);
         }
         let parsed = NumberPattern { segments };
         let digits = parsed.digit_count();
@@ -193,7 +205,8 @@ mod tests {
         use PatternError::*;
         assert_eq!(NumberPattern::parse(""), Err(Empty));
         assert_eq!(NumberPattern::parse("{YYYY}"), Err(CounterCount));
-        assert_eq!(NumberPattern::parse("{NN}{NN}"), Err(CounterCount));
+        assert_eq!(NumberPattern::parse("{YY}{NN}{NN}"), Err(CounterCount));
+        assert_eq!(NumberPattern::parse("FV{NNNN}"), Err(MissingYear));
         assert_eq!(
             NumberPattern::parse("{YYYY}{MM}{NN}"),
             Err(UnknownToken("MM".into()))

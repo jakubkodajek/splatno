@@ -220,11 +220,21 @@ BEGIN
     SELECT RAISE(ABORT, 'invoice_locked: issued invoices are immutable');
 END;
 
-CREATE TRIGGER invoices_no_return_to_draft
+-- Status moves forward only. Allowed transitions, all in one place:
+--   draft          -> issued
+--   issued         -> partially_paid, paid, cancelled
+--   partially_paid -> paid, cancelled
+--   paid           -> cancelled  (credit note after payment, refund)
+CREATE TRIGGER invoices_status_forward_only
 BEFORE UPDATE OF status ON invoices
-WHEN OLD.status <> 'draft' AND NEW.status = 'draft'
+WHEN NEW.status <> OLD.status AND NOT (
+       (OLD.status = 'draft'          AND NEW.status = 'issued')
+    OR (OLD.status = 'issued'         AND NEW.status IN ('partially_paid', 'paid', 'cancelled'))
+    OR (OLD.status = 'partially_paid' AND NEW.status IN ('paid', 'cancelled'))
+    OR (OLD.status = 'paid'           AND NEW.status = 'cancelled')
+)
 BEGIN
-    SELECT RAISE(ABORT, 'invoice_locked: an issued invoice cannot become a draft');
+    SELECT RAISE(ABORT, 'invalid_status_transition');
 END;
 
 CREATE TRIGGER invoices_no_delete_issued

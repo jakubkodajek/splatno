@@ -33,6 +33,12 @@ pub enum Error {
     #[error("conflict: {0}")]
     Conflict(&'static str),
 
+    /// The database file is on a filesystem where SQLite cannot use WAL
+    /// (typically a network or synced drive). The string is the mode SQLite
+    /// reported instead.
+    #[error("SQLite cannot use WAL for this file (journal mode is {0:?}); move it to a local disk")]
+    WalUnavailable(String),
+
     #[error("database schema version {found} is newer than this build supports ({supported})")]
     SchemaTooNew { found: i64, supported: i64 },
 
@@ -55,6 +61,7 @@ impl Error {
             Error::InvoiceLocked(_) => "invoice_locked",
             Error::GuiOnly { .. } => "gui_only",
             Error::Conflict(code) => code,
+            Error::WalUnavailable(_) => "wal_unavailable",
             Error::SchemaTooNew { .. } => "schema_too_new",
             Error::Database(_) => "database_error",
             Error::Json(_) => "serialization_error",

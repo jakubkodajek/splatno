@@ -384,6 +384,9 @@ fn duplicate_creates_open_draft() {
     assert_eq!(copy.issue_date, None);
     assert_eq!(copy.lines, issued.lines);
     assert_eq!(copy.totals, issued.totals);
+    let audit = db::audit::for_entity(db.conn(), "invoice", &copy.id.to_string()).expect("audit");
+    let actions: Vec<_> = audit.iter().map(|e| e.action.as_str()).collect();
+    assert_eq!(actions, ["duplicate"]);
 }
 
 #[test]

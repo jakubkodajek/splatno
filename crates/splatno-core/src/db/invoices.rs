@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::sql;
 use crate::domain::invoice::{Invoice, InvoiceLine, InvoiceStatus, StoredTotals};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::money::Amount;
 
 /// Most invoices one [`list`] call returns.
@@ -104,9 +104,11 @@ pub fn replace_lines(conn: &Connection, invoice_id: Uuid, lines: &[InvoiceLine])
 }
 
 /// Turns a draft into an issued invoice: number, snapshots, dates, totals.
-/// Returns `false` if the row was not a draft.
+/// Returns `false` if the row was not a draft, and
+/// `Error::Conflict("invoice_number_taken")` if the number already exists
+/// (for example a sequence edited by hand in an SQLite tool).
 pub fn mark_issued(conn: &Connection, invoice: &Invoice) -> Result<bool> {
-    let changed = conn.execute(
+    let result = conn.execute(
         "UPDATE invoices SET status = 'issued', number = ?2, supplier_snapshot = ?3,
                              customer_snapshot = ?4, issue_date = ?5,
                              taxable_supply_date = ?6, due_date = ?7, variable_symbol = ?8,
@@ -127,8 +129,23 @@ pub fn mark_issued(conn: &Connection, invoice: &Invoice) -> Result<bool> {
             invoice.totals.total.minor(),
             invoice.issued_at,
         ],
-    )?;
-    Ok(changed == 1)
+    );
+    match result {
+        Ok(changed) => Ok(changed == 1),
+        Err(error) if is_unique_violation(&error, "invoices.number") => {
+            Err(Error::Conflict("invoice_number_taken"))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn is_unique_violation(error: &rusqlite::Error, column: &str) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(failure, Some(message))
+            if failure.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                && message.contains(column)
+    )
 }
 
 /// Sets an issued invoice's status to paid. Returns `false` if it was not in

@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// How long a connection waits for another writer before giving up.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -58,23 +58,30 @@ impl Database {
     /// Unix; on Windows the per-user data folder's ACL already restricts it).
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
+            create_private_dir(parent)?;
         }
         create_private_file(path)?;
         let conn = Connection::open(path)?;
-        Self::init(conn)
+        Self::init(conn, true)
     }
 
     /// An in-memory database for tests and previews.
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, false)
     }
 
-    fn init(mut conn: Connection) -> Result<Self> {
+    fn init(mut conn: Connection, require_wal: bool) -> Result<Self> {
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        // Returns the resulting mode ("wal", or "memory" for in-memory DBs).
-        let _mode: String =
+        // SQLite answers with the mode it actually uses. It stays in rollback
+        // mode where WAL is impossible, e.g. on a network filesystem
+        // (<https://www.sqlite.org/wal.html>); refuse rather than run silently
+        // without the concurrency guarantees. In-memory databases report
+        // "memory".
+        let mode: String =
             conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
+        if require_wal && !mode.eq_ignore_ascii_case("wal") {
+            return Err(Error::WalUnavailable(mode));
+        }
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         migrations::run(&mut conn)?;
@@ -114,6 +121,19 @@ impl Database {
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))?)
     }
+}
+
+/// Creates `dir` and missing parents; new directories get owner-only
+/// permissions (0700) on Unix. Existing directories are left as they are.
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
 }
 
 /// Creates an empty file with owner-only permissions if it does not exist.

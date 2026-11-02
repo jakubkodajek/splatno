@@ -27,57 +27,7 @@ pub fn create_draft(
     today: NaiveDate,
 ) -> Result<Invoice> {
     db.write(|tx| {
-        let mode = db::profile::vat_mode_on(tx, input.issue_date.unwrap_or(today))?;
-        check(validation::check_draft(
-            input.due_days,
-            Some(&input.note),
-            Some(&input.lines),
-            mode,
-        ))?;
-
-        let profile = db::profile::get(tx)?.unwrap_or_default();
-        let contact = load_contact(tx, input.contact_id)?;
-        let contact_data = contact.as_ref().map(|c| &c.data);
-
-        let lines = build_lines(&input.lines)?;
-        let now = db::sql_now();
-        let invoice = Invoice {
-            id: Uuid::new_v4(),
-            number: None,
-            status: InvoiceStatus::Draft,
-            kind: InvoiceKind::Invoice,
-            original_invoice_id: None,
-            contact_id: input.contact_id,
-            supplier: None,
-            customer: None,
-            issue_date: input.issue_date,
-            taxable_supply_date: input.taxable_supply_date,
-            due_days: input
-                .due_days
-                .or(contact_data.and_then(|c| c.default_due_days))
-                .unwrap_or(profile.default_due_days),
-            due_date: None,
-            variable_symbol: None,
-            currency: input.currency.unwrap_or(Currency::Czk),
-            exchange_rate: None,
-            language: input
-                .language
-                .or(contact_data.map(|c| c.language))
-                .unwrap_or_default(),
-            note: input.note.trim().to_owned(),
-            totals: compute_totals(&lines)?,
-            revision: 1,
-            created_by: actor,
-            created_at: now,
-            updated_at: now,
-            issued_at: None,
-            sent_at: None,
-            paid_at: None,
-            lines,
-        };
-
-        db::invoices::insert_draft(tx, &invoice)?;
-        db::invoices::replace_lines(tx, invoice.id, &invoice.lines)?;
+        let invoice = create_draft_in(tx, actor, &input, today)?;
         db::audit::record(
             tx,
             actor,
@@ -88,6 +38,68 @@ pub fn create_draft(
         )?;
         Ok(invoice)
     })
+}
+
+/// The draft-creation steps inside an open write transaction, without the
+/// audit entry (callers record what happened in their own words).
+fn create_draft_in(
+    tx: &Connection,
+    actor: Actor,
+    input: &DraftInput,
+    today: NaiveDate,
+) -> Result<Invoice> {
+    let mode = db::profile::vat_mode_on(tx, input.issue_date.unwrap_or(today))?;
+    check(validation::check_draft(
+        input.due_days,
+        Some(&input.note),
+        Some(&input.lines),
+        mode,
+    ))?;
+
+    let profile = db::profile::get(tx)?.unwrap_or_default();
+    let contact = load_contact(tx, input.contact_id)?;
+    let contact_data = contact.as_ref().map(|c| &c.data);
+
+    let lines = build_lines(&input.lines)?;
+    let now = db::sql_now();
+    let invoice = Invoice {
+        id: Uuid::new_v4(),
+        number: None,
+        status: InvoiceStatus::Draft,
+        kind: InvoiceKind::Invoice,
+        original_invoice_id: None,
+        contact_id: input.contact_id,
+        supplier: None,
+        customer: None,
+        issue_date: input.issue_date,
+        taxable_supply_date: input.taxable_supply_date,
+        due_days: input
+            .due_days
+            .or(contact_data.and_then(|c| c.default_due_days))
+            .unwrap_or(profile.default_due_days),
+        due_date: None,
+        variable_symbol: None,
+        currency: input.currency.unwrap_or(Currency::Czk),
+        exchange_rate: None,
+        language: input
+            .language
+            .or(contact_data.map(|c| c.language))
+            .unwrap_or_default(),
+        note: input.note.trim().to_owned(),
+        totals: compute_totals(&lines)?,
+        revision: 1,
+        created_by: actor,
+        created_at: now,
+        updated_at: now,
+        issued_at: None,
+        sent_at: None,
+        paid_at: None,
+        lines,
+    };
+
+    db::invoices::insert_draft(tx, &invoice)?;
+    db::invoices::replace_lines(tx, invoice.id, &invoice.lines)?;
+    Ok(invoice)
 }
 
 /// Applies a patch to a draft. Refused with [`Error::InvoiceLocked`] once the
@@ -154,20 +166,19 @@ pub fn update_draft(
 /// contact, lines, due days, currency, language and note (F5). Dates are left
 /// open so the new draft is issued with the day it is issued.
 pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) -> Result<Invoice> {
-    let source =
-        db::invoices::get(db.conn(), id)?.ok_or_else(|| Error::not_found("invoice", id))?;
-    let input = DraftInput {
-        contact_id: source.contact_id,
-        issue_date: None,
-        taxable_supply_date: None,
-        due_days: Some(source.due_days),
-        currency: Some(source.currency),
-        language: Some(source.language),
-        note: source.note.clone(),
-        lines: source.lines.iter().map(line_input).collect(),
-    };
-    let copy = create_draft(db, actor, input, today)?;
     db.write(|tx| {
+        let source = db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
+        let input = DraftInput {
+            contact_id: source.contact_id,
+            issue_date: None,
+            taxable_supply_date: None,
+            due_days: Some(source.due_days),
+            currency: Some(source.currency),
+            language: Some(source.language),
+            note: source.note.clone(),
+            lines: source.lines.iter().map(line_input).collect(),
+        };
+        let copy = create_draft_in(tx, actor, &input, today)?;
         db::audit::record(
             tx,
             actor,
@@ -175,9 +186,9 @@ pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) ->
             &copy.id.to_string(),
             "duplicate",
             &json!({ "source": id }),
-        )
-    })?;
-    Ok(copy)
+        )?;
+        Ok(copy)
+    })
 }
 
 /// Deletes a draft. Issued invoices are never deleted (the database refuses
