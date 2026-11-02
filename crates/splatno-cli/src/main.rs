@@ -6,8 +6,6 @@
 //! Diagnostics go to stderr; stdout carries only command output (the future
 //! `mcp` subcommand needs stdout for the protocol alone).
 
-#![allow(clippy::print_stdout)] // printing results is this tool's purpose
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -32,10 +30,6 @@ struct Cli {
     /// Path to the database file. Defaults to the platform data directory.
     #[arg(long, global = true, value_name = "PATH")]
     db: Option<PathBuf>,
-
-    /// Act as if today were this date (YYYY-MM-DD). For testing schedules.
-    #[arg(long, global = true, value_name = "DATE", hide = true)]
-    today: Option<NaiveDate>,
 
     #[command(subcommand)]
     command: Command,
@@ -108,7 +102,7 @@ fn main() -> Result<()> {
         None => splatno_core::paths::default_database_path()
             .context("cannot determine the data directory; pass --db")?,
     };
-    let today = cli.today.unwrap_or_else(|| Local::now().date_naive());
+    let today = today()?;
 
     match cli.command {
         Command::Init => {
@@ -117,16 +111,31 @@ fn main() -> Result<()> {
         }
         Command::Info => {
             let db = open(&path)?;
-            println!("database: {}", path.display());
-            println!(
+            out(format_args!("database: {}", path.display()));
+            out(format_args!(
                 "schema version: {} (this build: {LATEST_VERSION})",
                 db.schema_version()?
-            );
+            ));
         }
         Command::RunDue => run_due(&mut open(&path)?, today)?,
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
     }
     Ok(())
+}
+
+/// Today's local date. Debug builds (tests) may override it with
+/// `SPLATNO_TEST_TODAY=YYYY-MM-DD`; release builds always use the real
+/// clock, so nobody can shift the recurring schedule by passing a fake date.
+fn today() -> Result<NaiveDate> {
+    #[cfg(debug_assertions)]
+    if let Ok(value) = std::env::var("SPLATNO_TEST_TODAY") {
+        let date = value
+            .parse()
+            .with_context(|| format!("SPLATNO_TEST_TODAY={value:?} is not a YYYY-MM-DD date"))?;
+        eprintln!("warning: debug build, using SPLATNO_TEST_TODAY={date} instead of the clock");
+        return Ok(date);
+    }
+    Ok(Local::now().date_naive())
 }
 
 fn open(path: &Path) -> Result<Database> {
@@ -140,10 +149,10 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
 
     let report = recurring::run_due(db, ACTOR, today).context("recurring templates")?;
     for created in &report.created {
-        println!(
+        out(format_args!(
             "recurring: draft {} created from \"{}\" for {}",
             created.invoice_id, created.template_name, created.occurrence_on
-        );
+        ));
     }
     for failure in &report.failed {
         failed = true;
@@ -158,7 +167,7 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
         );
     }
     if report.created.is_empty() && report.failed.is_empty() {
-        println!("recurring: nothing due");
+        out(format_args!("recurring: nothing due"));
     }
 
     if failed {
@@ -172,7 +181,7 @@ fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate)
         RecurringCommand::List => {
             let templates = splatno_core::db::recurring::list(db.conn())?;
             if templates.is_empty() {
-                println!("no recurring templates");
+                out(format_args!("no recurring templates"));
             }
             for template in &templates {
                 print_template(template);
@@ -215,7 +224,7 @@ fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate)
         }
         RecurringCommand::Delete { id } => {
             recurring::delete_template(db, ACTOR, id)?;
-            println!("template {id} deleted");
+            out(format_args!("template {id} deleted"));
         }
     }
     Ok(())
@@ -228,7 +237,7 @@ fn print_template(template: &RecurringTemplate) {
         (true, Some(next)) => format!("next {next}"),
         (true, None) => "finished".to_owned(),
     };
-    println!(
+    out(format_args!(
         "{:>4}  {}  (contact {}, day {}, every {} month(s), {})",
         template.id,
         data.name,
@@ -236,5 +245,13 @@ fn print_template(template: &RecurringTemplate) {
         data.schedule.day_of_month,
         data.schedule.interval_months,
         next
-    );
+    ));
+}
+
+/// The only place this tool writes to stdout. Keeping it in one function
+/// leaves clippy's `print_stdout` guard on everywhere else, which the future
+/// `mcp` subcommand relies on (stdout carries only the protocol there).
+#[allow(clippy::print_stdout)]
+fn out(line: std::fmt::Arguments<'_>) {
+    println!("{line}");
 }

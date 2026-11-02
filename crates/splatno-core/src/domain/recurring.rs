@@ -23,13 +23,12 @@ use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::actor::Actor;
-use crate::domain::invoice::{LineInput, MAX_TEXT_CHARS};
+use crate::domain::invoice::LineInput;
 use crate::domain::language::Language;
+use crate::domain::text;
 use crate::error::{Issue, IssueCode};
 use crate::money::Currency;
 
-/// Longest template name, in characters.
-pub const MAX_NAME_CHARS: usize = 200;
 /// Longest allowed interval between two drafts.
 pub const MAX_INTERVAL_MONTHS: u32 = 12;
 /// Most drafts one template creates in a single `run_due` call. A computer
@@ -109,8 +108,9 @@ impl Schedule {
     }
 }
 
-/// A stored template with its lines.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A stored template with its lines. Serialize only: `deny_unknown_fields`
+/// on the flattened [`TemplateData`] does not combine with deserializing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecurringTemplate {
     pub id: i64,
     #[serde(flatten)]
@@ -132,8 +132,11 @@ impl RecurringTemplate {
 }
 
 /// The editable part of a template; used for create and update.
+///
+/// Unknown fields are refused, so a typo in a hand-written template JSON
+/// (`"due_day"`) is an error instead of a silently ignored setting.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct TemplateData {
     /// Shown in the template list, never printed.
     pub name: String,
@@ -167,8 +170,8 @@ impl TemplateData {
         let mut issues = Vec::new();
         if self.name.is_empty() {
             issues.push(Issue::new(IssueCode::Required, "template.name"));
-        } else if self.name.chars().count() > MAX_NAME_CHARS {
-            issues.push(Issue::new(IssueCode::OutOfRange, "template.name"));
+        } else if let Some(code) = text::check(&self.name, text::MAX_NAME_CHARS, false) {
+            issues.push(Issue::new(code, "template.name"));
         }
         if self.lines.is_empty() {
             issues.push(Issue::new(IssueCode::Required, "lines"));
@@ -179,8 +182,8 @@ impl TemplateData {
         {
             issues.push(Issue::new(IssueCode::DateOrder, "template.ends_on"));
         }
-        if self.note.chars().count() > MAX_TEXT_CHARS {
-            issues.push(Issue::new(IssueCode::OutOfRange, "note"));
+        if let Some(code) = text::check(&self.note, text::MAX_LONG_CHARS, true) {
+            issues.push(Issue::new(code, "note"));
         }
         issues
     }
@@ -300,6 +303,7 @@ mod tests {
             },
             starts_on: Some(date(2026, 12, 1)),
             ends_on: Some(date(2026, 11, 1)),
+            note: "abc\u{202E}fed".into(),
             ..TemplateData::default()
         }
         .normalized();
@@ -311,8 +315,21 @@ mod tests {
                 "lines",
                 "schedule.day_of_month",
                 "schedule.interval_months",
-                "template.ends_on"
+                "template.ends_on",
+                "note"
             ]
+        );
+
+        let typo = serde_json::from_str::<TemplateData>(r#"{"name": "x", "due_day": 14}"#);
+        assert!(typo.is_err(), "unknown fields are refused");
+
+        let multiline_name = TemplateData {
+            name: "a\nb".into(),
+            ..TemplateData::default()
+        };
+        assert_eq!(
+            multiline_name.validate()[0],
+            Issue::new(IssueCode::InvalidFormat, "template.name")
         );
     }
 }

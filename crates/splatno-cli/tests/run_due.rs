@@ -11,8 +11,11 @@ use splatno_core::domain::address::Address;
 use splatno_core::domain::contact::ContactData;
 use splatno_core::service;
 
-fn splatno(db: &Path, args: &[&str]) -> Output {
+/// Runs the binary with `today` as the date (test builds read
+/// `SPLATNO_TEST_TODAY`; release builds ignore it).
+fn splatno(db: &Path, today: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_splatno"))
+        .env("SPLATNO_TEST_TODAY", today)
         .arg("--db")
         .arg(db)
         .args(args)
@@ -64,16 +67,17 @@ fn run_due_creates_draft_from_template() {
 
     let created = splatno(
         &db_path,
+        "2026-11-02",
         &["recurring", "create", template.to_str().expect("utf-8")],
     );
     assert!(created.status.success(), "{created:?}");
     assert!(stdout(&created).contains("next 2026-12-01"), "{created:?}");
 
-    let early = splatno(&db_path, &["--today", "2026-11-30", "run-due"]);
+    let early = splatno(&db_path, "2026-11-30", &["run-due"]);
     assert!(early.status.success(), "{early:?}");
     assert!(stdout(&early).contains("nothing due"));
 
-    let due = splatno(&db_path, &["--today", "2026-12-01", "run-due"]);
+    let due = splatno(&db_path, "2026-12-01", &["run-due"]);
     assert!(due.status.success(), "{due:?}");
     assert!(stdout(&due).contains("for 2026-12-01"), "{due:?}");
 
