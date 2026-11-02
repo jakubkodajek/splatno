@@ -39,6 +39,9 @@ pub struct PendingAction {
     /// Draft revision the request was made for. Approval is refused if the
     /// draft changed since, so the user approves what the AI asked for.
     pub draft_revision: i64,
+    /// Fingerprint of everything the issued invoice would print, including
+    /// the customer and supplier data that are not part of the draft row.
+    pub draft_sha256: String,
     pub requested_by: Actor,
     pub created_at: DateTime<Utc>,
     pub state: PendingState,

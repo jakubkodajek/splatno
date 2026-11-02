@@ -1,8 +1,9 @@
 //! Invoice output (F8): the stored PDF, the editor preview, export to a file
-//! and the e-mail text. All read-only, so every actor may use them.
+//! and the e-mail text. Reading is open to every actor; writing a file
+//! (`export_pdf`) is not offered to the MCP server.
 
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
@@ -10,11 +11,12 @@ use uuid::Uuid;
 
 use crate::db::documents::{self, DocumentKind};
 use crate::db::{self, Database};
+use crate::domain::actor::Actor;
 use crate::domain::language::Language;
 use crate::error::{Error, Result};
 use crate::output::email::{self, EmailText};
 use crate::output::pdf::{self, RenderKind};
-use crate::service::issuing;
+use crate::service::{issuing, require_not_mcp};
 
 /// The PDF stored when the invoice was issued, after re-checking its SHA-256.
 pub fn issued_pdf(db: &mut Database, invoice_id: Uuid) -> Result<Vec<u8>> {
@@ -31,26 +33,70 @@ pub fn render_preview(db: &mut Database, invoice_id: Uuid, today: NaiveDate) -> 
     pdf::render(&invoice, RenderKind::Preview)
 }
 
-/// Writes the stored PDF to `dest` (after the hash check). Writes
-/// `dest.part` first and renames it, so `dest` is never left half-written.
-/// `std::fs::rename` replaces an existing file on Unix and Windows
-/// (<https://doc.rust-lang.org/std/fs/fn.rename.html>).
-pub fn export_pdf(db: &mut Database, invoice_id: Uuid, dest: &Path) -> Result<()> {
+/// Writes the stored PDF to `dest` (after the hash check). Not for the MCP
+/// server: AI clients must not choose where files are written.
+///
+/// - `overwrite == false`: `dest` must not exist. It is created with
+///   `create_new`, which fails on any existing file or symlink, so nothing
+///   is ever replaced.
+/// - `overwrite == true` (the GUI after the OS "replace?" dialog): writes
+///   `dest.part` first and renames it over `dest`, so `dest` is never left
+///   half-written. `rename` replaces a symlink itself, not its target, on
+///   Unix and Windows (<https://doc.rust-lang.org/std/fs/fn.rename.html>).
+///
+/// New files are readable by the current user only on Unix (mode 0600).
+pub fn export_pdf(
+    db: &mut Database,
+    actor: Actor,
+    invoice_id: Uuid,
+    dest: &Path,
+    overwrite: bool,
+) -> Result<()> {
+    require_not_mcp(actor, "export_pdf")?;
     let bytes = issued_pdf(db, invoice_id)?;
+    if !overwrite {
+        return match write_new(dest, &bytes) {
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                Err(Error::Conflict("file_exists"))
+            }
+            other => Ok(other?),
+        };
+    }
+
     let mut part = dest.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
-    let written = (|| {
-        let mut file = File::create(&part)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        fs::rename(&part, dest)
-    })();
-    if written.is_err() {
-        // Best effort; the original error is what matters.
-        let _ = fs::remove_file(&part);
+    // A stale .part from a crashed export; ignore "not found".
+    match fs::remove_file(&part) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err.into()),
+        _ => {}
     }
-    Ok(written?)
+    write_new(&part, &bytes)?;
+    if let Err(err) = fs::rename(&part, dest) {
+        // Best effort; the rename error is what matters.
+        let _ = fs::remove_file(&part);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+/// Creates `path` (never replacing anything), writes `bytes` and syncs.
+/// Removes the file again if writing fails.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    if written.is_err() {
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    written
 }
 
 /// Ready-to-copy e-mail subject and body for an issued invoice.

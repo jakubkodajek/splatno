@@ -14,7 +14,8 @@ use splatno_core::{db, service};
 fn ai_request_is_issued_on_approval() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Mcp, &customer);
-    let request = approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("request");
+    let request =
+        approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
     assert_eq!(request.state, PendingState::Pending);
 
     let err = approvals::approve(&mut db, Actor::Mcp, request.id, today()).expect_err("mcp");
@@ -36,8 +37,8 @@ fn ai_request_is_issued_on_approval() {
 fn repeated_request_is_idempotent() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Mcp, &customer);
-    let first = approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("first");
-    let second = approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("second");
+    let first = approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("first");
+    let second = approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("second");
     assert_eq!(first.id, second.id);
 }
 
@@ -45,7 +46,8 @@ fn repeated_request_is_idempotent() {
 fn edited_draft_cannot_be_approved_blindly() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Mcp, &customer);
-    let request = approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("request");
+    let request =
+        approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
     let patch = DraftPatch {
         lines: Some(vec![line("Jiná práce", dec!(100), "1000")]),
         ..DraftPatch::default()
@@ -56,7 +58,7 @@ fn edited_draft_cannot_be_approved_blindly() {
     assert_eq!(err.code(), "draft_changed_since_request");
 
     // A new request supersedes the stale one.
-    let fresh = approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("fresh");
+    let fresh = approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("fresh");
     assert_ne!(fresh.id, request.id);
     let old = db::pending::get(db.conn(), request.id)
         .expect("get")
@@ -73,7 +75,8 @@ fn edited_draft_cannot_be_approved_blindly() {
 fn rejection_reason_is_readable() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Mcp, &customer);
-    let request = approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("request");
+    let request =
+        approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
     approvals::reject(&mut db, Actor::Gui, request.id, " Wrong client ").expect("reject");
     let history = db::pending::for_invoice(db.conn(), draft.id).expect("history");
     assert_eq!(history[0].decision_reason.as_deref(), Some("Wrong client"));
@@ -87,10 +90,12 @@ fn rejection_reason_is_readable() {
 fn failed_approval_keeps_request_pending() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Mcp, &customer);
-    let request = approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("request");
+    // The profile is incomplete already when the AI asks.
     let mut profile = demo_profile();
     profile.ico = None;
     service::profile::save_profile(&mut db, Actor::Gui, profile).expect("break profile");
+    let request =
+        approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
 
     let err = approvals::approve(&mut db, Actor::Gui, request.id, today()).expect_err("invalid");
     assert_eq!(err.code(), "validation_failed");
@@ -104,7 +109,51 @@ fn failed_approval_keeps_request_pending() {
 fn draft_with_open_request_cannot_be_deleted() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Mcp, &customer);
-    approvals::request_issue(&mut db, Actor::Mcp, draft.id).expect("request");
+    approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
     let err = service::invoices::delete_draft(&mut db, Actor::Gui, draft.id).expect_err("open");
     assert_eq!(err.code(), "pending_action_open");
+}
+
+#[test]
+fn contact_edit_after_request_blocks_approval() {
+    // Regression for the approval TOCTOU from the security review: the
+    // customer is snapshotted from the contacts table, outside the draft row.
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Mcp, &customer);
+    let request =
+        approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
+    let mut changed = demo_customer();
+    changed.name = "Attacker Ltd".into();
+    service::contacts::update_contact(&mut db, Actor::Mcp, customer.id, changed).expect("edit");
+
+    let err = approvals::approve(&mut db, Actor::Gui, request.id, today()).expect_err("stale");
+    assert_eq!(err.code(), "draft_changed_since_request");
+    let invoice = db::invoices::get(db.conn(), draft.id)
+        .expect("get")
+        .expect("exists");
+    assert!(invoice.is_draft());
+}
+
+#[test]
+fn bank_account_change_after_request_blocks_approval() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Mcp, &customer);
+    let request =
+        approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
+    let mut other = demo_account();
+    other.account_number = "19-2000145399".into();
+    service::profile::add_bank_account(&mut db, Actor::Gui, other).expect("new default");
+
+    let err = approvals::approve(&mut db, Actor::Gui, request.id, today()).expect_err("stale");
+    assert_eq!(err.code(), "draft_changed_since_request");
+}
+
+#[test]
+fn request_records_a_sha256_fingerprint() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Mcp, &customer);
+    let request =
+        approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
+    assert_eq!(request.draft_sha256.len(), 64);
+    assert!(request.draft_sha256.chars().all(|c| c.is_ascii_hexdigit()));
 }

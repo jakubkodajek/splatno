@@ -27,6 +27,7 @@
 
 use chrono::NaiveDate;
 
+use crate::domain::bank::{self, AccountCheck};
 use crate::money::{Amount, Currency};
 
 /// Largest amount `AM` can hold: 10 characters including the dot.
@@ -74,7 +75,7 @@ impl PaymentRequest<'_> {
         if self.amount < Amount::from_minor(100) || self.amount > MAX_AMOUNT {
             return Err(SpaydError::AmountOutOfRange);
         }
-        if !crate::domain::bank::is_valid_iban(self.iban) {
+        if bank::check_iban(self.iban) != AccountCheck::Valid {
             return Err(SpaydError::InvalidIban);
         }
         if let Some(vs) = self.variable_symbol {

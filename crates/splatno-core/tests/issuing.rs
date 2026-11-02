@@ -402,3 +402,52 @@ fn mark_paid_by_hand() {
     assert_eq!(paid.status, InvoiceStatus::Paid);
     assert_eq!(paid.paid_at, Some(date(2026, 11, 10)));
 }
+
+#[test]
+fn printed_text_rejects_bidi_overrides_and_controls() {
+    let mut db = Database::open_in_memory().expect("open");
+    let err = service::contacts::create_contact(
+        &mut db,
+        Actor::Mcp,
+        ContactData {
+            name: "Firma\u{202E}ab".into(),
+            address: address("CZ"),
+            ..ContactData::default()
+        },
+    )
+    .expect_err("bidi override");
+    assert_eq!(
+        err.issues(),
+        [Issue::new(IssueCode::InvalidFormat, "contact.name")]
+    );
+
+    let err = service::contacts::create_contact(
+        &mut db,
+        Actor::Mcp,
+        ContactData {
+            name: "x".repeat(201),
+            ..ContactData::default()
+        },
+    )
+    .expect_err("too long");
+    assert_eq!(
+        err.issues(),
+        [Issue::new(IssueCode::OutOfRange, "contact.name")]
+    );
+}
+
+#[test]
+fn bank_account_checksums_are_enforced() {
+    let mut db = Database::open_in_memory().expect("open");
+    let mut account = demo_account();
+    account.account_number = "1000000006".into();
+    account.iban = Some("CZ6508000000192000145399".into());
+    let err = service::profile::add_bank_account(&mut db, Actor::Gui, account).expect_err("bad");
+    assert_eq!(
+        err.issues(),
+        [
+            Issue::new(IssueCode::InvalidChecksum, "bank_account.account_number"),
+            Issue::new(IssueCode::InvalidFormat, "bank_account.iban"),
+        ]
+    );
+}

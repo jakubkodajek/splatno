@@ -204,7 +204,7 @@ impl PaymentView {
         PaymentView {
             account: domestic,
             iban: payee_iban(account)
-                .map(|iban| bank::format_iban(&iban))
+                .map(|iban| format::iban(&iban))
                 .unwrap_or_default(),
             amount,
         }

@@ -93,7 +93,7 @@ fn qr_platba_payload_matches_the_invoice() {
     let invoice = issue(&mut db, &draft);
     // IBAN of the fictional 1000000005/2010.
     assert_eq!(
-        pdf::qr_payload(&invoice).as_deref(),
+        pdf::qr_payload(&invoice).ok().flatten().as_deref(),
         Some(
             "SPD*1.0*ACC:CZ8920100000001000000005*AM:8500.00*CC:CZK*DT:20261116\
              *MSG:Faktura 20260001*RN:Jan Demo*X-VS:20260001"
@@ -235,17 +235,69 @@ fn export_writes_the_stored_bytes() {
     assert_eq!(name, "faktura-2026-0001.pdf");
     let dest = dir.path().join(name);
 
-    service::documents::export_pdf(&mut db, invoice.id, &dest).expect("export");
-    // Exporting again overwrites.
-    service::documents::export_pdf(&mut db, invoice.id, &dest).expect("export again");
+    let export = |db: &mut Database, actor, overwrite| {
+        service::documents::export_pdf(db, actor, invoice.id, &dest, overwrite)
+    };
+
+    export(&mut db, Actor::Gui, false).expect("export");
+    // An existing file is kept unless the caller confirms overwriting.
+    let err = export(&mut db, Actor::Cli, false).expect_err("exists");
+    assert_eq!(err.code(), "file_exists");
+    // A stale .part from a crashed export does not block the next one.
+    let mut part = dest.clone().into_os_string();
+    part.push(".part");
+    std::fs::write(&part, b"stale").expect("stale part");
+    export(&mut db, Actor::Gui, true).expect("overwrite");
+
     let written = std::fs::read(&dest).expect("read back");
     let stored = service::documents::issued_pdf(&mut db, invoice.id).expect("pdf");
     assert_eq!(written, stored);
-    assert_eq!(
-        std::fs::read_dir(dir.path()).expect("dir").count(),
-        1,
-        "no .part left"
-    );
+    let files = std::fs::read_dir(dir.path()).expect("dir").count();
+    assert_eq!(files, 1, "no .part left");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&dest).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // The MCP server may not choose where files are written.
+    let err = export(&mut db, Actor::Mcp, true).expect_err("mcp");
+    assert_eq!(err.code(), "gui_only");
+}
+
+/// A CZK invoice that cannot carry a QR code is not issued at all.
+#[test]
+fn issue_fails_when_qr_platba_cannot_be_built() {
+    let (mut db, customer) = ready_db();
+    // 10 000 000.00 CZK is one haléř over SPAYD's maximum amount.
+    let draft = service::invoices::create_draft(
+        &mut db,
+        Actor::Gui,
+        DraftInput {
+            contact_id: Some(customer.id),
+            lines: vec![line("Big", dec!(1), "10000000")],
+            ..DraftInput::default()
+        },
+        today(),
+    )
+    .expect("draft");
+    let err = service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today())
+        .expect_err("no QR, no issue");
+    assert_eq!(err.code(), "render_failed");
+    assert!(err.to_string().contains("qr_platba"), "{err}");
+
+    // Rolled back: still a draft, and the number was not used.
+    let still = db::invoices::get(db.conn(), draft.id)
+        .expect("get")
+        .expect("exists");
+    assert!(still.is_draft());
+    let next = demo_draft(&mut db, Actor::Gui, &customer);
+    assert_eq!(issue(&mut db, &next).number.as_deref(), Some("20260001"));
+
+    // The preview still works, without the code.
+    service::documents::render_preview(&mut db, draft.id, today()).expect("preview");
 }
 
 #[test]

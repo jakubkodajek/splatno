@@ -97,7 +97,7 @@ fn main() -> Result<()> {
         today,
     )?;
     let invoice = service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today)?;
-    service::documents::export_pdf(&mut db, invoice.id, &out)?;
+    service::documents::export_pdf(&mut db, Actor::Gui, invoice.id, &out, true)?;
     eprintln!("wrote {}", out.display());
     Ok(())
 }

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use splatno_core::db::migrations::LATEST_VERSION;
+use splatno_core::domain::actor::Actor;
 use splatno_core::domain::invoice::Invoice;
 use splatno_core::output::email::EmailText;
 use splatno_core::{Database, db, service};
@@ -42,6 +43,9 @@ enum Command {
         number: String,
         /// Output file. Defaults to faktura-<number>.pdf or invoice-<number>.pdf.
         out: Option<PathBuf>,
+        /// Replace the output file if it exists.
+        #[arg(long)]
+        force: bool,
     },
     /// Print a ready-to-send e-mail subject and body for an issued invoice.
     EmailText {
@@ -68,13 +72,13 @@ fn main() -> Result<()> {
                 Database::open(&path).with_context(|| format!("cannot open {}", path.display()))?;
             print_info(&path, db.schema_version()?);
         }
-        Command::ExportPdf { number, out } => {
+        Command::ExportPdf { number, out, force } => {
             let mut db = open(&path)?;
             let invoice = find_invoice(&mut db, &number)?;
             let out = out.unwrap_or_else(|| {
                 PathBuf::from(service::documents::pdf_file_name(&number, invoice.language))
             });
-            service::documents::export_pdf(&mut db, invoice.id, &out)
+            service::documents::export_pdf(&mut db, Actor::Cli, invoice.id, &out, force)
                 .with_context(|| format!("cannot export invoice {number}"))?;
             eprintln!("wrote {}", out.display());
         }

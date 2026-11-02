@@ -1,97 +1,100 @@
-//! Czech bank account numbers and IBAN.
+//! Bank account number checks. A typo here sends the customer's money to
+//! someone else, so both the Czech account number and the IBAN are verified
+//! with their checksums.
 //!
-//! QR Platba needs the payee account as an IBAN, while Czech users usually
-//! know theirs as `prefix-number/bank code`. This module checks the domestic
-//! number and derives the IBAN from it.
-//!
-//! Sources:
-//! - Account checksum: ČNB decree 169/2011 Sb., "o pravidlech tvorby čísla
-//!   účtu", weights 6, 3, 7, 9, 10, 5, 8, 4, 2, 1 for the number and
-//!   10, 5, 8, 4, 2, 1 for the prefix, sum divisible by 11
-//!   (<https://www.cnb.cz/cs/platebni-styk/iban/>).
-//! - Czech IBAN layout `CZkk BBBB PPPPPP NNNNNNNNNN` (bank code, zero-padded
-//!   prefix, zero-padded number) and the ISO 13616 mod-97 check digits (same
-//!   ČNB page).
+//! - Czech account: `[prefix-]number`, prefix up to 6 digits, number 2 to 10
+//!   digits, each with a weighted modulo-11 checksum (ČNB vyhláška
+//!   č. 169/2011 Sb., <https://www.cnb.cz/cs/platebni-styk/pravni-predpisy/vyhlaska-c-169-2011-sb/>).
+//! - IBAN: ISO 13616, remainder 1 modulo 97 after moving the first four
+//!   characters to the end and replacing letters with 10–35
+//!   (<https://www.ecbs.org/iban/>). A Czech IBAN is 24 characters: `CZ`,
+//!   two check digits, bank code (4), prefix (6) and number (10).
 
-/// Weights for the 10-digit account number, left to right.
-const NUMBER_WEIGHTS: [u32; 10] = [6, 3, 7, 9, 10, 5, 8, 4, 2, 1];
-/// Weights for the 6-digit prefix, left to right.
+/// Weights for the 6-digit prefix (ČNB 169/2011).
 const PREFIX_WEIGHTS: [u32; 6] = [10, 5, 8, 4, 2, 1];
+/// Weights for the 10-digit number (ČNB 169/2011).
+const NUMBER_WEIGHTS: [u32; 10] = [6, 3, 7, 9, 10, 5, 8, 4, 2, 1];
+/// Length of a Czech IBAN.
+pub const CZ_IBAN_LEN: usize = 24;
 
-/// A Czech account split into its parts. Both parts are digits only.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CzechAccount<'a> {
-    pub prefix: Option<&'a str>,
-    pub number: &'a str,
+/// Outcome of checking an account number or IBAN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountCheck {
+    Valid,
+    BadFormat,
+    BadChecksum,
 }
 
-impl<'a> CzechAccount<'a> {
-    /// Splits `[prefix-]number`. Checks the shape only (prefix up to 6
-    /// digits, number 2 to 10 digits).
-    pub fn parse(value: &'a str) -> Option<Self> {
-        let (prefix, number) = match value.split_once('-') {
-            Some((prefix, number)) => (Some(prefix), number),
-            None => (None, value),
-        };
-        let digits = |s: &str, max: usize| {
-            !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit())
-        };
-        let shape_ok =
-            prefix.is_none_or(|p| digits(p, 6)) && digits(number, 10) && number.len() >= 2;
-        shape_ok.then_some(CzechAccount { prefix, number })
-    }
-
-    /// True when both parts pass the mod-11 checksum.
-    pub fn has_valid_checksum(&self) -> bool {
-        let prefix_ok = self
-            .prefix
-            .is_none_or(|p| weighted_sum(p, &PREFIX_WEIGHTS).is_multiple_of(11));
-        prefix_ok && weighted_sum(self.number, &NUMBER_WEIGHTS).is_multiple_of(11)
+/// Checks a Czech account number such as `19-2000145399` or `2000145399`.
+pub fn check_czech_account(value: &str) -> AccountCheck {
+    let Some((prefix, number)) = split_account(value) else {
+        return AccountCheck::BadFormat;
+    };
+    let prefix_ok = prefix.is_none_or(|p| weighted_mod11_ok(p, &PREFIX_WEIGHTS));
+    if prefix_ok && weighted_mod11_ok(number, &NUMBER_WEIGHTS) {
+        AccountCheck::Valid
+    } else {
+        AccountCheck::BadChecksum
     }
 }
 
-/// Sum of digits times weights, with the digits right-aligned to the weights
-/// (missing leading digits count as zeros).
-fn weighted_sum(digits: &str, weights: &[u32]) -> u32 {
-    let offset = weights.len().saturating_sub(digits.len());
-    digits
-        .bytes()
-        .zip(&weights[offset..])
-        .map(|(digit, weight)| u32::from(digit - b'0') * weight)
-        .sum()
+/// Checks an IBAN in electronic form (no spaces, upper case).
+pub fn check_iban(iban: &str) -> AccountCheck {
+    let shape_ok = (15..=34).contains(&iban.len())
+        && iban
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
+        && iban.chars().take(2).all(|c| c.is_ascii_uppercase())
+        && iban.chars().skip(2).take(2).all(|c| c.is_ascii_digit());
+    let length_ok = !iban.starts_with("CZ") || iban.len() == CZ_IBAN_LEN;
+    if !shape_ok || !length_ok {
+        return AccountCheck::BadFormat;
+    }
+    let (head, tail) = iban.split_at(4);
+    if mod97(&format!("{tail}{head}")) == Some(1) {
+        AccountCheck::Valid
+    } else {
+        AccountCheck::BadChecksum
+    }
 }
 
-/// Builds the IBAN for a Czech account, e.g. `19-2000145399` at `0800` gives
-/// `CZ6508000000192000145399`. Returns `None` if the account or the bank code
-/// has the wrong shape. Does not check the domestic checksum.
-pub fn czech_iban(account_number: &str, bank_code: &str) -> Option<String> {
-    let account = CzechAccount::parse(account_number)?;
-    if bank_code.len() != 4 || !bank_code.bytes().all(|b| b.is_ascii_digit()) {
+/// The Czech IBAN for an account number and bank code, or `None` if the
+/// inputs are not well-formed.
+pub fn czech_iban(account: &str, bank_code: &str) -> Option<String> {
+    let (prefix, number) = split_account(account)?;
+    if bank_code.len() != 4 || !bank_code.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let bban = format!(
-        "{bank_code}{:0>6}{:0>10}",
-        account.prefix.unwrap_or(""),
-        account.number
-    );
+    let bban = format!("{bank_code}{:0>6}{number:0>10}", prefix.unwrap_or("0"));
     let check = 98 - mod97(&format!("{bban}CZ00"))?;
     Some(format!("CZ{check:02}{bban}"))
 }
 
-/// True when `iban` (no spaces, upper case) has a valid ISO 13616 checksum.
-pub fn is_valid_iban(iban: &str) -> bool {
-    let shape_ok = (15..=34).contains(&iban.len())
-        && iban
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
-        && iban.bytes().take(2).all(|b| b.is_ascii_uppercase())
-        && iban.bytes().skip(2).take(2).all(|b| b.is_ascii_digit());
-    // Move the country code and check digits to the end, then mod 97 == 1.
-    shape_ok && mod97(&format!("{}{}", &iban[4..], &iban[..4])) == Some(1)
+/// Splits `[prefix-]number` and checks digit counts.
+fn split_account(value: &str) -> Option<(Option<&str>, &str)> {
+    let all_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let (prefix, number) = match value.split_once('-') {
+        Some((prefix, number)) => (Some(prefix), number),
+        None => (None, value),
+    };
+    let prefix_ok = prefix.is_none_or(|p| all_digits(p) && p.len() <= 6);
+    (prefix_ok && all_digits(number) && (2..=10).contains(&number.len()))
+        .then_some((prefix, number))
 }
 
-/// ISO 7064 mod 97 over an alphanumeric string, letters counting as 10..35.
-/// Processes one digit at a time, so the number never overflows.
+/// Right-aligns `digits` to the weights and checks `sum % 11 == 0`.
+fn weighted_mod11_ok(digits: &str, weights: &[u32]) -> bool {
+    let offset = weights.len().saturating_sub(digits.len());
+    let sum: u32 = digits
+        .chars()
+        .filter_map(|c| c.to_digit(10))
+        .zip(&weights[offset..])
+        .map(|(digit, weight)| digit * weight)
+        .sum();
+    sum.is_multiple_of(11)
+}
+
+/// Remainder modulo 97 of an alphanumeric string, letters as 10–35.
 fn mod97(value: &str) -> Option<u32> {
     let mut remainder = 0u32;
     for c in value.chars() {
@@ -105,68 +108,61 @@ fn mod97(value: &str) -> Option<u32> {
     Some(remainder)
 }
 
-/// Groups an IBAN in fours for printing: `CZ65 0800 0000 1920 0014 5399`.
-pub fn format_iban(iban: &str) -> String {
-    let mut out = String::with_capacity(iban.len() + iban.len() / 4);
-    for (index, c) in iban.chars().enumerate() {
-        if index > 0 && index % 4 == 0 {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn checksum() {
-        // Example account from the SPAYD article on Wikipedia
-        // (CZ5855000000001265098001 = 1265098001/5500).
-        assert!(CzechAccount::parse("1265098001").is_some_and(|a| a.has_valid_checksum()));
-        assert!(CzechAccount::parse("19-2000145399").is_some_and(|a| a.has_valid_checksum()));
-        assert!(!CzechAccount::parse("2000000001").is_some_and(|a| a.has_valid_checksum()));
-        assert!(!CzechAccount::parse("18-2000145399").is_some_and(|a| a.has_valid_checksum()));
-    }
+    // Reference vector: the example account and IBAN published by banks and
+    // ČNB, 19-2000145399/0800 = CZ65 0800 0000 1920 0014 5399.
+    const EXAMPLE_ACCOUNT: &str = "19-2000145399";
+    const EXAMPLE_IBAN: &str = "CZ6508000000192000145399";
 
     #[test]
-    fn shape() {
-        assert!(CzechAccount::parse("1234567-2000145399").is_none());
-        assert!(CzechAccount::parse("-2000145399").is_none());
-        assert!(CzechAccount::parse("1").is_none());
-        assert!(CzechAccount::parse("12345678901").is_none());
-    }
-
-    #[test]
-    fn iban_from_czech_account() {
+    fn czech_account_checksum() {
+        assert_eq!(check_czech_account(EXAMPLE_ACCOUNT), AccountCheck::Valid);
+        assert_eq!(check_czech_account("2000145399"), AccountCheck::Valid);
         assert_eq!(
-            czech_iban("1265098001", "5500").as_deref(),
-            Some("CZ5855000000001265098001")
+            check_czech_account("19-2000145398"),
+            AccountCheck::BadChecksum
         );
-        // ČNB's own example.
         assert_eq!(
-            czech_iban("19-2000145399", "0800").as_deref(),
-            Some("CZ6508000000192000145399")
+            check_czech_account("18-2000145399"),
+            AccountCheck::BadChecksum
         );
-        assert_eq!(czech_iban("19-2000145399", "80"), None);
+        assert_eq!(
+            check_czech_account("1234567-2000145399"),
+            AccountCheck::BadFormat
+        );
+        assert_eq!(check_czech_account("-2000145399"), AccountCheck::BadFormat);
+        assert_eq!(check_czech_account("1"), AccountCheck::BadFormat);
+        assert_eq!(check_czech_account("12345678901"), AccountCheck::BadFormat);
     }
 
     #[test]
     fn iban_checksum() {
-        assert!(is_valid_iban("CZ6508000000192000145399"));
-        assert!(is_valid_iban("DE89370400440532013000"));
-        assert!(!is_valid_iban("CZ6608000000192000145399"));
-        assert!(!is_valid_iban("cz6508000000192000145399"));
-        assert!(!is_valid_iban("CZ65"));
+        assert_eq!(check_iban(EXAMPLE_IBAN), AccountCheck::Valid);
+        assert_eq!(
+            check_iban("CZ6508000000192000145398"),
+            AccountCheck::BadChecksum
+        );
+        assert_eq!(
+            check_iban("CZ650800000019200014539"),
+            AccountCheck::BadFormat
+        );
+        assert_eq!(
+            check_iban("cz6508000000192000145399"),
+            AccountCheck::BadFormat
+        );
+        // Generic example from the ECBS/ISO 13616 documentation.
+        assert_eq!(check_iban("GB82WEST12345698765432"), AccountCheck::Valid);
     }
 
     #[test]
-    fn iban_grouping() {
+    fn builds_czech_iban() {
         assert_eq!(
-            format_iban("CZ6508000000192000145399"),
-            "CZ65 0800 0000 1920 0014 5399"
+            czech_iban(EXAMPLE_ACCOUNT, "0800").as_deref(),
+            Some(EXAMPLE_IBAN)
         );
+        assert_eq!(czech_iban("2000145399", "08x0"), None);
     }
 }

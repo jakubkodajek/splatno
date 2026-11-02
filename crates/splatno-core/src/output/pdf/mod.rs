@@ -30,6 +30,8 @@ use typst_pdf::{PdfOptions, PdfStandard, PdfStandards, Timestamp};
 
 use crate::domain::invoice::Invoice;
 use crate::error::{Error, Result};
+use crate::money::Amount;
+use crate::output::spayd::SpaydError;
 use crate::output::{qr, spayd};
 
 /// Whether a render is the final document or a draft preview.
@@ -50,7 +52,16 @@ pub fn render(invoice: &Invoice, kind: RenderKind) -> Result<Vec<u8>> {
     let view = InvoiceView::new(invoice, preview)
         .ok_or_else(|| render_error("invoice has no snapshots or its totals overflow"))?;
     let data = serde_json::to_string(&view)?;
-    let qr_svg = qr_payload(invoice)
+    let payload = match kind {
+        // An issued CZK invoice must carry its QR code: fail (and roll the
+        // issue back) rather than freeze an invoice without it.
+        RenderKind::Issued => {
+            qr_payload(invoice).map_err(|err| render_error(&format!("qr_platba: {err}")))?
+        }
+        // A draft may be incomplete; preview it without the code.
+        RenderKind::Preview => qr_payload(invoice).ok().flatten(),
+    };
+    let qr_svg = payload
         .map(|payload| qr::svg(&payload))
         .transpose()
         .map_err(|err| render_error(&format!("QR code: {err}")))?;
@@ -71,15 +82,18 @@ pub fn render(invoice: &Invoice, kind: RenderKind) -> Result<Vec<u8>> {
     typst_pdf::pdf(&document, &options).map_err(|errors| render_error(&join_diagnostics(&errors)))
 }
 
-/// The QR Platba string for an invoice, or `None` when it cannot have one
-/// (not CZK, amount out of range, no usable account). The PDF is still
-/// issued without the code in that case; the account and amount are printed.
-pub fn qr_payload(invoice: &Invoice) -> Option<String> {
-    if !currency_has_qr(invoice.currency) {
-        return None;
+/// The QR Platba string for an invoice.
+///
+/// `Ok(None)` when the invoice has no QR code by design: not CZK, or nothing
+/// to pay (total below 1.00, the smallest amount SPAYD can carry). An error
+/// when it should have one but the data does not fit SPAYD (no valid IBAN,
+/// total above 9 999 999.99, variable symbol over 10 digits).
+pub fn qr_payload(invoice: &Invoice) -> Result<Option<String>, SpaydError> {
+    if !currency_has_qr(invoice.currency) || invoice.totals.total < Amount::from_minor(100) {
+        return Ok(None);
     }
-    let supplier = invoice.supplier.as_ref()?;
-    let iban = payee_iban(&supplier.bank_account)?;
+    let supplier = invoice.supplier.as_ref().ok_or(SpaydError::InvalidIban)?;
+    let iban = payee_iban(&supplier.bank_account).ok_or(SpaydError::InvalidIban)?;
     let number = invoice.number.as_deref().unwrap_or("");
     let message = payment_message(invoice.language, number);
     spayd::PaymentRequest {
@@ -95,7 +109,7 @@ pub fn qr_payload(invoice: &Invoice) -> Option<String> {
         message: if number.is_empty() { "" } else { &message },
     }
     .to_spayd()
-    .ok()
+    .map(Some)
 }
 
 /// The PDF creation date. Typst needs it for PDF/A metadata; `None` only for

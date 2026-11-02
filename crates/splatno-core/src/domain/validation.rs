@@ -16,11 +16,10 @@ use chrono::Days;
 use rust_decimal::Decimal;
 
 use crate::domain::contact::ContactData;
-use crate::domain::invoice::{
-    DraftPatch, Invoice, InvoiceLine, IssueDates, LineInput, MAX_LINES, MAX_TEXT_CHARS,
-};
+use crate::domain::invoice::{DraftPatch, Invoice, InvoiceLine, IssueDates, LineInput, MAX_LINES};
 use crate::domain::profile::{BankAccount, MAX_DUE_DAYS, Profile};
 use crate::domain::tax_ids::{self, IcoCheck};
+use crate::domain::text;
 use crate::domain::vat::VatMode;
 use crate::error::{Issue, IssueCode};
 use crate::money::{Amount, Currency};
@@ -40,8 +39,8 @@ pub fn check_draft(
     if due_days.is_some_and(|d| d > MAX_DUE_DAYS) {
         issues.push(Issue::new(IssueCode::OutOfRange, "due_days"));
     }
-    if note.is_some_and(|n| n.chars().count() > MAX_TEXT_CHARS) {
-        issues.push(Issue::new(IssueCode::OutOfRange, "note"));
+    if let Some(code) = note.and_then(|n| text::check(n, text::MAX_LONG_CHARS, true)) {
+        issues.push(Issue::new(code, "note"));
     }
     if let Some(lines) = lines {
         check_draft_lines(lines, mode, &mut issues);
@@ -65,15 +64,11 @@ fn check_draft_lines(lines: &[LineInput], mode: VatMode, issues: &mut Vec<Issue>
         return;
     }
     for (i, line) in lines.iter().enumerate() {
-        if line.description.chars().count() > MAX_TEXT_CHARS {
-            issues.push(Issue::on_line(
-                IssueCode::OutOfRange,
-                "lines.description",
-                i,
-            ));
+        if let Some(code) = text::check(&line.description, text::MAX_LONG_CHARS, true) {
+            issues.push(Issue::on_line(code, "lines.description", i));
         }
-        if line.unit.chars().count() > MAX_TEXT_CHARS {
-            issues.push(Issue::on_line(IssueCode::OutOfRange, "lines.unit", i));
+        if let Some(code) = text::check(&line.unit, text::MAX_SHORT_CHARS, false) {
+            issues.push(Issue::on_line(code, "lines.unit", i));
         }
         if !line.unit_price.is_within_limit() {
             issues.push(Issue::on_line(IssueCode::OutOfRange, "lines.unit_price", i));

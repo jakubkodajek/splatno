@@ -64,6 +64,18 @@ pub fn date(value: NaiveDate, language: Language) -> String {
     }
 }
 
+/// Groups an IBAN in fours for printing: `CZ65 0800 0000 1920 0014 5399`.
+pub fn iban(iban: &str) -> String {
+    let mut out = String::with_capacity(iban.len() + iban.len() / 4);
+    for (index, c) in iban.chars().enumerate() {
+        if index > 0 && index.is_multiple_of(4) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn decimal_mark(language: Language) -> char {
     match language {
         Language::Czech => ',',
@@ -125,6 +137,14 @@ mod tests {
         let rate = VatRate::new(dec!(21)).expect("rate");
         assert_eq!(vat_rate(rate, Language::Czech), "21\u{a0}%");
         assert_eq!(vat_rate(rate, Language::English), "21%");
+    }
+
+    #[test]
+    fn iban_grouping() {
+        assert_eq!(
+            iban("CZ6508000000192000145399"),
+            "CZ65 0800 0000 1920 0014 5399"
+        );
     }
 
     #[test]
