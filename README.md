@@ -38,6 +38,33 @@ cargo run -p splatno-cli -- init            # create the database in the data di
 cargo run -p splatno-cli -- --db ./x.db info
 ```
 
+## Recurring invoices and scheduled work
+
+A recurring template holds a contact, lines and a monthly schedule (day of
+month, every 1–12 months). On its date it creates a **draft**, never an issued
+invoice; you check and issue the draft yourself. The note and line
+descriptions may contain `{MM}`, `{YYYY}`, `{PREV_MM}` and `{PREV_YYYY}`, so
+"Vývoj software {PREV_MM}/{PREV_YYYY}" run on 1 December reads
+"Vývoj software 11/2026".
+
+```sh
+# make an invoice recurring on the 1st of every month
+splatno recurring from-invoice 20260001 --name "Monthly development" --day 1
+splatno recurring list
+splatno run-due        # creates whatever is due; safe to run any number of times
+```
+
+`run-due` is meant for the OS scheduler, for example once a day:
+
+- Linux (cron): `15 8 * * * /path/to/splatno run-due`
+- macOS: a launchd agent with `ProgramArguments` = `splatno`, `run-due` and a
+  `StartCalendarInterval`
+- Windows: `schtasks /Create /SC DAILY /ST 08:15 /TN Splatno /TR "C:\path\to\splatno.exe run-due"`
+
+A computer that was off catches up on the next run (at most 12 drafts per
+template per run). An occurrence never gets a second draft, even if you
+deleted the first one.
+
 ## Integrity rules
 
 - Only drafts can change. Issuing allocates the number, snapshots supplier and

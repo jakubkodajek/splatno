@@ -10,6 +10,7 @@
 //! | create / update contacts                  | yes | yes | yes |
 //! | create / update / duplicate drafts        | yes | yes | yes |
 //! | request issue (pending action)            | yes | yes | yes |
+//! | recurring templates, run due templates    | yes | yes | no  |
 //! | issue, approve, reject, delete draft, pay | yes | no  | no  |
 //!
 //! The MCP server will simply not expose profile tools; the core still
@@ -20,6 +21,7 @@ pub mod contacts;
 pub mod invoices;
 pub mod issuing;
 pub mod profile;
+pub mod recurring;
 
 use crate::domain::actor::Actor;
 use crate::error::{Error, Result};

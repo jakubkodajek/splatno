@@ -1,16 +1,26 @@
 //! `splatno` command-line tool.
 //!
-//! For now it only creates and inspects the database. The `mcp`, `run-due`,
-//! `backup` and `export` subcommands from the spec are added by their own
-//! milestones. Diagnostics go to stderr; stdout carries only command output
-//! (the future `mcp` subcommand needs stdout for the protocol alone).
+//! Creates and inspects the database, runs scheduled work (`run-due`) and
+//! manages recurring templates. The `mcp`, `backup` and `export`
+//! subcommands from the spec are added by their own milestones.
+//! Diagnostics go to stderr; stdout carries only command output (the future
+//! `mcp` subcommand needs stdout for the protocol alone).
 
-use std::path::PathBuf;
+#![allow(clippy::print_stdout)] // printing results is this tool's purpose
 
-use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use chrono::{Local, NaiveDate};
+use clap::{Args, Parser, Subcommand};
 use splatno_core::Database;
 use splatno_core::db::migrations::LATEST_VERSION;
+use splatno_core::domain::actor::Actor;
+use splatno_core::domain::recurring::{RecurringTemplate, Schedule, TemplateData};
+use splatno_core::service::recurring;
+
+/// Every change made through this tool is recorded with this actor.
+const ACTOR: Actor = Actor::Cli;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -23,6 +33,10 @@ struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
     db: Option<PathBuf>,
 
+    /// Act as if today were this date (YYYY-MM-DD). For testing schedules.
+    #[arg(long, global = true, value_name = "DATE", hide = true)]
+    today: Option<NaiveDate>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -33,6 +47,58 @@ enum Command {
     Init,
     /// Print the database path and schema version.
     Info,
+    /// Do all scheduled work that is due: create drafts from recurring
+    /// templates. Meant for the OS scheduler (cron, launchd, Task
+    /// Scheduler); safe to run as often as you like. Exits with status 1
+    /// if any step failed.
+    RunDue,
+    /// Manage recurring templates, which create drafts (never issued
+    /// invoices) on a monthly schedule.
+    #[command(subcommand)]
+    Recurring(RecurringCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum RecurringCommand {
+    /// List all templates.
+    List,
+    /// Create a template from an existing invoice (by number or id).
+    FromInvoice {
+        /// Invoice number (e.g. 20260001) or id.
+        invoice: String,
+        /// Name shown in the template list.
+        #[arg(long)]
+        name: String,
+        #[command(flatten)]
+        schedule: ScheduleArgs,
+    },
+    /// Create a template from a JSON file. Fields: name, contact_id,
+    /// schedule {day_of_month, interval_months}, starts_on, ends_on, active,
+    /// due_days, currency, language, note, lines [{description, quantity,
+    /// unit, unit_price, vat_rate}]. `unit_price` is in minor units
+    /// (haléře): 800 CZK is 80000. Note and descriptions may contain {MM},
+    /// {YYYY}, {PREV_MM} and {PREV_YYYY}.
+    Create {
+        /// Path to the JSON file.
+        file: PathBuf,
+    },
+    /// Stop creating drafts until resumed.
+    Pause { id: i64 },
+    /// Continue with the first date on or after today (missed dates are
+    /// skipped).
+    Resume { id: i64 },
+    /// Delete a template. Drafts it already created stay.
+    Delete { id: i64 },
+}
+
+#[derive(Debug, Args)]
+struct ScheduleArgs {
+    /// Day of month for the draft, 1-31 (31 means the last day).
+    #[arg(long, default_value_t = 1)]
+    day: u32,
+    /// Months between drafts: 1 monthly, 3 quarterly, 12 yearly.
+    #[arg(long, default_value_t = 1)]
+    every: u32,
 }
 
 fn main() -> Result<()> {
@@ -42,23 +108,133 @@ fn main() -> Result<()> {
         None => splatno_core::paths::default_database_path()
             .context("cannot determine the data directory; pass --db")?,
     };
+    let today = cli.today.unwrap_or_else(|| Local::now().date_naive());
 
     match cli.command {
         Command::Init => {
-            Database::open(&path).with_context(|| format!("cannot open {}", path.display()))?;
+            open(&path)?;
             eprintln!("database ready at {}", path.display());
         }
         Command::Info => {
-            let db =
-                Database::open(&path).with_context(|| format!("cannot open {}", path.display()))?;
-            print_info(&path, db.schema_version()?);
+            let db = open(&path)?;
+            println!("database: {}", path.display());
+            println!(
+                "schema version: {} (this build: {LATEST_VERSION})",
+                db.schema_version()?
+            );
+        }
+        Command::RunDue => run_due(&mut open(&path)?, today)?,
+        Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
+    }
+    Ok(())
+}
+
+fn open(path: &Path) -> Result<Database> {
+    Database::open(path).with_context(|| format!("cannot open {}", path.display()))
+}
+
+/// Every scheduled step, in order. Later steps (backup) run last so they see
+/// the drafts created before them.
+fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
+    let mut failed = false;
+
+    let report = recurring::run_due(db, ACTOR, today).context("recurring templates")?;
+    for created in &report.created {
+        println!(
+            "recurring: draft {} created from \"{}\" for {}",
+            created.invoice_id, created.template_name, created.occurrence_on
+        );
+    }
+    for failure in &report.failed {
+        failed = true;
+        let issues: Vec<String> = failure.issues.iter().map(ToString::to_string).collect();
+        eprintln!(
+            "recurring: template {} \"{}\" failed ({}){}{}",
+            failure.template_id,
+            failure.template_name,
+            failure.code,
+            if issues.is_empty() { "" } else { ": " },
+            issues.join(", ")
+        );
+    }
+    if report.created.is_empty() && report.failed.is_empty() {
+        println!("recurring: nothing due");
+    }
+
+    if failed {
+        bail!("some scheduled work failed; see the messages above");
+    }
+    Ok(())
+}
+
+fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate) -> Result<()> {
+    match command {
+        RecurringCommand::List => {
+            let templates = splatno_core::db::recurring::list(db.conn())?;
+            if templates.is_empty() {
+                println!("no recurring templates");
+            }
+            for template in &templates {
+                print_template(template);
+            }
+        }
+        RecurringCommand::FromInvoice {
+            invoice,
+            name,
+            schedule,
+        } => {
+            let conn = db.conn();
+            let found = match invoice.parse() {
+                Ok(id) => splatno_core::db::invoices::get(conn, id)?,
+                Err(_) => splatno_core::db::invoices::get_by_number(conn, &invoice)?,
+            };
+            let Some(found) = found else {
+                bail!("invoice {invoice} not found");
+            };
+            let schedule = Schedule {
+                day_of_month: schedule.day,
+                interval_months: schedule.every,
+            };
+            let template = recurring::create_template_from_invoice(
+                db, ACTOR, found.id, name, schedule, today,
+            )?;
+            print_template(&template);
+        }
+        RecurringCommand::Create { file } => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            let data: TemplateData = serde_json::from_str(&text)
+                .with_context(|| format!("{} is not a valid template", file.display()))?;
+            print_template(&recurring::create_template(db, ACTOR, data, today)?);
+        }
+        RecurringCommand::Pause { id } => {
+            print_template(&recurring::set_active(db, ACTOR, id, false, today)?);
+        }
+        RecurringCommand::Resume { id } => {
+            print_template(&recurring::set_active(db, ACTOR, id, true, today)?);
+        }
+        RecurringCommand::Delete { id } => {
+            recurring::delete_template(db, ACTOR, id)?;
+            println!("template {id} deleted");
         }
     }
     Ok(())
 }
 
-#[allow(clippy::print_stdout)] // printing is this command's purpose
-fn print_info(path: &std::path::Path, version: i64) {
-    println!("database: {}", path.display());
-    println!("schema version: {version} (this build: {LATEST_VERSION})");
+fn print_template(template: &RecurringTemplate) {
+    let data = &template.data;
+    let next = match (data.active, template.next_run_on) {
+        (false, _) => "paused".to_owned(),
+        (true, Some(next)) => format!("next {next}"),
+        (true, None) => "finished".to_owned(),
+    };
+    println!(
+        "{:>4}  {}  (contact {}, day {}, every {} month(s), {})",
+        template.id,
+        data.name,
+        data.contact_id,
+        data.schedule.day_of_month,
+        data.schedule.interval_months,
+        next
+    );
 }

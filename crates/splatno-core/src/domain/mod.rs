@@ -9,6 +9,7 @@ pub mod language;
 pub mod numbering;
 pub mod pending;
 pub mod profile;
+pub mod recurring;
 pub mod tax_ids;
 pub mod totals;
 pub mod validation;

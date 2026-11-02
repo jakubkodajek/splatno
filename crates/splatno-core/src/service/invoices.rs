@@ -42,7 +42,7 @@ pub fn create_draft(
 
 /// The draft-creation steps inside an open write transaction, without the
 /// audit entry (callers record what happened in their own words).
-fn create_draft_in(
+pub(crate) fn create_draft_in(
     tx: &Connection,
     actor: Actor,
     input: &DraftInput,
@@ -276,7 +276,7 @@ fn lines_out_of_range() -> Error {
     Error::Validation(vec![Issue::new(IssueCode::OutOfRange, "lines")])
 }
 
-fn line_input(line: &InvoiceLine) -> LineInput {
+pub(crate) fn line_input(line: &InvoiceLine) -> LineInput {
     LineInput {
         description: line.description.clone(),
         quantity: line.quantity,
