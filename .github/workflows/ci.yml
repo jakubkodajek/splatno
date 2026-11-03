@@ -55,6 +55,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # Typst and Tauri test binaries with full debug info filled the Linux
+      # runner's disk. Line tables still give file:line in backtraces
+      # (https://doc.rust-lang.org/cargo/reference/profiles.html#debug).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Tauri system libraries
