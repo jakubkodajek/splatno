@@ -10,6 +10,7 @@
 //! | create / update contacts                  | yes | yes | yes |
 //! | create / update / duplicate drafts        | yes | yes | yes |
 //! | request issue (pending action)            | yes | yes | yes |
+//! | recurring templates, run due templates    | yes | yes | no  |
 //! | issue, approve, reject, delete draft, pay | yes | no  | no  |
 //! | read PDF, preview, export, e-mail text    | yes | yes | yes |
 //!
@@ -22,6 +23,7 @@ pub mod documents;
 pub mod invoices;
 pub mod issuing;
 pub mod profile;
+pub mod recurring;
 
 use crate::domain::actor::Actor;
 use crate::error::{Error, Result};
