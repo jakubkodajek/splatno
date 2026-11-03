@@ -7,6 +7,25 @@ all-features = true
 [advisories]
 # Fail on any RustSec advisory (vulnerability, unmaintained, unsound, yanked).
 yanked = "deny"
+# Each entry says why it is safe and when to remove it.
+ignore = [
+    # quick-xml 0.38.4 (DoS on crafted XML), via typst-library -> hayagriva ->
+    # citationberg, which parses CSL styles and locales for bibliography() and
+    # cite. Not reachable: the invoice template uses neither, and the Typst
+    # world (output/pdf/world.rs) refuses every file, so no outside XML gets to
+    # the parser; the built-in CSL files are trusted. Remove when Typst moves
+    # to quick-xml >= 0.41.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml only parses built-in CSL; no bibliography, no file access in the Typst world" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml only parses built-in CSL; no bibliography, no file access in the Typst world" },
+    # Unmaintained, not vulnerable; transitive through Typst. Remove when
+    # Typst drops them.
+    { id = "RUSTSEC-2025-0141", reason = "bincode unmaintained; transitive via typst, no known vulnerability" },
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained; transitive via typst, no known vulnerability" },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained; transitive via typst (text shaping of our own embedded fonts), no known vulnerability" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; transitive via typst, parses only our embedded fonts, no known vulnerability" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml unmaintained; transitive via typst yaml(), which the template does not use, no known vulnerability" },
+    { id = "RUSTSEC-2024-0320", reason = "yaml-rust unmaintained; transitive via typst, template parses no YAML, no known vulnerability" },
+]
 
 [licenses]
 # Licenses compatible with distributing Splatno under MIT.
@@ -19,6 +38,8 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
+    # Public-domain-equivalent; roman-numerals-rs (via typst).
+    "0BSD",
     # File-level copyleft; only obliges sharing changes to those files.
     # Used by option-ext (via directories).
     "MPL-2.0",

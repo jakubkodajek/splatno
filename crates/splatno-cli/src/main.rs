@@ -1,7 +1,8 @@
 //! `splatno` command-line tool.
 //!
-//! Creates and inspects the database, runs scheduled work (`run-due`) and
-//! manages recurring templates. The `mcp`, `backup` and `export`
+//! Creates and inspects the database, exports issued invoices (PDF, e-mail
+//! text), runs scheduled work (`run-due`) and manages recurring templates.
+//! The `mcp`, `backup` and `export`
 //! subcommands from the spec are added by their own milestones.
 //! Diagnostics go to stderr; stdout carries only command output (the future
 //! `mcp` subcommand needs stdout for the protocol alone).
@@ -15,6 +16,8 @@ use splatno_core::Database;
 use splatno_core::db::migrations::LATEST_VERSION;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::recurring::{RecurringTemplate, Schedule, TemplateData};
+use splatno_core::output::email::EmailText;
+use splatno_core::service;
 use splatno_core::service::recurring;
 
 /// Every change made through this tool is recorded with this actor.
@@ -41,6 +44,21 @@ enum Command {
     Init,
     /// Print the database path and schema version.
     Info,
+    /// Write an issued invoice's PDF to a file (after checking its hash).
+    ExportPdf {
+        /// Invoice number, e.g. 20260001.
+        number: String,
+        /// Output file. Defaults to faktura-<number>.pdf or invoice-<number>.pdf.
+        out: Option<PathBuf>,
+        /// Replace the output file if it exists.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Print a ready-to-send e-mail subject and body for an issued invoice.
+    EmailText {
+        /// Invoice number, e.g. 20260001.
+        number: String,
+    },
     /// Do all scheduled work that is due: create drafts from recurring
     /// templates. Meant for the OS scheduler (cron, launchd, Task
     /// Scheduler); safe to run as often as you like. Exits with status 1
@@ -117,6 +135,21 @@ fn main() -> Result<()> {
                 db.schema_version()?
             ));
         }
+        Command::ExportPdf { number, out, force } => {
+            let mut db = open(&path)?;
+            let invoice = service::invoices::find(&db, &number)?;
+            let out = out.unwrap_or_else(|| {
+                PathBuf::from(service::documents::pdf_file_name(&number, invoice.language))
+            });
+            service::documents::export_pdf(&mut db, ACTOR, invoice.id, &out, force)
+                .with_context(|| format!("cannot export invoice {number}"))?;
+            eprintln!("wrote {}", out.display());
+        }
+        Command::EmailText { number } => {
+            let mut db = open(&path)?;
+            let invoice = service::invoices::find(&db, &number)?;
+            print_email(&service::documents::email_text(&mut db, invoice.id)?);
+        }
         Command::RunDue => run_due(&mut open(&path)?, today)?,
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
     }
@@ -192,7 +225,7 @@ fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate)
             name,
             schedule,
         } => {
-            let found = splatno_core::service::invoices::find(db, &invoice)?;
+            let found = service::invoices::find(db, &invoice)?;
             let schedule = Schedule {
                 day_of_month: schedule.day,
                 interval_months: schedule.every,
@@ -239,6 +272,10 @@ fn print_template(template: &RecurringTemplate) {
         data.schedule.interval_months,
         next
     ));
+}
+
+fn print_email(email: &EmailText) {
+    out(format_args!("Subject: {}\n\n{}", email.subject, email.body));
 }
 
 /// The only place this tool writes to stdout. Keeping it in one function

@@ -22,6 +22,7 @@
 
 pub mod audit;
 pub mod contacts;
+pub mod documents;
 pub mod invoices;
 pub mod migrations;
 pub mod numbering;

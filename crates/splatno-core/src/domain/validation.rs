@@ -159,7 +159,13 @@ fn check_supplier(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
 
 /// The customer counts as domestic unless its address says otherwise.
 pub fn customer_is_domestic(ctx: &IssueContext<'_>) -> bool {
-    ctx.customer.is_none_or(|c| c.address.country == "CZ")
+    is_domestic(ctx.customer)
+}
+
+/// Whether a customer counts as domestic (Czech address). No customer yet
+/// counts as domestic.
+pub fn is_domestic(customer: Option<&ContactData>) -> bool {
+    customer.is_none_or(|c| c.address.country == "CZ")
 }
 
 fn check_customer(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {

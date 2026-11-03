@@ -1,8 +1,9 @@
 //! Issuing an invoice (F4).
 //!
 //! One transaction validates the legal fields for the VAT mode, allocates the
-//! number, snapshots supplier and customer, freezes dates and totals, and
-//! writes the audit entry. If any step fails, nothing is stored and the
+//! number, snapshots supplier and customer, freezes dates and totals, renders
+//! the PDF/A with QR Platba, stores it with its SHA-256, and writes the audit
+//! entry. If any step fails, nothing is stored and the
 //! number is not used, so the series stays gap-free.
 
 use chrono::{Datelike, NaiveDate};
@@ -10,14 +11,20 @@ use rusqlite::Connection;
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::db::documents::DocumentKind;
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
+use crate::domain::contact::ContactData;
 use crate::domain::invoice::{
     BankAccountSnapshot, CustomerSnapshot, Invoice, InvoiceStatus, IssueDates, SupplierSnapshot,
 };
 use crate::domain::numbering::variable_symbol;
+use crate::domain::profile::{BankAccount, Profile};
 use crate::domain::validation::{self, IssueContext};
+use crate::domain::vat::VatMode;
 use crate::error::{Error, Issue, IssueCode, Result, check};
+use crate::money::Currency;
+use crate::output::pdf::{self, RenderKind};
 use crate::service::invoices::{compute_totals, load_draft};
 use crate::service::require_gui;
 
@@ -85,6 +92,84 @@ pub(crate) fn issue_in_transaction(
     invoice.variable_symbol = Some(variable_symbol(&number));
     invoice.number = Some(number);
     invoice.status = InvoiceStatus::Issued;
+    fill_printed_fields(
+        &mut invoice,
+        dates,
+        mode,
+        prints_dic,
+        profile,
+        bank_account_snapshot(Some(bank_account)),
+        contact.data,
+    )?;
+    let now = db::sql_now();
+    invoice.issued_at = Some(now);
+    invoice.updated_at = now;
+
+    // Render inside the transaction: if Typst fails, the number, the status
+    // change and the document all roll back together. The PDF can only be
+    // stored once the row says "issued" (trigger invoice_documents_not_for_drafts).
+    let pdf = pdf::render(&invoice, RenderKind::Issued)?;
+
+    if !db::invoices::mark_issued(tx, &invoice)? {
+        return Err(Error::InvoiceLocked(id.to_string()));
+    }
+    let pdf_sha256 = db::documents::insert(tx, id, DocumentKind::Pdf, &pdf)?;
+    db::audit::record(
+        tx,
+        actor,
+        "invoice",
+        &id.to_string(),
+        "issue",
+        &json!({
+            "number": invoice.number,
+            "vat_mode": mode,
+            "total_minor": invoice.totals.total,
+            "revision": invoice.revision,
+            "pdf_sha256": pdf_sha256,
+        }),
+    )?;
+    Ok(invoice)
+}
+
+/// A draft with its printed fields filled from the current profile, contact
+/// and bank account, as it would look if issued `today`, but without a
+/// number. Nothing is validated or stored; missing data prints as blanks.
+/// Used for the editor's live preview.
+pub(crate) fn preview_in(conn: &Connection, id: Uuid, today: NaiveDate) -> Result<Invoice> {
+    let mut invoice = load_draft(conn, id)?;
+    let dates = IssueDates::resolve(&invoice, today)
+        .ok_or_else(|| Error::Validation(vec![Issue::new(IssueCode::OutOfRange, "due_days")]))?;
+    let mode = db::profile::vat_mode_on(conn, dates.issue)?;
+    let profile = db::profile::get(conn)?.unwrap_or_default();
+    let bank_account = db::profile::default_bank_account(conn, invoice.currency)?;
+    let customer = match invoice.contact_id {
+        Some(contact_id) => db::contacts::get(conn, contact_id)?.map(|c| c.data),
+        None => None,
+    };
+    let prints_dic = mode.prints_supplier_dic(validation::is_domestic(customer.as_ref()));
+    let customer = customer.unwrap_or_default();
+    fill_printed_fields(
+        &mut invoice,
+        dates,
+        mode,
+        prints_dic,
+        profile,
+        bank_account_snapshot(bank_account),
+        customer,
+    )?;
+    Ok(invoice)
+}
+
+/// Freezes dates, totals and both parties into the invoice.
+fn fill_printed_fields(
+    invoice: &mut Invoice,
+    dates: IssueDates,
+    mode: VatMode,
+    prints_dic: bool,
+    profile: Profile,
+    bank_account: BankAccountSnapshot,
+    customer: ContactData,
+) -> Result<()> {
     invoice.issue_date = Some(dates.issue);
     invoice.taxable_supply_date = Some(dates.taxable_supply);
     invoice.due_date = Some(dates.due);
@@ -98,43 +183,33 @@ pub(crate) fn issue_in_transaction(
         vat_mode: mode,
         email: profile.email,
         phone: profile.phone,
-        bank_account: BankAccountSnapshot {
-            account_number: bank_account.account_number,
-            bank_code: bank_account.bank_code,
-            iban: bank_account.iban,
-            currency: bank_account.currency,
-        },
+        bank_account,
     });
     invoice.customer = Some(CustomerSnapshot {
-        name: contact.data.name,
-        address: contact.data.address,
-        ico: contact.data.ico,
-        dic: contact.data.dic,
-        email: contact.data.email,
+        name: customer.name,
+        address: customer.address,
+        ico: customer.ico,
+        dic: customer.dic,
+        email: customer.email,
     });
-    let now = db::sql_now();
-    invoice.issued_at = Some(now);
-    invoice.updated_at = now;
+    Ok(())
+}
 
-    // The PDF/A rendering step (Typst) goes here, inside this transaction, so
-    // a failed render rolls the number back. It stores the bytes and hash in
-    // `invoice_documents`.
-
-    if !db::invoices::mark_issued(tx, &invoice)? {
-        return Err(Error::InvoiceLocked(id.to_string()));
+/// The account as printed; blank when there is none (preview only, since
+/// issuing requires one).
+fn bank_account_snapshot(account: Option<BankAccount>) -> BankAccountSnapshot {
+    match account {
+        Some(account) => BankAccountSnapshot {
+            account_number: account.account_number,
+            bank_code: account.bank_code,
+            iban: account.iban,
+            currency: account.currency,
+        },
+        None => BankAccountSnapshot {
+            account_number: String::new(),
+            bank_code: String::new(),
+            iban: None,
+            currency: Currency::Czk,
+        },
     }
-    db::audit::record(
-        tx,
-        actor,
-        "invoice",
-        &id.to_string(),
-        "issue",
-        &json!({
-            "number": invoice.number,
-            "vat_mode": mode,
-            "total_minor": invoice.totals.total,
-            "revision": invoice.revision,
-        }),
-    )?;
-    Ok(invoice)
 }

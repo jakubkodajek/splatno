@@ -12,12 +12,14 @@
 //! | request issue (pending action)            | yes | yes | yes |
 //! | recurring templates, run due templates    | yes | yes | no  |
 //! | issue, approve, reject, delete draft, pay | yes | no  | no  |
+//! | read PDF, preview, export, e-mail text    | yes | yes | yes |
 //!
 //! The MCP server will simply not expose profile tools; the core still
 //! refuses them for `Actor::Mcp` so the rule does not depend on the server.
 
 pub mod approvals;
 pub mod contacts;
+pub mod documents;
 pub mod invoices;
 pub mod issuing;
 pub mod profile;
