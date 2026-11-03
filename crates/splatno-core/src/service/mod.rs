@@ -1,0 +1,43 @@
+//! Use cases. Each public function is one transaction that validates input,
+//! changes the data and writes the audit log, so a front end can never forget
+//! one of the three.
+//!
+//! Who may do what:
+//!
+//! | Action                                    | GUI | CLI | MCP |
+//! |-------------------------------------------|-----|-----|-----|
+//! | profile, VAT mode, bank accounts          | yes | yes | no  |
+//! | create / update contacts                  | yes | yes | yes |
+//! | create / update / duplicate drafts        | yes | yes | yes |
+//! | request issue (pending action)            | yes | yes | yes |
+//! | issue, approve, reject, delete draft, pay | yes | no  | no  |
+//!
+//! The MCP server will simply not expose profile tools; the core still
+//! refuses them for `Actor::Mcp` so the rule does not depend on the server.
+
+pub mod approvals;
+pub mod contacts;
+pub mod invoices;
+pub mod issuing;
+pub mod profile;
+
+use crate::domain::actor::Actor;
+use crate::error::{Error, Result};
+
+/// Fails unless the actor is the desktop app.
+pub(crate) fn require_gui(actor: Actor, action: &'static str) -> Result<()> {
+    if actor.is_gui() {
+        Ok(())
+    } else {
+        Err(Error::GuiOnly { action, actor })
+    }
+}
+
+/// Fails for the MCP server (settings are not exposed to AI clients).
+pub(crate) fn require_not_mcp(actor: Actor, action: &'static str) -> Result<()> {
+    if actor == Actor::Mcp {
+        Err(Error::GuiOnly { action, actor })
+    } else {
+        Ok(())
+    }
+}

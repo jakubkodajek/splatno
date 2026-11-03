@@ -1,0 +1,287 @@
+//! Drafts (F3, F5) and manual payment (F14).
+
+use chrono::NaiveDate;
+use rusqlite::Connection;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::db::{self, Database};
+use crate::domain::actor::Actor;
+use crate::domain::invoice::{
+    DraftInput, DraftPatch, Invoice, InvoiceKind, InvoiceLine, InvoiceStatus, LineInput,
+    StoredTotals,
+};
+use crate::domain::pending::PendingActionKind;
+use crate::domain::totals;
+use crate::domain::validation;
+use crate::error::{Error, Issue, IssueCode, Result, check};
+use crate::money::Currency;
+use crate::service::require_gui;
+
+/// Creates a draft. `today` decides which VAT mode applies when the draft
+/// has no issue date yet.
+pub fn create_draft(
+    db: &mut Database,
+    actor: Actor,
+    input: DraftInput,
+    today: NaiveDate,
+) -> Result<Invoice> {
+    db.write(|tx| {
+        let invoice = create_draft_in(tx, actor, &input, today)?;
+        db::audit::record(
+            tx,
+            actor,
+            "invoice",
+            &invoice.id.to_string(),
+            "create_draft",
+            &input,
+        )?;
+        Ok(invoice)
+    })
+}
+
+/// The draft-creation steps inside an open write transaction, without the
+/// audit entry (callers record what happened in their own words).
+fn create_draft_in(
+    tx: &Connection,
+    actor: Actor,
+    input: &DraftInput,
+    today: NaiveDate,
+) -> Result<Invoice> {
+    let mode = db::profile::vat_mode_on(tx, input.issue_date.unwrap_or(today))?;
+    check(validation::check_draft(
+        input.due_days,
+        Some(&input.note),
+        Some(&input.lines),
+        mode,
+    ))?;
+
+    let profile = db::profile::get(tx)?.unwrap_or_default();
+    let contact = load_contact(tx, input.contact_id)?;
+    let contact_data = contact.as_ref().map(|c| &c.data);
+
+    let lines = build_lines(&input.lines)?;
+    let now = db::sql_now();
+    let invoice = Invoice {
+        id: Uuid::new_v4(),
+        number: None,
+        status: InvoiceStatus::Draft,
+        kind: InvoiceKind::Invoice,
+        original_invoice_id: None,
+        contact_id: input.contact_id,
+        supplier: None,
+        customer: None,
+        issue_date: input.issue_date,
+        taxable_supply_date: input.taxable_supply_date,
+        due_days: input
+            .due_days
+            .or(contact_data.and_then(|c| c.default_due_days))
+            .unwrap_or(profile.default_due_days),
+        due_date: None,
+        variable_symbol: None,
+        currency: input.currency.unwrap_or(Currency::Czk),
+        exchange_rate: None,
+        language: input
+            .language
+            .or(contact_data.map(|c| c.language))
+            .unwrap_or_default(),
+        note: input.note.trim().to_owned(),
+        totals: compute_totals(&lines)?,
+        revision: 1,
+        created_by: actor,
+        created_at: now,
+        updated_at: now,
+        issued_at: None,
+        sent_at: None,
+        paid_at: None,
+        lines,
+    };
+
+    db::invoices::insert_draft(tx, &invoice)?;
+    db::invoices::replace_lines(tx, invoice.id, &invoice.lines)?;
+    Ok(invoice)
+}
+
+/// Applies a patch to a draft. Refused with [`Error::InvoiceLocked`] once the
+/// invoice is issued.
+pub fn update_draft(
+    db: &mut Database,
+    actor: Actor,
+    id: Uuid,
+    patch: DraftPatch,
+    today: NaiveDate,
+) -> Result<Invoice> {
+    db.write(|tx| {
+        let mut invoice = load_draft(tx, id)?;
+        let issue_date = patch.issue_date.or(invoice.issue_date).unwrap_or(today);
+        let mode = db::profile::vat_mode_on(tx, issue_date)?;
+        check(validation::check_patch(&patch, mode))?;
+        if let Some(contact_id) = patch.contact_id {
+            load_contact(tx, Some(contact_id))?;
+            invoice.contact_id = Some(contact_id);
+        }
+
+        if let Some(date) = patch.issue_date {
+            invoice.issue_date = Some(date);
+        }
+        if let Some(date) = patch.taxable_supply_date {
+            invoice.taxable_supply_date = Some(date);
+        }
+        if let Some(days) = patch.due_days {
+            invoice.due_days = days;
+        }
+        if let Some(currency) = patch.currency {
+            invoice.currency = currency;
+        }
+        if let Some(language) = patch.language {
+            invoice.language = language;
+        }
+        if let Some(note) = &patch.note {
+            invoice.note = note.trim().to_owned();
+        }
+        if let Some(lines) = &patch.lines {
+            invoice.lines = build_lines(lines)?;
+            invoice.totals = compute_totals(&invoice.lines)?;
+            db::invoices::replace_lines(tx, id, &invoice.lines)?;
+        }
+        invoice.revision += 1;
+        invoice.updated_at = db::sql_now();
+
+        if !db::invoices::update_draft(tx, &invoice)? {
+            return Err(Error::InvoiceLocked(id.to_string()));
+        }
+        db::audit::record(
+            tx,
+            actor,
+            "invoice",
+            &id.to_string(),
+            "update_draft",
+            &patch,
+        )?;
+        Ok(invoice)
+    })
+}
+
+/// Copies any invoice (draft or issued) into a new draft with the same
+/// contact, lines, due days, currency, language and note (F5). Dates are left
+/// open so the new draft is issued with the day it is issued.
+pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) -> Result<Invoice> {
+    db.write(|tx| {
+        let source = db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
+        let input = DraftInput {
+            contact_id: source.contact_id,
+            issue_date: None,
+            taxable_supply_date: None,
+            due_days: Some(source.due_days),
+            currency: Some(source.currency),
+            language: Some(source.language),
+            note: source.note.clone(),
+            lines: source.lines.iter().map(line_input).collect(),
+        };
+        let copy = create_draft_in(tx, actor, &input, today)?;
+        db::audit::record(
+            tx,
+            actor,
+            "invoice",
+            &copy.id.to_string(),
+            "duplicate",
+            &json!({ "source": id }),
+        )?;
+        Ok(copy)
+    })
+}
+
+/// Deletes a draft. Issued invoices are never deleted (the database refuses
+/// too). Refused while an approval request for the draft is open.
+pub fn delete_draft(db: &mut Database, actor: Actor, id: Uuid) -> Result<()> {
+    require_gui(actor, "delete_draft")?;
+    db.write(|tx| {
+        load_draft(tx, id)?;
+        for kind in PendingActionKind::ALL {
+            if db::pending::find_open(tx, id, *kind)?.is_some() {
+                return Err(Error::Conflict("pending_action_open"));
+            }
+        }
+        if !db::invoices::delete_draft(tx, id)? {
+            return Err(Error::InvoiceLocked(id.to_string()));
+        }
+        db::audit::record(
+            tx,
+            actor,
+            "invoice",
+            &id.to_string(),
+            "delete_draft",
+            &json!({}),
+        )
+    })
+}
+
+/// Marks an issued invoice as paid on `paid_on` (F14, by hand).
+pub fn mark_paid(db: &mut Database, actor: Actor, id: Uuid, paid_on: NaiveDate) -> Result<Invoice> {
+    require_gui(actor, "mark_paid")?;
+    db.write(|tx| {
+        if !db::invoices::mark_paid(tx, id, paid_on)? {
+            return match db::invoices::get(tx, id)? {
+                None => Err(Error::not_found("invoice", id)),
+                Some(_) => Err(Error::Conflict("invoice_not_payable")),
+            };
+        }
+        db::audit::record(
+            tx,
+            actor,
+            "invoice",
+            &id.to_string(),
+            "mark_paid",
+            &json!({ "paid_on": paid_on }),
+        )?;
+        db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))
+    })
+}
+
+// --- helpers shared with issuing --------------------------------------------
+
+/// Loads an invoice and fails unless it is a draft.
+pub(crate) fn load_draft(conn: &Connection, id: Uuid) -> Result<Invoice> {
+    let invoice = db::invoices::get(conn, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
+    if !invoice.is_draft() {
+        let label = invoice.number.clone().unwrap_or_else(|| id.to_string());
+        return Err(Error::InvoiceLocked(label));
+    }
+    Ok(invoice)
+}
+
+fn load_contact(
+    conn: &Connection,
+    id: Option<i64>,
+) -> Result<Option<crate::domain::contact::Contact>> {
+    match id {
+        None => Ok(None),
+        Some(id) => db::contacts::get(conn, id)?
+            .map(Some)
+            .ok_or_else(|| Error::not_found("contact", id)),
+    }
+}
+
+fn build_lines(inputs: &[LineInput]) -> Result<Vec<InvoiceLine>> {
+    totals::build_lines(inputs).ok_or_else(lines_out_of_range)
+}
+
+pub(crate) fn compute_totals(lines: &[InvoiceLine]) -> Result<StoredTotals> {
+    totals::compute(lines)
+        .map(|t| t.stored)
+        .ok_or_else(lines_out_of_range)
+}
+
+fn lines_out_of_range() -> Error {
+    Error::Validation(vec![Issue::new(IssueCode::OutOfRange, "lines")])
+}
+
+fn line_input(line: &InvoiceLine) -> LineInput {
+    LineInput {
+        description: line.description.clone(),
+        quantity: line.quantity,
+        unit: line.unit.clone(),
+        unit_price: line.unit_price,
+        vat_rate: line.vat_rate,
+    }
+}
