@@ -2776,6 +2776,7 @@ name = "splatno-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "csv",
  "directories",
  "pdf-extract",
  "qrcode",

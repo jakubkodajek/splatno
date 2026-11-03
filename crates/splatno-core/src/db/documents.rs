@@ -2,9 +2,11 @@
 //!
 //! Rows are write-once: triggers refuse UPDATE and DELETE, and refuse INSERT
 //! while the invoice is still a draft. The SHA-256 is computed here, from the
-//! exact bytes stored, and checked again on every read.
+//! exact bytes stored, and checked again on every read. Backups and exports
+//! read every row through [`for_each`], one at a time, so a large archive is
+//! never held in memory at once.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -71,6 +73,54 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// One stored document with its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    pub invoice_id: Uuid,
+    /// Number of the invoice the document belongs to (always set: documents
+    /// exist only for issued invoices).
+    pub number: String,
+    /// `pdf` or `isdoc`.
+    pub kind: String,
+    pub content: Vec<u8>,
+    /// SHA-256 recorded when the document was stored, lowercase hex.
+    pub sha256: String,
+}
+
+impl Document {
+    /// File extension for this kind of document.
+    pub fn extension(&self) -> &'static str {
+        match self.kind.as_str() {
+            "isdoc" => "isdoc",
+            _ => "pdf",
+        }
+    }
+}
+
+/// Calls `f` for every document, ordered by invoice number and kind.
+pub fn for_each(conn: &Connection, mut f: impl FnMut(Document) -> Result<()>) -> Result<()> {
+    let mut stmt = conn.prepare(
+        "SELECT d.invoice_id, i.number, d.kind, d.content, d.sha256
+         FROM invoice_documents d JOIN invoices i ON i.id = d.invoice_id
+         ORDER BY i.number, d.kind",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        f(from_row(row)?)?;
+    }
+    Ok(())
+}
+
+fn from_row(row: &Row<'_>) -> rusqlite::Result<Document> {
+    Ok(Document {
+        invoice_id: sql::uuid(row, "invoice_id")?,
+        number: row.get("number")?,
+        kind: row.get("kind")?,
+        content: row.get("content")?,
+        sha256: row.get("sha256")?,
+    })
 }
 
 #[cfg(test)]

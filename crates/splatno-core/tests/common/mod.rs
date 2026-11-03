@@ -77,7 +77,15 @@ pub fn line(description: &str, quantity: rust_decimal::Decimal, price: &str) -> 
 
 /// A database with a complete non-payer profile, an account and a customer.
 pub fn ready_db() -> (Database, Contact) {
-    let mut db = Database::open_in_memory().expect("open");
+    setup(Database::open_in_memory().expect("open"))
+}
+
+/// Like [`ready_db`], but stored in a file at `path`.
+pub fn ready_db_at(path: &std::path::Path) -> (Database, Contact) {
+    setup(Database::open(path).expect("open"))
+}
+
+fn setup(mut db: Database) -> (Database, Contact) {
     service::profile::save_profile(&mut db, Actor::Gui, demo_profile()).expect("profile");
     service::profile::add_bank_account(&mut db, Actor::Gui, demo_account()).expect("account");
     let customer =

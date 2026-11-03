@@ -252,6 +252,37 @@ pub fn list(conn: &Connection, filter: &InvoiceFilter) -> Result<Vec<Invoice>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Every invoice with its lines, oldest first (for exports). Unlike [`list`]
+/// this is not paginated.
+pub fn all(conn: &Connection) -> Result<Vec<Invoice>> {
+    let mut stmt = conn.prepare("SELECT * FROM invoices ORDER BY created_at, id")?;
+    let invoices = stmt
+        .query_map([], from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    invoices
+        .into_iter()
+        .map(|mut invoice| {
+            invoice.lines = lines(conn, invoice.id)?;
+            Ok(invoice)
+        })
+        .collect()
+}
+
+/// Id, number and issue date of every non-draft invoice, ordered by number.
+pub fn issued_keys(conn: &Connection) -> Result<Vec<(Uuid, String, NaiveDate)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, number, issue_date FROM invoices WHERE status <> 'draft' ORDER BY number",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            sql::uuid(row, "id")?,
+            row.get("number")?,
+            row.get("issue_date")?,
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Invoice> {
     Ok(Invoice {
         id: sql::uuid(row, "id")?,

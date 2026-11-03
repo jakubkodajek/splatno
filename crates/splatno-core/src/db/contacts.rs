@@ -121,3 +121,10 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Contact> {
         updated_at: row.get("updated_at")?,
     })
 }
+
+/// Every contact, oldest first (for exports).
+pub fn all(conn: &Connection) -> Result<Vec<Contact>> {
+    let mut stmt = conn.prepare("SELECT * FROM contacts ORDER BY id")?;
+    let rows = stmt.query_map([], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}

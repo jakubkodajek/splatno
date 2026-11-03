@@ -15,11 +15,14 @@ crates/splatno-core/      domain model, validation, numbering, money, SQLite sto
   src/output/             QR Platba (SPAYD), QR SVG, PDF rendering, e-mail text
   src/output/pdf/invoice.typ   the invoice template (Typst)
   src/service/            use cases: one transaction + audit entry each
+  src/backup/             snapshots, retention, verify, restore
+  src/export/             full export to JSON, CSV and document files
   assets/fonts/           Inter (SIL OFL 1.1), embedded in the PDF
   examples/               sample_invoice: writes a demo PDF
   tests/                  integration tests against real SQLite
 crates/splatno-cli/       the `splatno` binary
 apps/splatno-desktop/     Tauri app (placeholder)
+docs/                     backups and scheduling guides
 ```
 
 Layers only call downwards: `service` → `db` → `domain`/`money`. Front ends
@@ -87,6 +90,20 @@ splatno run-due        # creates whatever is due; safe to run any number of time
 A computer that was off catches up on the next run (at most 12 drafts per
 template per run). An occurrence never gets a second draft, even if you
 deleted the first one.
+
+## Backups
+
+```sh
+splatno backup --set-dir /media/backup-disk/splatno   # once
+splatno run-due                                       # daily, from a scheduler
+splatno backup --verify
+splatno backup --restore 2026-11-02T215900Z
+splatno export --to ~/Desktop
+```
+
+See [docs/backups.md](docs/backups.md) for what is stored, retention and
+restore, and [docs/scheduling.md](docs/scheduling.md) for cron, systemd,
+launchd and Task Scheduler.
 
 ## Integrity rules
 

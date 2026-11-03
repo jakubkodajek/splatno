@@ -1,22 +1,46 @@
 //! Schema migrations.
 //!
-//! Each migration is a plain `.sql` file in `migrations/`, applied in order.
-//! The number of applied migrations is kept in `PRAGMA user_version`.
-//! To change the schema, add a new file and append it to [`MIGRATIONS`];
-//! never edit a migration that has shipped.
+//! Each migration is a plain `.sql` file in `migrations/` whose name starts
+//! with its version number. `PRAGMA user_version` holds the version of the
+//! last migration applied, and opening a file applies every migration with a
+//! higher version, in order. To change the schema, add a new file with the
+//! next number and append it to [`MIGRATIONS`]; never edit a migration that
+//! has shipped.
+//!
+//! Versions are explicit rather than list positions, so a file made by a
+//! branch that skipped a number is never mistaken for one that has it.
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{Error, Result};
 
+/// One migration: its version, file name and SQL.
+#[derive(Debug, Clone, Copy)]
+pub struct Migration {
+    pub version: i64,
+    pub file: &'static str,
+    pub sql: &'static str,
+}
+
+macro_rules! migration {
+    ($version:literal, $file:literal) => {
+        Migration {
+            version: $version,
+            file: $file,
+            sql: include_str!(concat!("migrations/", $file)),
+        }
+    };
+}
+
 /// All migrations, oldest first.
-const MIGRATIONS: &[&str] = &[
-    include_str!("migrations/0001_initial.sql"),
-    include_str!("migrations/0002_recurring.sql"),
+pub const MIGRATIONS: &[Migration] = &[
+    migration!(1, "0001_initial.sql"),
+    migration!(2, "0002_recurring.sql"),
+    migration!(3, "0003_backup_settings.sql"),
 ];
 
 /// Schema version this build creates and understands.
-pub const LATEST_VERSION: i64 = MIGRATIONS.len() as i64;
+pub const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;
 
 /// Applies missing migrations under the write lock, so when two processes
 /// open a new file at once only one migrates and the other sees the result.
@@ -33,11 +57,10 @@ pub fn run(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Another process may have migrated while we waited for the lock.
     let current = check_version(&tx)?;
-    let already_applied = usize::try_from(current).unwrap_or(0);
-    for sql in MIGRATIONS.iter().skip(already_applied) {
-        tx.execute_batch(sql)?;
+    for migration in MIGRATIONS.iter().filter(|m| m.version > current) {
+        tx.execute_batch(migration.sql)?;
+        tx.pragma_update(None, "user_version", migration.version)?;
     }
-    tx.pragma_update(None, "user_version", LATEST_VERSION)?;
     tx.commit()?;
     Ok(())
 }
@@ -52,4 +75,61 @@ fn check_version(conn: &Connection) -> Result<i64> {
         });
     }
     Ok(current)
+}
+
+/// One schema object (`type`, `name`, `tbl_name`, `sql`) as stored in
+/// `sqlite_schema`.
+pub type SchemaObject = (String, String, String, Option<String>);
+
+/// Every table, index, trigger and view of `conn` except SQLite's own
+/// `sqlite_*` objects, sorted.
+pub fn schema_of(conn: &Connection) -> Result<Vec<SchemaObject>> {
+    let mut stmt = conn.prepare(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema
+         WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+         ORDER BY type, name",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The schema this build creates at `version`, built by applying the first
+/// `version` migrations to an empty in-memory database. A file whose
+/// [`schema_of`] differs was changed outside Splatno (for example a dropped
+/// integrity trigger) and must not be trusted.
+pub fn expected_schema(version: i64) -> Result<Vec<SchemaObject>> {
+    if version > LATEST_VERSION {
+        return Err(Error::SchemaTooNew {
+            found: version,
+            supported: LATEST_VERSION,
+        });
+    }
+    let conn = Connection::open_in_memory()?;
+    for migration in MIGRATIONS.iter().filter(|m| m.version <= version) {
+        conn.execute_batch(migration.sql)?;
+    }
+    schema_of(&conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_contiguous_and_match_file_names() {
+        let mut previous = 0;
+        for migration in MIGRATIONS {
+            assert_eq!(
+                migration.version,
+                previous + 1,
+                "{} is out of order or leaves a gap",
+                migration.file
+            );
+            let prefix: i64 = migration.file[..4].parse().expect("numeric prefix");
+            assert_eq!(prefix, migration.version, "{}", migration.file);
+            previous = migration.version;
+        }
+    }
 }

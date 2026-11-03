@@ -1,11 +1,16 @@
 //! `splatno` command-line tool.
 //!
 //! Creates and inspects the database, exports issued invoices (PDF, e-mail
-//! text), runs scheduled work (`run-due`) and manages recurring templates.
-//! The `mcp`, `backup` and `export`
-//! subcommands from the spec are added by their own milestones.
+//! text), manages recurring templates, backups and full exports, and runs
+//! scheduled work (`run-due`). The `mcp` subcommand from the spec is added by
+//! its own milestone.
+//!
 //! Diagnostics go to stderr; stdout carries only command output (the future
-//! `mcp` subcommand needs stdout for the protocol alone).
+//! `mcp` subcommand needs stdout for the protocol alone). A command that
+//! finds a problem exits with a non-zero status, so schedulers and scripts
+//! notice.
+
+mod backup_cmd;
 
 use std::path::{Path, PathBuf};
 
@@ -59,10 +64,18 @@ enum Command {
         /// Invoice number, e.g. 20260001.
         number: String,
     },
+    /// Back up, list, verify or restore snapshots, or set the backup folder.
+    Backup(backup_cmd::BackupArgs),
+    /// Export everything (JSON, CSV and documents) into a new folder.
+    Export {
+        /// Folder to create the export in.
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+    },
     /// Do all scheduled work that is due: create drafts from recurring
-    /// templates. Meant for the OS scheduler (cron, launchd, Task
-    /// Scheduler); safe to run as often as you like. Exits with status 1
-    /// if any step failed.
+    /// templates, then back up. Meant for the OS scheduler (cron, launchd,
+    /// Task Scheduler; see docs/scheduling.md); safe to run as often as you
+    /// like. Exits with status 1 if any step failed.
     RunDue,
     /// Manage recurring templates, which create drafts (never issued
     /// invoices) on a monthly schedule.
@@ -150,6 +163,8 @@ fn main() -> Result<()> {
             let invoice = service::invoices::find(&db, &number)?;
             print_email(&service::documents::email_text(&mut db, invoice.id)?);
         }
+        Command::Backup(args) => backup_cmd::run(&path, args)?,
+        Command::Export { to } => backup_cmd::export(&path, &to)?,
         Command::RunDue => run_due(&mut open(&path)?, today)?,
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
     }
@@ -171,16 +186,38 @@ fn today() -> Result<NaiveDate> {
     Ok(Local::now().date_naive())
 }
 
-fn open(path: &Path) -> Result<Database> {
+pub(crate) fn open(path: &Path) -> Result<Database> {
     Database::open(path).with_context(|| format!("cannot open {}", path.display()))
 }
 
-/// Every scheduled step, in order. Later steps (backup) run last so they see
-/// the drafts created before them.
+/// Every scheduled step, in order. Each step runs even if an earlier one
+/// failed; the command fails if any step did. The backup runs last so it
+/// includes the drafts created before it.
 fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
     let mut failed = false;
 
-    let report = recurring::run_due(db, ACTOR, today).context("recurring templates")?;
+    match recurring::run_due(db, ACTOR, today).context("recurring templates") {
+        Ok(report) => failed |= print_recurring_report(&report),
+        Err(error) => {
+            eprintln!("recurring: {error:#}");
+            failed = true;
+        }
+    }
+
+    if let Err(error) = backup_cmd::run_due_step(db) {
+        eprintln!("backup: {error:#}");
+        failed = true;
+    }
+
+    if failed {
+        bail!("some scheduled work failed; see the messages above");
+    }
+    Ok(())
+}
+
+/// Prints what `recurring::run_due` did; returns true if any template failed.
+fn print_recurring_report(report: &recurring::RunReport) -> bool {
+    let mut failed = false;
     for created in &report.created {
         out(format_args!(
             "recurring: draft {} created from \"{}\" for {}",
@@ -202,11 +239,7 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
     if report.created.is_empty() && report.failed.is_empty() {
         out(format_args!("recurring: nothing due"));
     }
-
-    if failed {
-        bail!("some scheduled work failed; see the messages above");
-    }
-    Ok(())
+    failed
 }
 
 fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate) -> Result<()> {

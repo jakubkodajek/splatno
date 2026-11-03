@@ -21,6 +21,7 @@
 //! writes in between (<https://www.sqlite.org/lang_transaction.html>).
 
 pub mod audit;
+pub mod backup_settings;
 pub mod contacts;
 pub mod documents;
 pub mod invoices;
@@ -73,6 +74,7 @@ impl Database {
     }
 
     fn init(mut conn: Connection, require_wal: bool) -> Result<Self> {
+        harden(&conn)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         // SQLite answers with the mode it actually uses. It stays in rollback
         // mode where WAL is impossible, e.g. on a network filesystem
@@ -117,6 +119,12 @@ impl Database {
         Ok(value)
     }
 
+    /// Mutable access for crate-internal operations that need it (restoring
+    /// a snapshot into this connection).
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
     /// The schema version stored in the file (`PRAGMA user_version`).
     pub fn schema_version(&self) -> Result<i64> {
         Ok(self
@@ -125,9 +133,23 @@ impl Database {
     }
 }
 
+/// Settings for any connection to a file that may have been changed outside
+/// Splatno (SQLite, "Defense against dark arts",
+/// <https://www.sqlite.org/security.html>):
+///
+/// - `SQLITE_DBCONFIG_DEFENSIVE`: no `writable_schema` and no other ways to
+///   corrupt the file through SQL;
+/// - `trusted_schema = OFF`: triggers and views in the file may not call
+///   functions with side effects.
+pub(crate) fn harden(conn: &Connection) -> Result<()> {
+    conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    conn.pragma_update(None, "trusted_schema", "OFF")?;
+    Ok(())
+}
+
 /// Creates `dir` and missing parents; new directories get owner-only
 /// permissions (0700) on Unix. Existing directories are left as they are.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -140,7 +162,7 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
 
 /// Creates an empty file with owner-only permissions if it does not exist.
 /// An empty file is a valid, empty SQLite database.
-fn create_private_file(path: &Path) -> io::Result<()> {
+pub(crate) fn create_private_file(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

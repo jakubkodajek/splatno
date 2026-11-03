@@ -3,6 +3,7 @@
 pub mod actor;
 pub mod address;
 pub mod audit;
+pub mod backup;
 pub mod bank;
 pub mod contact;
 pub mod invoice;
