@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The single Splatno window: the app's own commands only.",
+  "windows": ["main"],
+  "local": true,
+  "permissions": ["default"]
+}

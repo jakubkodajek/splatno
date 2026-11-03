@@ -1,0 +1,32 @@
+# Every command the frontend may call. Nothing from Tauri's core plugins
+# (fs, shell, http, window, event) is granted: the frontend only invokes these.
+[default]
+description = "Commands the Splatno main window uses."
+permissions = [
+  "allow-app-info",
+  "allow-get-dashboard",
+  "allow-list-invoices",
+  "allow-get-invoice",
+  "allow-create-draft",
+  "allow-update-draft",
+  "allow-preview-totals",
+  "allow-duplicate-invoice",
+  "allow-delete-draft",
+  "allow-issue-invoice",
+  "allow-mark-paid",
+  "allow-render-preview",
+  "allow-open-invoice-pdf",
+  "allow-email-text",
+  "allow-list-contacts",
+  "allow-get-contact",
+  "allow-create-contact",
+  "allow-update-contact",
+  "allow-lookup-ares",
+  "allow-list-approvals",
+  "allow-approve-request",
+  "allow-reject-request",
+  "allow-get-settings",
+  "allow-save-profile",
+  "allow-add-bank-account",
+  "allow-set-vat-mode",
+]

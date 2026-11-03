@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/splatno-core", "crates/splatno-cli"]
+members = [
+    "crates/splatno-core",
+    "crates/splatno-cli",
+    "apps/splatno-desktop/src-tauri",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -32,6 +36,7 @@ typst = "0.15.1"
 typst-pdf = "0.15.1"
 typst-layout = "0.15.1"
 typst-render = "0.15.1"
+ureq = { version = "3.5", features = ["json"] }
 uuid = { version = "1.29", features = ["v4", "serde"] }
 
 [workspace.lints.rust]

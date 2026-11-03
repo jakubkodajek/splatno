@@ -1,0 +1,271 @@
+/*
+ * Base element styles. Structure comes from alignment and 1 px borders, not
+ * from boxes and shadows: no box-shadow, no gradients, radius at most 4 px.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--size-body);
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
+  font-feature-settings: "tnum" 1;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  height: 100%;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: var(--weight-bold);
+}
+
+h1 {
+  font-size: var(--size-title);
+}
+
+h2,
+h3 {
+  font-size: var(--size-body);
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- Buttons ------------------------------------------------------------ */
+
+button {
+  font: inherit;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+
+button:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+/* The single accent: the primary action of a screen. */
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: var(--weight-bold);
+}
+
+button.primary:disabled {
+  opacity: 0.5;
+}
+
+button.danger {
+  color: var(--negative);
+}
+
+button.link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+}
+
+/* ---- Form fields -------------------------------------------------------- */
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0 var(--space-2);
+  height: 32px;
+  min-width: 0;
+}
+
+textarea {
+  height: auto;
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+input[aria-invalid="true"],
+select[aria-invalid="true"] {
+  border-color: var(--negative);
+}
+
+input.number {
+  text-align: right;
+}
+
+label.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--size-small);
+  color: var(--text-muted);
+}
+
+label.field > input,
+label.field > select,
+label.field > textarea {
+  font-size: var(--size-body);
+}
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+label.check > input {
+  height: auto;
+}
+
+.hint {
+  font-size: var(--size-small);
+  color: var(--text-muted);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.form-grid .wide {
+  grid-column: 1 / -1;
+}
+
+/* ---- Tables ------------------------------------------------------------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+th,
+td {
+  height: var(--row-height);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+th {
+  font-size: var(--size-small);
+  font-weight: var(--weight-bold);
+  color: var(--text-muted);
+}
+
+td.num,
+th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+tr.clickable {
+  cursor: pointer;
+}
+
+tr.clickable:hover td {
+  background: var(--bg);
+}
+
+/* ---- Screen layout ------------------------------------------------------ */
+
+.screen {
+  padding: var(--space-6) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 1400px;
+}
+
+.screen-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.screen-header h1 {
+  margin-right: auto;
+}
+
+.toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.small {
+  font-size: var(--size-small);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.error-text {
+  color: var(--negative);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

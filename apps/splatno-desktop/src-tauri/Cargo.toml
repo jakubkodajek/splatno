@@ -1,0 +1,37 @@
+[package]
+name = "splatno-desktop"
+description = "Splatno desktop app: Tauri commands over splatno-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# The `_lib` suffix avoids a name clash with the binary on Windows
+# (https://github.com/rust-lang/cargo/issues/8519).
+name = "splatno_desktop_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6", features = [] }
+
+[dependencies]
+splatno-core = { workspace = true, features = ["ares-client"] }
+chrono.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+uuid.workspace = true
+tauri = { version = "2.12", features = [] }
+tauri-plugin-opener = "2.5"
+
+[features]
+# Serve the built frontend from dist/ instead of the Vite dev server. `tauri
+# build` turns it on; plain `cargo build` leaves it off for development.
+custom-protocol = ["tauri/custom-protocol"]
+
+[lints]
+workspace = true

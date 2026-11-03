@@ -24,6 +24,12 @@ typst-pdf.workspace = true
 typst-layout.workspace = true
 typst-render.workspace = true
 uuid.workspace = true
+ureq = { workspace = true, optional = true }
+
+[features]
+# HTTPS client for the ARES register. Off by default so the core has no
+# network code unless a front end asks for it.
+ares-client = ["dep:ureq"]
 
 [dev-dependencies]
 rust_decimal_macros.workspace = true

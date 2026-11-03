@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duplicate-invoice"
+description = "Enables the duplicate_invoice command without any pre-configured scope."
+commands.allow = ["duplicate_invoice"]
+
+[[permission]]
+identifier = "deny-duplicate-invoice"
+description = "Denies the duplicate_invoice command without any pre-configured scope."
+commands.deny = ["duplicate_invoice"]

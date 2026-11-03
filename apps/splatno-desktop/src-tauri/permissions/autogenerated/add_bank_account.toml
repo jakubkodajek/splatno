@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-add-bank-account"
+description = "Enables the add_bank_account command without any pre-configured scope."
+commands.allow = ["add_bank_account"]
+
+[[permission]]
+identifier = "deny-add-bank-account"
+description = "Denies the add_bank_account command without any pre-configured scope."
+commands.deny = ["add_bank_account"]

@@ -39,8 +39,9 @@ later decisions.
   stderr, so a future `mcp` subcommand can own stdout.
 - `apps/splatno-desktop`: Tauri 2 app. Its Rust commands call
   `splatno_core::service` with `Actor::Gui`; the TypeScript frontend only
-  draws and asks. Not a workspace member until it lands, so the core builds
-  without WebView libraries.
+  draws and asks. It is a workspace member, so building the workspace on
+  Linux needs the WebKitGTK libraries (`TAURI_LINUX_DEPS` in CI) and a built
+  frontend (`npm ci && npm run build` in `apps/splatno-desktop`).
 - PDFs: Typst as a library (`typst` + `typst-pdf`), one template, bundled
   fonts, PDF/A, data passed through `sys.inputs` as JSON.
 

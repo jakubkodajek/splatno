@@ -23,7 +23,9 @@ pub mod contacts;
 pub mod documents;
 pub mod invoices;
 pub mod issuing;
+pub mod overview;
 pub mod profile;
+pub mod queries;
 pub mod recurring;
 pub mod settings;
 

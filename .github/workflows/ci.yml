@@ -11,6 +11,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # System libraries Tauri needs on Linux (https://v2.tauri.app/start/prerequisites/).
+  TAURI_LINUX_DEPS: libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev librsvg2-dev
 
 # Third-party actions are pinned to full commit SHAs (tag in the comment), as
 # GitHub's hardening guide recommends:
@@ -27,6 +29,25 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all --check
 
+  frontend:
+    name: frontend (svelte-check, contrast, build, audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/splatno-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/splatno-desktop/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run check:contrast
+      - run: npm run build
+      - run: npm audit --audit-level=moderate
+
   test:
     name: clippy + test (${{ matrix.os }})
     strategy:
@@ -34,8 +55,25 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # Typst and Tauri test binaries with full debug info filled the Linux
+      # runner's disk. Line tables still give file:line in backtraces
+      # (https://doc.rust-lang.org/cargo/reference/profiles.html#debug).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Tauri system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $TAURI_LINUX_DEPS
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/splatno-desktop/package-lock.json
+      # The desktop crate embeds dist/ at compile time, so build it first.
+      - name: Build frontend
+        working-directory: apps/splatno-desktop
+        run: npm ci && npm run build
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
@@ -48,6 +86,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y $TAURI_LINUX_DEPS
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/splatno-desktop/package-lock.json
+      - name: Build frontend
+        working-directory: apps/splatno-desktop
+        run: npm ci && npm run build
       # Typst 0.15 needs Rust 1.92.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:

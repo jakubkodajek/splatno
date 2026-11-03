@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-vat-mode"
+description = "Enables the set_vat_mode command without any pre-configured scope."
+commands.allow = ["set_vat_mode"]
+
+[[permission]]
+identifier = "deny-set-vat-mode"
+description = "Denies the set_vat_mode command without any pre-configured scope."
+commands.deny = ["set_vat_mode"]

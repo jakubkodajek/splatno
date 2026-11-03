@@ -171,6 +171,20 @@ struct IssueInputs<'a> {
     vat_mode: VatMode,
 }
 
+/// Whether approving `action` now would issue exactly what was requested:
+/// same draft revision and same fingerprint of customer, supplier, account
+/// and VAT mode. The desktop app uses it to warn before the user clicks
+/// Approve; [`approve`] checks the same thing itself.
+pub fn is_current(conn: &Connection, action: &PendingAction, today: NaiveDate) -> Result<bool> {
+    let Some(invoice) = db::invoices::get(conn, action.invoice_id)? else {
+        return Ok(false);
+    };
+    if !invoice.is_draft() || invoice.revision != action.draft_revision {
+        return Ok(false);
+    }
+    Ok(issue_fingerprint(conn, &invoice, today)? == action.draft_sha256)
+}
+
 /// SHA-256 (lowercase hex) of [`IssueInputs`] for `invoice` as of now.
 fn issue_fingerprint(conn: &Connection, invoice: &Invoice, today: NaiveDate) -> Result<String> {
     let customer = match invoice.contact_id {

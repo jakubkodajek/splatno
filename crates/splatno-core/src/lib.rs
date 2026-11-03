@@ -18,6 +18,7 @@
 #[macro_use]
 mod macros;
 
+pub mod ares;
 pub mod backup;
 pub mod db;
 pub mod domain;
