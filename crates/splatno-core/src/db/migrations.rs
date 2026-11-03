@@ -35,8 +35,7 @@ macro_rules! migration {
 /// All migrations, oldest first.
 pub const MIGRATIONS: &[Migration] = &[
     migration!(1, "0001_initial.sql"),
-    // Version 2 (recurring invoices) is on a parallel branch and is listed
-    // here when that branch is merged.
+    migration!(2, "0002_recurring.sql"),
     migration!(3, "0003_backup_settings.sql"),
 ];
 
@@ -119,12 +118,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_increase_and_match_file_names() {
+    fn versions_are_contiguous_and_match_file_names() {
         let mut previous = 0;
         for migration in MIGRATIONS {
-            assert!(
-                migration.version > previous,
-                "{} out of order",
+            assert_eq!(
+                migration.version,
+                previous + 1,
+                "{} is out of order or leaves a gap",
                 migration.file
             );
             let prefix: i64 = migration.file[..4].parse().expect("numeric prefix");

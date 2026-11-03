@@ -156,13 +156,21 @@ fn documents_are_write_once_and_only_for_issued_invoices() {
         .expect_err("drafts have no documents");
     assert!(err.to_string().contains("invoice_is_draft"), "{err}");
 
+    // Issuing stores the PDF; a second PDF for the same invoice is refused.
     service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
-    db.conn()
+    let err = db
+        .conn()
         .execute(insert, params![draft.id.to_string()])
-        .expect("store document");
+        .expect_err("one pdf per invoice");
+    assert!(err.to_string().contains("UNIQUE"), "{err}");
     let err = db
         .conn()
         .execute("UPDATE invoice_documents SET content = x'01'", [])
+        .expect_err("immutable");
+    assert!(err.to_string().contains("document_immutable"), "{err}");
+    let err = db
+        .conn()
+        .execute("DELETE FROM invoice_documents", [])
         .expect_err("immutable");
     assert!(err.to_string().contains("document_immutable"), "{err}");
 }

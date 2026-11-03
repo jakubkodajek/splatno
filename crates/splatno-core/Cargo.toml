@@ -12,16 +12,22 @@ publish.workspace = true
 chrono.workspace = true
 csv.workspace = true
 directories.workspace = true
+qrcode.workspace = true
 rusqlite.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+typst.workspace = true
+typst-pdf.workspace = true
+typst-layout.workspace = true
+typst-render.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 rust_decimal_macros.workspace = true
+pdf-extract.workspace = true
 tempfile.workspace = true
 
 [lints]

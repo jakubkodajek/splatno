@@ -12,9 +12,13 @@ crates/splatno-core/      domain model, validation, numbering, money, SQLite sto
   src/domain/             plain types and rules, no I/O
   src/db/                 one module per table group, plain SQL
   src/db/migrations/      schema as .sql files (applied in order)
+  src/output/             QR Platba (SPAYD), QR SVG, PDF rendering, e-mail text
+  src/output/pdf/invoice.typ   the invoice template (Typst)
   src/service/            use cases: one transaction + audit entry each
   src/backup/             snapshots, retention, verify, restore
   src/export/             full export to JSON, CSV and document files
+  assets/fonts/           Inter (SIL OFL 1.1), embedded in the PDF
+  examples/               sample_invoice: writes a demo PDF
   tests/                  integration tests against real SQLite
 crates/splatno-cli/       the `splatno` binary
 apps/splatno-desktop/     Tauri app (placeholder)
@@ -26,7 +30,7 @@ call `service` (to change data) and `db` (to read).
 
 ## Build and test
 
-Requires Rust 1.89 or newer. SQLite is compiled in (`rusqlite` with the
+Requires Rust 1.92 or newer (Typst 0.15 needs it). SQLite is compiled in (`rusqlite` with the
 `bundled` feature), so there is nothing else to install.
 
 ```sh
@@ -39,7 +43,53 @@ cargo fmt --all
 ```sh
 cargo run -p splatno-cli -- init            # create the database in the data dir
 cargo run -p splatno-cli -- --db ./x.db info
+cargo run -p splatno-cli -- export-pdf 20260001          # issued PDF to a file
+cargo run -p splatno-cli -- email-text 20260001          # text for the e-mail
 ```
+
+## Invoice PDF
+
+Issuing renders the invoice with [Typst](https://typst.app) 0.15, embedded as
+a library: no external binary, no network. The template is
+`crates/splatno-core/src/output/pdf/invoice.typ`; all data reaches it as JSON
+already formatted for the invoice language (`src/output/pdf/view.rs` lists
+the fields), so editing the layout never touches Rust. Check a change with:
+
+```sh
+cargo run -p splatno-core --example sample_invoice -- sample.pdf      # Czech
+cargo run -p splatno-core --example sample_invoice -- sample-en.pdf en
+```
+
+The output is PDF/A-3b, stored in the database with its SHA-256 and checked
+again on every read. Rendering is deterministic, so a stored PDF can be
+reproduced from the invoice data. CZK invoices carry a QR Platba code.
+
+## Recurring invoices and scheduled work
+
+A recurring template holds a contact, lines and a monthly schedule (day of
+month, every 1–12 months). On its date it creates a **draft**, never an issued
+invoice; you check and issue the draft yourself. The note and line
+descriptions may contain `{MM}`, `{YYYY}`, `{PREV_MM}` and `{PREV_YYYY}`, so
+"Vývoj software {PREV_MM}/{PREV_YYYY}" run on 1 December reads
+"Vývoj software 11/2026".
+
+```sh
+# make an invoice recurring on the 1st of every month
+splatno recurring from-invoice 20260001 --name "Monthly development" --day 1
+splatno recurring list
+splatno run-due        # creates whatever is due; safe to run any number of times
+```
+
+`run-due` is meant for the OS scheduler, for example once a day:
+
+- Linux (cron): `15 8 * * * /path/to/splatno run-due`
+- macOS: a launchd agent with `ProgramArguments` = `splatno`, `run-due` and a
+  `StartCalendarInterval`
+- Windows: `schtasks /Create /SC DAILY /ST 08:15 /TN Splatno /TR "C:\path\to\splatno.exe run-due"`
+
+A computer that was off catches up on the next run (at most 12 drafts per
+template per run). An occurrence never gets a second draft, even if you
+deleted the first one.
 
 ## Backups
 
@@ -60,8 +110,8 @@ launchd and Task Scheduler.
 - Only drafts can change. Issuing allocates the number, snapshots supplier and
   customer, and freezes every printed field in one transaction.
 - SQLite triggers refuse changes to issued invoices and their lines, deletion
-  of issued invoices, and any change to the audit log, even from an outside
-  SQLite tool.
+  of issued invoices, any change to a stored PDF, and any change to the audit
+  log, even from an outside SQLite tool.
 - Issuing, approving AI requests, deleting drafts and marking paid are allowed
   only for the desktop app (`Actor::Gui`). AI clients create drafts and
   pending requests.

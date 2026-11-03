@@ -5,7 +5,7 @@ members = ["crates/splatno-core", "crates/splatno-cli"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.92"
 license = "MIT"
 repository = "https://github.com/jakubkodajek/Splatno"
 publish = false
@@ -18,14 +18,20 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 clap = { version = "4.6", features = ["derive"] }
 csv = "1.4"
 directories = "6"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rusqlite = { version = "0.41", features = ["bundled", "backup", "chrono", "serde_json"] }
 rust_decimal = "1.43"
 rust_decimal_macros = "1.40"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
+pdf-extract = "0.12"
 tempfile = "3"
 thiserror = "2.0"
+typst = "0.15.1"
+typst-pdf = "0.15.1"
+typst-layout = "0.15.1"
+typst-render = "0.15.1"
 uuid = { version = "1.29", features = ["v4", "serde"] }
 
 [workspace.lints.rust]
@@ -38,3 +44,10 @@ dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
 print_stdout = "warn"
+
+# Typst is slow unoptimised; issuing renders inside the write transaction, so
+# debug builds would hold the SQLite write lock for ~10x longer than release.
+# Optimising dependencies (not our crates) keeps tests and `cargo run` close
+# to release behaviour at the cost of a slower first build.
+[profile.dev.package."*"]
+opt-level = 2

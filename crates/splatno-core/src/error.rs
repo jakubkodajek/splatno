@@ -47,6 +47,19 @@ pub enum Error {
     #[error("backup is not usable: {}", format_list(.0))]
     BackupInvalid(Vec<BackupProblem>),
 
+    /// Typst could not render the invoice PDF. The string is Typst's
+    /// diagnostic, meant for logs and bug reports.
+    #[error("PDF rendering failed: {0}")]
+    Render(String),
+
+    /// A stored document no longer matches the SHA-256 recorded when it was
+    /// written: the database file was changed outside Splatno or is damaged.
+    #[error("stored {kind} of invoice {invoice_id} does not match its SHA-256")]
+    DocumentCorrupted {
+        invoice_id: String,
+        kind: &'static str,
+    },
+
     #[error(transparent)]
     Database(#[from] rusqlite::Error),
 
@@ -69,6 +82,9 @@ impl Error {
             Error::WalUnavailable(_) => "wal_unavailable",
             Error::SchemaTooNew { .. } => "schema_too_new",
             Error::BackupInvalid(_) => "backup_invalid",
+
+            Error::Render(_) => "render_failed",
+            Error::DocumentCorrupted { .. } => "document_corrupted",
             Error::Database(_) => "database_error",
             Error::Json(_) => "serialization_error",
             Error::Io(_) => "io_error",

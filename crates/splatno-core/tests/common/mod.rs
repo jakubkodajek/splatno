@@ -1,5 +1,5 @@
 //! Shared fixtures. All data is a generated demo profile: the IČO values pass
-//! the checksum but are made up, and the account numbers are fictional.
+//! the checksum but are made up, and the account number passes the ČNB checksum but is fictional.
 
 #![allow(dead_code)] // each test binary uses a different subset
 

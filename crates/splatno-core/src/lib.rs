@@ -4,6 +4,8 @@
 //!
 //! - [`money`] and [`domain`]: plain types, rules and validation. No I/O.
 //! - [`db`]: SQLite storage. One module per table group, plain SQL.
+//! - [`output`]: QR Platba, PDF and e-mail text built from an invoice.
+//!   Pure functions; the service layer stores what they produce.
 //! - [`service`]: use cases (create a draft, issue an invoice, approve a
 //!   request). Each runs in one transaction and writes the audit log.
 //!
@@ -22,6 +24,7 @@ pub mod domain;
 pub mod error;
 pub mod export;
 pub mod money;
+pub mod output;
 pub mod paths;
 pub mod service;
 

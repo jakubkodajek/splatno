@@ -1,8 +1,9 @@
 # Scheduling `splatno run-due`
 
-`splatno run-due` runs whatever is due and exits. Today that is the daily
-backup (once per UTC day, only if a backup folder is set); recurring invoices
-and reminders join it as they land. Running it more often than needed is
+`splatno run-due` runs whatever is due and exits: first it creates drafts
+from recurring templates, then the daily backup (once per UTC day, only if a
+backup folder is set), so the backup includes the new drafts. Reminders join
+it when they land. Running it more often than needed is
 harmless, so schedule it once or twice a day. The desktop app also runs it
 on start, which catches up after days the computer was off.
 

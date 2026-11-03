@@ -13,8 +13,6 @@ use splatno_core::domain::backup::BackupSettings;
 use splatno_core::{Database, Error, db, service};
 use tempfile::TempDir;
 
-const PDF_BYTES: &[u8] = b"%PDF-1.7 demo invoice";
-
 fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 11, 2, 21, 59, 0)
         .single()
@@ -27,6 +25,8 @@ struct Fixture {
     db_path: PathBuf,
     backups: PathBuf,
     number: String,
+    /// The PDF that issuing stored for the invoice.
+    pdf: Vec<u8>,
     // Last, so the database is closed before the folder is removed (Windows
     // cannot delete open files).
     _dir: TempDir,
@@ -41,25 +41,26 @@ fn fixture() -> Fixture {
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
     let invoice =
         service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
-    store_pdf(&db, invoice.id, PDF_BYTES);
+    let pdf = stored_pdf(&db, invoice.id);
     Fixture {
         db,
         db_path,
         backups,
         number: invoice.number.expect("number"),
+        pdf,
         _dir: dir,
     }
 }
 
-/// Stores a document the way the PDF step of issuing will.
-fn store_pdf(db: &Database, invoice_id: uuid::Uuid, bytes: &[u8]) {
+/// The PDF that issuing rendered and stored.
+fn stored_pdf(db: &Database, invoice_id: uuid::Uuid) -> Vec<u8> {
     db.conn()
-        .execute(
-            "INSERT INTO invoice_documents (invoice_id, kind, content, sha256, created_at)
-             VALUES (?1, 'pdf', ?2, ?3, '2026-11-02T00:00:00Z')",
-            params![invoice_id.to_string(), bytes, files::sha256_hex(bytes)],
+        .query_row(
+            "SELECT content FROM invoice_documents WHERE invoice_id = ?1 AND kind = 'pdf'",
+            params![invoice_id.to_string()],
+            |row| row.get(0),
         )
-        .expect("store pdf");
+        .expect("issuing stores a pdf")
 }
 
 fn settings(root: &Path) -> BackupSettings {
@@ -96,7 +97,7 @@ fn snapshot_holds_database_manifest_and_documents() {
             .join("documents")
             .join(format!("{}.pdf", f.number))
     );
-    assert_eq!(std::fs::read(&pdf).expect("pdf copy"), PDF_BYTES);
+    assert_eq!(std::fs::read(&pdf).expect("pdf copy"), f.pdf);
 
     // The snapshot is a self-contained file that opens as a database.
     let snapshot_db = report.snapshot.path.join(SNAPSHOT_DB_FILE);
@@ -146,10 +147,7 @@ fn a_taken_document_name_is_never_overwritten() {
     let manifest = Manifest::read(&report.snapshot.path).expect("manifest");
     let file = &manifest.documents[0].file;
     assert_ne!(file, &format!("documents/{}.pdf", f.number));
-    assert_eq!(
-        std::fs::read(f.backups.join(file)).expect("copy"),
-        PDF_BYTES
-    );
+    assert_eq!(std::fs::read(f.backups.join(file)).expect("copy"), f.pdf);
 }
 
 #[test]

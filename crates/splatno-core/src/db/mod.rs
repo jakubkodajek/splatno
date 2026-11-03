@@ -29,6 +29,7 @@ pub mod migrations;
 pub mod numbering;
 pub mod pending;
 pub mod profile;
+pub mod recurring;
 mod sql;
 
 /// Current UTC time; the single clock for stored timestamps.

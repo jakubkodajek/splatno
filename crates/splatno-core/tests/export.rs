@@ -5,7 +5,6 @@ mod common;
 use chrono::{TimeZone, Utc};
 use common::*;
 use rusqlite::params;
-use splatno_core::backup::files;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::contact::ContactData;
 use splatno_core::export;
@@ -17,12 +16,13 @@ fn exports_every_table_and_document() {
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
     let invoice =
         service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
-    let pdf = b"%PDF-1.7 demo";
-    db.conn()
-        .execute(
-            "INSERT INTO invoice_documents (invoice_id, kind, content, sha256, created_at)
-             VALUES (?1, 'pdf', ?2, ?3, '2026-11-02T00:00:00Z')",
-            params![invoice.id.to_string(), &pdf[..], files::sha256_hex(pdf)],
+    // Issuing rendered and stored the PDF.
+    let pdf: Vec<u8> = db
+        .conn()
+        .query_row(
+            "SELECT content FROM invoice_documents WHERE invoice_id = ?1",
+            params![invoice.id.to_string()],
+            |row| row.get(0),
         )
         .expect("pdf");
     // A contact whose name would be a formula in a spreadsheet.
