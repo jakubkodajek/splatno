@@ -1,0 +1,164 @@
+//! Full export (F22): every table as JSON, the main tables as CSV, and every
+//! stored document as a file.
+//!
+//! ```text
+//! <folder>/splatno-export-2026-11-02T215900Z/
+//!   splatno-export.json   everything, exact values (the portable format)
+//!   contacts.csv          spreadsheet views of the main tables
+//!   invoices.csv
+//!   invoice_lines.csv
+//!   audit_log.csv
+//!   documents/20260001.pdf
+//! ```
+//!
+//! The data is read in one read transaction, so the files agree with each
+//! other even while another process keeps writing. The export is assembled
+//! in a `.tmp-*` folder and renamed when complete.
+
+mod csv_tables;
+
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use crate::backup::{BackupProblem, files, snapshot_name};
+use crate::db::{self, Database, create_private_dir};
+use crate::domain::actor::Actor;
+use crate::domain::audit::AuditEntry;
+use crate::domain::contact::Contact;
+use crate::domain::invoice::Invoice;
+use crate::domain::pending::PendingAction;
+use crate::domain::profile::{BankAccount, Profile, VatModeChange};
+use crate::error::{Error, Result};
+use crate::service::require_not_mcp;
+
+/// Layout version of `splatno-export.json`.
+pub const EXPORT_FORMAT_VERSION: u32 = 1;
+/// Name of the JSON file inside an export folder.
+pub const JSON_FILE: &str = "splatno-export.json";
+/// Sub-folder for document files.
+pub const DOCUMENTS_DIR: &str = "documents";
+
+/// Everything in the database, as written to `splatno-export.json`.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportData {
+    pub format: u32,
+    pub exported_at: DateTime<Utc>,
+    pub splatno_version: String,
+    pub schema_version: i64,
+    pub profile: Option<Profile>,
+    pub vat_mode_history: Vec<VatModeChange>,
+    pub bank_accounts: Vec<BankAccount>,
+    pub contacts: Vec<Contact>,
+    pub invoices: Vec<Invoice>,
+    pub pending_actions: Vec<PendingAction>,
+    pub audit_log: Vec<AuditEntry>,
+    pub documents: Vec<ExportedDocument>,
+}
+
+/// A document file in the export.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportedDocument {
+    pub invoice_id: uuid::Uuid,
+    pub number: String,
+    pub kind: String,
+    /// Path relative to the export folder.
+    pub file: String,
+    pub sha256: String,
+}
+
+/// Result of [`export_all`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportReport {
+    pub path: PathBuf,
+    pub contacts: usize,
+    pub invoices: usize,
+    pub documents: usize,
+    /// Documents whose bytes do not match their recorded hash. They are
+    /// exported as they are; the caller must tell the user.
+    pub problems: Vec<BackupProblem>,
+}
+
+/// Exports everything into a new folder inside `parent`.
+pub fn export_all(
+    db: &mut Database,
+    actor: Actor,
+    parent: &Path,
+    now: DateTime<Utc>,
+) -> Result<ExportReport> {
+    require_not_mcp(actor, "export")?;
+    if !parent.is_dir() {
+        return Err(Error::Conflict("export_folder_missing"));
+    }
+    let name = format!("splatno-export-{}", snapshot_name(now));
+    let final_dir = parent.join(&name);
+    if final_dir.exists() {
+        return Err(Error::Conflict("export_exists"));
+    }
+    let tmp_dir = parent.join(format!(".tmp-{name}"));
+    if tmp_dir.exists() {
+        std::fs::remove_dir_all(&tmp_dir)?;
+    }
+    create_private_dir(&tmp_dir.join(DOCUMENTS_DIR))?;
+
+    let schema_version = db.schema_version()?;
+    let mut problems = Vec::new();
+    let data = db.read(|tx| {
+        let mut documents = Vec::new();
+        db::documents::for_each(tx, |doc| {
+            let sha256 = files::sha256_hex(&doc.content);
+            if sha256 != doc.sha256 {
+                problems.push(BackupProblem::new(
+                    "document_hash_mismatch",
+                    format!("{} ({})", doc.number, doc.kind),
+                ));
+            }
+            // Numbers are unique and (number, kind) is unique, so this name
+            // is too; fall back to the id for numbers edited outside Splatno.
+            let stem = if files::is_portable_file_stem(&doc.number) {
+                doc.number.clone()
+            } else {
+                doc.invoice_id.to_string()
+            };
+            let file = format!("{DOCUMENTS_DIR}/{stem}.{}", doc.extension());
+            files::write_atomic(&tmp_dir.join(&file), &doc.content)?;
+            documents.push(ExportedDocument {
+                invoice_id: doc.invoice_id,
+                number: doc.number,
+                kind: doc.kind,
+                file,
+                sha256,
+            });
+            Ok(())
+        })?;
+        Ok(ExportData {
+            format: EXPORT_FORMAT_VERSION,
+            exported_at: now,
+            splatno_version: env!("CARGO_PKG_VERSION").to_owned(),
+            schema_version,
+            profile: db::profile::get(tx)?,
+            vat_mode_history: db::profile::vat_mode_history(tx)?,
+            bank_accounts: db::profile::bank_accounts(tx)?,
+            contacts: db::contacts::all(tx)?,
+            invoices: db::invoices::all(tx)?,
+            pending_actions: db::pending::all(tx)?,
+            audit_log: db::audit::all(tx)?,
+            documents,
+        })
+    })?;
+
+    let mut json = serde_json::to_vec_pretty(&data)?;
+    json.push(b'\n');
+    files::write_atomic(&tmp_dir.join(JSON_FILE), &json)?;
+    csv_tables::write_all(&tmp_dir, &data)?;
+    std::fs::rename(&tmp_dir, &final_dir)?;
+
+    Ok(ExportReport {
+        path: final_dir,
+        contacts: data.contacts.len(),
+        invoices: data.invoices.len(),
+        documents: data.documents.len(),
+        problems,
+    })
+}

@@ -186,6 +186,11 @@ export interface DraftForm {
   lines: LineForm[];
 }
 
+export interface EmailText {
+  subject: string;
+  body: string;
+}
+
 export interface TotalsPreview {
   line_totals: Minor[];
   totals: Totals;

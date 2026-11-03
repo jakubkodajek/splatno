@@ -9,8 +9,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# tauri 2.12 needs 1.90.
-rust-version = "1.90"
+rust-version = "1.92"
 license = "MIT"
 repository = "https://github.com/jakubkodajek/Splatno"
 publish = false
@@ -21,15 +20,22 @@ splatno-core = { path = "crates/splatno-core" }
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 clap = { version = "4.6", features = ["derive"] }
+csv = "1.4"
 directories = "6"
-rusqlite = { version = "0.41", features = ["bundled", "chrono", "serde_json"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup", "chrono", "serde_json"] }
 rust_decimal = "1.43"
 rust_decimal_macros = "1.40"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
+pdf-extract = "0.12"
 tempfile = "3"
 thiserror = "2.0"
+typst = "0.15.1"
+typst-pdf = "0.15.1"
+typst-layout = "0.15.1"
+typst-render = "0.15.1"
 ureq = { version = "3.5", features = ["json"] }
 uuid = { version = "1.29", features = ["v4", "serde"] }
 
@@ -43,3 +49,10 @@ dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
 print_stdout = "warn"
+
+# Typst is slow unoptimised; issuing renders inside the write transaction, so
+# debug builds would hold the SQLite write lock for ~10x longer than release.
+# Optimising dependencies (not our crates) keeps tests and `cargo run` close
+# to release behaviour at the cost of a slower first build.
+[profile.dev.package."*"]
+opt-level = 2

@@ -41,6 +41,7 @@ pub fn run() {
             commands::invoices::mark_paid,
             commands::documents::render_preview,
             commands::documents::open_invoice_pdf,
+            commands::documents::email_text,
             commands::contacts::list_contacts,
             commands::contacts::get_contact,
             commands::contacts::create_contact,

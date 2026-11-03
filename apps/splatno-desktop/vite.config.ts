@@ -10,6 +10,8 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     host: "127.0.0.1",
+    // The UI uses the PDF template's font files from splatno-core.
+    fs: { allow: [".", "../../crates/splatno-core/assets/fonts"] },
   },
   build: {
     target: ["es2022", "safari16"],

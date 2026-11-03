@@ -10,6 +10,7 @@ import type {
   Contact,
   ContactData,
   Dashboard,
+  EmailText,
   DraftForm,
   Invoice,
   InvoiceDetail,
@@ -61,8 +62,9 @@ export const api = {
   deleteDraft: (id: Uuid) => call<void>("delete_draft", { id }),
   issueInvoice: (id: Uuid) => call<Invoice>("issue_invoice", { id }),
   markPaid: (id: Uuid, paidOn: IsoDate) => call<Invoice>("mark_paid", { id, paid_on: paidOn }),
-  renderPreview: (id: Uuid) => call<ArrayBuffer>("render_preview", { id }),
+  renderPreview: (id: Uuid) => call<string[]>("render_preview", { id }),
   openInvoicePdf: (id: Uuid) => call<void>("open_invoice_pdf", { id }),
+  emailText: (id: Uuid) => call<EmailText>("email_text", { id }),
 
   listContacts: (query: string) => call<Contact[]>("list_contacts", { query }),
   getContact: (id: number) => call<Contact>("get_contact", { id }),

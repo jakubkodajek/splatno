@@ -38,7 +38,7 @@ scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 
 ## Running
 
-Prerequisites: Rust 1.90+, Node 22, and on Linux the WebKitGTK libraries
+Prerequisites: Rust 1.92+, Node 22, and on Linux the WebKitGTK libraries
 listed in the CI workflow (`TAURI_LINUX_DEPS`).
 
 ```sh
@@ -60,7 +60,8 @@ Checks: `npm run check` (svelte-check), `npm run check:contrast`,
 
 - CSP (`tauri.conf.json`): `default-src 'self'`, scripts and styles only from
   the app bundle, no `unsafe-inline`/`unsafe-eval`, `object-src 'none'`,
-  `frame-src blob:` only for the PDF preview, IPC as the only connection.
+  no frames, IPC as the only connection. The PDF preview arrives as PNG pages
+  (`data:` images), because WebKitGTK on Linux cannot show a PDF inline.
 - No Tauri plugin is exposed to the window. `tauri-plugin-opener` is used
   from Rust only (to open an issued PDF in the system viewer).
 - `withGlobalTauri` is off and `freezePrototype` is on.
@@ -69,9 +70,5 @@ Checks: `npm run check` (svelte-check), `npm run check:contrast`,
 
 ## Not done yet
 
-- PDF preview and "Open PDF" answer `pdf_not_available` until the PDF
-  milestone lands; see `src-tauri/src/commands/documents.rs`.
 - English UI and the dark theme are v1 (the catalog type and token names are
   ready for them).
-- The UI font falls back to the system font until Inter is bundled with the
-  PDF template's font files.

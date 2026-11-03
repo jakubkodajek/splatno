@@ -7,21 +7,27 @@
 //! | Action                                    | GUI | CLI | MCP |
 //! |-------------------------------------------|-----|-----|-----|
 //! | profile, VAT mode, bank accounts          | yes | yes | no  |
+//! | backup settings, backup, restore, export  | yes | yes | no  |
 //! | create / update contacts                  | yes | yes | yes |
 //! | create / update / duplicate drafts        | yes | yes | yes |
 //! | request issue (pending action)            | yes | yes | yes |
+//! | recurring templates, run due templates    | yes | yes | no  |
 //! | issue, approve, reject, delete draft, pay | yes | no  | no  |
+//! | read PDF, preview, export, e-mail text    | yes | yes | yes |
 //!
 //! The MCP server will simply not expose profile tools; the core still
 //! refuses them for `Actor::Mcp` so the rule does not depend on the server.
 
 pub mod approvals;
 pub mod contacts;
+pub mod documents;
 pub mod invoices;
 pub mod issuing;
 pub mod overview;
 pub mod profile;
 pub mod queries;
+pub mod recurring;
+pub mod settings;
 
 use crate::domain::actor::Actor;
 use crate::error::{Error, Result};

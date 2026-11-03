@@ -51,3 +51,10 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<AuditEntry> {
         diff: sql::json(row, "diff")?,
     })
 }
+
+/// The whole log, oldest first (for exports).
+pub fn all(conn: &Connection) -> Result<Vec<AuditEntry>> {
+    let mut stmt = conn.prepare("SELECT * FROM audit_log ORDER BY id")?;
+    let rows = stmt.query_map([], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}

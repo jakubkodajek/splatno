@@ -1,7 +1,6 @@
 <script lang="ts">
   // Draft editor on the left, PDF preview on the right. Issued invoices
   // open read-only. Totals come from core (preview_totals) as the user types.
-  import { onDestroy } from "svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import StatusLabel from "../components/StatusLabel.svelte";
   import { blankLine } from "../lib/actions";
@@ -14,6 +13,7 @@
     CommandError,
     Contact,
     DraftForm,
+    EmailText,
     InvoiceDetail,
     Issue,
     TotalsPreview,
@@ -34,8 +34,9 @@
   let busy = $state(false);
   let confirming = $state<"issue" | "delete" | null>(null);
   let paidOn = $state(localToday());
-  let pdfUrl = $state<string | null>(null);
-  let pdfError = $state<CommandError | null>(null);
+  let pages = $state<string[]>([]);
+  let previewError = $state<CommandError | null>(null);
+  let email = $state<EmailText | null>(null);
 
   const m = $derived(i18n.m.editor);
   const invoice = $derived(detail?.invoice ?? null);
@@ -94,23 +95,29 @@
     return () => clearTimeout(timer);
   });
 
+  /** Draft: PNG pages of the saved draft. Issued: the e-mail text. */
   async function loadPreview(): Promise<void> {
-    try {
-      const bytes = await api.renderPreview(id);
-      setPdf(new Blob([bytes], { type: "application/pdf" }));
-      pdfError = null;
-    } catch (e) {
-      setPdf(null);
-      pdfError = e as CommandError;
+    if (!detail) return;
+    if (detail.invoice.status === "draft") {
+      email = null;
+      try {
+        pages = await api.renderPreview(id);
+        previewError = null;
+      } catch (e) {
+        pages = [];
+        previewError = e as CommandError;
+      }
+    } else {
+      pages = [];
+      try {
+        email = await api.emailText(id);
+        previewError = null;
+      } catch (e) {
+        email = null;
+        previewError = e as CommandError;
+      }
     }
   }
-
-  function setPdf(blob: Blob | null): void {
-    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
-    pdfUrl = blob ? URL.createObjectURL(blob) : null;
-  }
-
-  onDestroy(() => setPdf(null));
 
   function touch(): void {
     dirty = true;
@@ -481,12 +488,32 @@
   </div>
 
   <aside class="preview" aria-label={m.preview}>
-    {#if pdfUrl}
-      <iframe title={m.preview} src={pdfUrl}></iframe>
-    {:else}
-      <p class="muted">
-        {pdfError?.code === "pdf_not_available" ? m.previewUnavailable : m.preview}
-      </p>
+    {#if previewError}
+      <ErrorBox error={previewError} />
+    {/if}
+    {#if isDraft}
+      <p class="hint">{dirty ? m.previewStale : m.previewNote}</p>
+      {#each pages as page, i (i)}
+        <img src={page} alt="{m.preview} {i + 1}" />
+      {/each}
+    {:else if email}
+      <section>
+        <h2>{m.emailText}</h2>
+        <label class="field">
+          {m.emailSubject}
+          <input readonly value={email.subject} onfocus={(e) => e.currentTarget.select()} />
+        </label>
+        <label class="field">
+          {m.emailBody}
+          <textarea
+            readonly
+            rows="14"
+            value={email.body}
+            onfocus={(e) => e.currentTarget.select()}
+          ></textarea>
+        </label>
+        <p class="hint">{m.emailHint}</p>
+      </section>
     {/if}
   </aside>
 </div>
@@ -506,17 +533,18 @@
   }
   .preview {
     border-left: 1px solid var(--border);
-    background: var(--surface);
+    background: var(--bg);
     display: flex;
-    align-items: center;
-    justify-content: center;
+    flex-direction: column;
+    gap: var(--space-3);
     padding: var(--space-4);
+    min-width: 0;
   }
-  .preview iframe {
+  .preview img {
     width: 100%;
-    height: 100%;
-    min-height: 600px;
+    height: auto;
     border: 1px solid var(--border);
+    background: var(--surface);
   }
   .lines td {
     padding: 0 var(--space-1);

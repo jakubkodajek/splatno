@@ -14,12 +14,21 @@
   let error = $state<CommandError | null>(null);
   let errorFor = $state<Uuid | null>(null);
   let reasons = $state<Record<Uuid, string>>({});
+  /** PNG pages of each request's invoice, rendered by core. */
+  let previews = $state<Record<Uuid, string[]>>({});
   let busy = $state(false);
 
   async function load(): Promise<void> {
     try {
       items = await api.listApprovals();
       loaded = true;
+      for (const item of items) {
+        const invoiceId = item.detail.invoice.id;
+        api
+          .renderPreview(invoiceId)
+          .then((pages) => (previews[invoiceId] = pages))
+          .catch(() => (previews[invoiceId] = []));
+      }
     } catch (e) {
       error = e as CommandError;
       errorFor = null;
@@ -150,6 +159,13 @@
         </tbody>
       </table>
       {#if inv.note}<p class="muted">{inv.note}</p>{/if}
+      {#if (previews[inv.id] ?? []).length > 0}
+        <div class="pages">
+          {#each previews[inv.id] ?? [] as page, i (i)}
+            <img src={page} alt="{i18n.m.editor.preview} {i + 1}" />
+          {/each}
+        </div>
+      {/if}
       <p class="hint">{m.supplierNote}</p>
 
       {#if errorFor === item.request.id}<ErrorBox {error} />{/if}
@@ -197,6 +213,15 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-6);
+  }
+  .pages {
+    display: flex;
+    gap: var(--space-3);
+  }
+  .pages img {
+    width: min(420px, 100%);
+    border: 1px solid var(--border);
+    background: var(--surface);
   }
   .grand td {
     font-weight: var(--weight-bold);

@@ -42,7 +42,7 @@ pub fn create_draft(
 
 /// The draft-creation steps inside an open write transaction, without the
 /// audit entry (callers record what happened in their own words).
-fn create_draft_in(
+pub(crate) fn create_draft_in(
     tx: &Connection,
     actor: Actor,
     input: &DraftInput,
@@ -238,6 +238,17 @@ pub fn mark_paid(db: &mut Database, actor: Actor, id: Uuid, paid_on: NaiveDate) 
     })
 }
 
+/// Finds an invoice by its id or, failing that, by its number (as typed by a
+/// user: `20260001` or a UUID).
+pub fn find(db: &Database, reference: &str) -> Result<Invoice> {
+    let reference = reference.trim();
+    let found = match reference.parse::<Uuid>() {
+        Ok(id) => db::invoices::get(db.conn(), id)?,
+        Err(_) => db::invoices::get_by_number(db.conn(), reference)?,
+    };
+    found.ok_or_else(|| Error::not_found("invoice", reference))
+}
+
 // --- helpers shared with issuing --------------------------------------------
 
 /// Loads an invoice and fails unless it is a draft.
@@ -276,7 +287,7 @@ fn lines_out_of_range() -> Error {
     Error::Validation(vec![Issue::new(IssueCode::OutOfRange, "lines")])
 }
 
-fn line_input(line: &InvoiceLine) -> LineInput {
+pub(crate) fn line_input(line: &InvoiceLine) -> LineInput {
     LineInput {
         description: line.description.clone(),
         quantity: line.quantity,

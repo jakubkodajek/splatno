@@ -20,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "mark_paid",
     "render_preview",
     "open_invoice_pdf",
+    "email_text",
     "list_contacts",
     "get_contact",
     "create_contact",

@@ -32,3 +32,7 @@ rustc-ice-*.txt
 /data/
 *.pdf
 !**/tests/fixtures/**/*.pdf
+*.db.before-restore-*
+splatno-export-*/
+/snapshots/
+/documents/

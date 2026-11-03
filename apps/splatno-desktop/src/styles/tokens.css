@@ -1,4 +1,24 @@
 /*
+ * Inter 4.1 (SIL OFL 1.1), the same files the PDF template embeds, so screen
+ * and paper match. Vite copies them into dist/ at build time.
+ */
+@font-face {
+  font-family: "Inter";
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+  src: url("../../../../crates/splatno-core/assets/fonts/Inter-Regular.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: block;
+  src: url("../../../../crates/splatno-core/assets/fonts/Inter-Bold.ttf") format("truetype");
+}
+
+/*
  * Design tokens from the spec ("Visual design"). Every colour in the app
  * comes from here; components never use literal colours.
  *
@@ -37,11 +57,7 @@
   --row-height: 36px;
   --sidebar-width: 220px;
 
-  /*
-   * One family with tabular figures for screen and paper. Inter (SIL OFL
-   * 1.1) is the PDF template's font; until its files are bundled here the
-   * system UI font stands in.
-   */
+  /* One family with tabular figures for screen and paper (see @font-face). */
   --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Noto Sans Mono", monospace;
 

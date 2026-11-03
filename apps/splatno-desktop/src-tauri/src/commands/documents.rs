@@ -1,37 +1,129 @@
-//! PDF preview and opening issued PDFs.
+//! PDF preview, opening an issued PDF and the e-mail text.
 //!
-//! Rendering (Typst, PDF/A, QR Platba) is built in a parallel branch as
-//! `splatno_core::service::documents`. Until it lands, both commands answer
-//! `pdf_not_available` and the window shows that instead of a preview.
-//! Wiring it up means replacing the two `Err` lines below:
-//!
-//! - `render_preview`: `documents::render_preview(db, id, today())` returns
-//!   the draft PDF (marked as preview, not stored).
-//! - `open_invoice_pdf`: `documents::issued_pdf(db, id)` returns the stored
-//!   PDF after re-checking its SHA-256; write it to the app cache folder and
-//!   open it with the system viewer via `tauri_plugin_opener`.
+//! The preview is sent as PNG pages, not as a PDF: WebKitGTK (the Linux web
+//! view) has no built-in PDF viewer, so a PDF in an iframe would stay blank
+//! there. PNGs travel as `data:image/png;base64,…` URLs, which the CSP allows
+//! for images only.
 
-use tauri::State;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use splatno_core::output::email::EmailText;
+use splatno_core::service::{documents, queries};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
 
-/// The draft as a PDF, for the editor's preview pane and the approval
-/// screen. Returned as raw bytes (`ArrayBuffer` in the window).
+/// About 144 dpi: sharp on a high-density screen, a few hundred kB a page.
+const PREVIEW_PIXEL_PER_PT: f64 = 2.0;
+/// Folder under the app cache dir for PDFs opened in the system viewer.
+const OPEN_DIR: &str = "opened-pdfs";
+
+/// The draft as it would look if issued today, one `data:` URL per page.
 #[tauri::command(async, rename_all = "snake_case")]
-pub fn render_preview(state: State<'_, AppState>, id: Uuid) -> CommandResult<tauri::ipc::Response> {
-    state.with_db(|_db| {
-        let _ = id;
-        Err(CommandError::code("pdf_not_available"))
-    })
+pub fn render_preview(state: State<'_, AppState>, id: Uuid) -> CommandResult<Vec<String>> {
+    let pages = state.with_db(|db| {
+        Ok(documents::render_preview_png(
+            db,
+            id,
+            super::today(),
+            PREVIEW_PIXEL_PER_PT,
+        )?)
+    })?;
+    Ok(pages
+        .iter()
+        .map(|png| format!("data:image/png;base64,{}", BASE64.encode(png)))
+        .collect())
 }
 
-/// Opens an issued invoice's stored PDF in the system PDF viewer.
+/// Opens an issued invoice's stored PDF (hash re-checked by core) in the
+/// system PDF viewer. The file is written to the app's own cache folder
+/// under a name derived from the invoice number; no path comes from the
+/// window.
 #[tauri::command(async, rename_all = "snake_case")]
-pub fn open_invoice_pdf(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
-    state.with_db(|_db| {
-        let _ = id;
-        Err(CommandError::code("pdf_not_available"))
-    })
+pub fn open_invoice_pdf(app: AppHandle, state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
+    let (bytes, file_name) = state.with_db(|db| {
+        let detail = queries::invoice_detail(db, id, super::today())?;
+        let number = detail
+            .invoice
+            .number
+            .ok_or_else(|| CommandError::code("invoice_not_issued"))?;
+        let name = documents::pdf_file_name(&number, detail.invoice.language);
+        Ok((documents::issued_pdf(db, id)?, name))
+    })?;
+
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| CommandError::code("no_data_dir"))?
+        .join(OPEN_DIR);
+    fs::create_dir_all(&dir).map_err(io_error)?;
+    let path = dir.join(file_name);
+    write_private(&path, &bytes).map_err(io_error)?;
+
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|error| {
+            eprintln!("splatno: cannot open {}: {error}", path.display());
+            CommandError::code("open_failed")
+        })
+}
+
+/// Subject and body of the e-mail for an issued invoice, for copying.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn email_text(state: State<'_, AppState>, id: Uuid) -> CommandResult<EmailText> {
+    state.with_db(|db| Ok(documents::email_text(db, id)?))
+}
+
+/// Replaces `path` with `bytes`, readable by the current user only on Unix.
+/// An earlier copy (or anything else at that name, including a symlink) is
+/// removed first, and the new file is created with `create_new`, so the
+/// write never follows a link planted in the cache folder.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+fn io_error(error: io::Error) -> CommandError {
+    eprintln!("splatno: {error}");
+    CommandError::code("io_error")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_private_replaces_an_old_copy() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("splatno-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("faktura-20260001.pdf");
+        write_private(&path, b"old")?;
+        write_private(&path, b"new")?;
+        assert_eq!(fs::read(&path)?, b"new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+        }
+        fs::remove_dir_all(&dir)
+    }
 }
