@@ -14,9 +14,12 @@ locally first.
 - Rust stable from rustup. SQLite is compiled in (`rusqlite` with
   `bundled`), so nothing else is needed for the core and the CLI.
 - `cargo install cargo-deny --locked` for the dependency audit.
-- The desktop app, once it is a workspace member, also needs the Tauri
-  system libraries on Linux (WebKitGTK and friends) and Node.js for its
-  frontend; its own README lists them.
+- The desktop app is a workspace member, so the workspace commands also
+  need the Tauri system libraries on Linux (`TAURI_LINUX_DEPS` in
+  `.github/workflows/ci.yml`) and Node.js 22 with a built frontend
+  (`npm ci && npm run build` in `apps/splatno-desktop`). Without them, run
+  `make test-core` (core and CLI only) and say that the desktop crate was
+  not built.
 
 ## Checks, in order
 
@@ -33,7 +36,12 @@ locally first.
 4. `cargo deny check advisories bans licenses sources`
    Needed when `Cargo.toml` or `Cargo.lock` changed. A new licence goes
    into `deny.toml` only after checking it is compatible with MIT.
-5. MSRV, when you used a newer language or library feature:
+5. Desktop frontend, when `apps/splatno-desktop/src/` changed: `make
+   frontend` (svelte-check with `--fail-on-warnings`, the WCAG contrast
+   check of the tokens, the production build).
+6. Agent files, when `.claude/agents/` or `.claude/skills/` changed:
+   `python3 scripts/sync_agents.py --check`.
+7. MSRV, when you used a newer language or library feature:
    `cargo +<rust-version from Cargo.toml> check --workspace --all-targets --locked`.
 
 If `--locked` fails, the lock file is out of date: run `cargo build` once,

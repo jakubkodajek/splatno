@@ -1,0 +1,27 @@
+# Decision log
+
+One line per decision, newest last. Significant or hard-to-reverse
+decisions get an ADR in `docs/adr/`. Decisions before 2026-11-07 were
+reconstructed from `CLAUDE.md`, code comments and the git history.
+Format: `- YYYY-MM-DD: <decision> - <reason> [ADR-NNNN]`
+
+- 2026-11-02: Rust workspace (core, CLI, Tauri 2 desktop) over one SQLite file in WAL mode - one user, local-first, several processes share the data
+- 2026-11-02: Money as `i64` minor units, `Decimal` only for multiplication, one rounding rule in `money.rs` - exact sums, no float errors
+- 2026-11-02: Issued invoices are frozen by SQLite triggers as well as by core - integrity even against outside SQLite tools; corrections are credit notes
+- 2026-11-02: Every write is one service function with one `BEGIN IMMEDIATE` transaction and one audit entry - front ends cannot skip validation or audit
+- 2026-11-02: Actor rules (`require_gui`, `require_not_mcp`) live in core - AI clients create drafts and requests, only the GUI issues, approves and marks paid
+- 2026-11-02: Approvals pin the draft revision and a fingerprint of the printed content - approve refuses a request whose invoice changed (TOCTOU)
+- 2026-11-02: Errors are stable codes and `Issue`s; the GUI words them - core stays language-neutral
+- 2026-11-02: Scope: defer bank sync and MCP tools, pull recurring templates (F16) forward, skip expenses (F18) - Jakub's decision for M1
+- 2026-11-02: Front ends call `service` only, also for reads, never `db` - one API for every front end
+- 2026-11-02: Migrations have explicit version numbers in `PRAGMA user_version`; shipped files never change; newer files are refused (`SchemaTooNew`)
+- 2026-11-02: Invoice PDF via Typst 0.15 as a library, one template, bundled Inter fonts, PDF/A-3b, data only through `sys.inputs` JSON - deterministic, no external binary, no template injection; MSRV raised to 1.92 for it
+- 2026-11-02: PDF bytes stored in the database with SHA-256, checked on every read - the issued document itself is part of the frozen record
+- 2026-11-02: Recurring templates create drafts, never issued invoices; `run-due` is idempotent and run by the OS scheduler - a human always checks before issuing
+- 2026-11-02: ARES HTTPS client sits behind the `ares-client` feature of `splatno-core`; the IČO is checksum-checked before any request - core has no network code unless a front end opts in
+- 2026-11-02: Issuing a CZK invoice fails and rolls back when QR Platba cannot be built - never issue a CZK invoice silently without a code
+- 2026-11-02: Desktop frontend is Svelte 5 + TypeScript with no business logic, strict CSP, minimal Tauri capabilities
+- 2026-11-02: GitHub Actions pinned to commit SHAs; dependencies checked by `cargo deny` - supply-chain hardening
+- 2026-11-03: CI builds tests with `line-tables-only` debug info - full debug info for Typst and Tauri filled the Linux runner's disk
+- 2026-11-07: `AGENTS.md` is the canonical agent instruction file, imported by `CLAUDE.md`; agent and skill sources in `.claude/`, Codex/Copilot copies generated - one set of rules for every tool [ADR-0001]
+- 2026-11-07: Multi-agent workflow (plan → tests → implement → parallel review → verifier) from `jakubkodajek/dev_template`, tailored to Splatno - separation of duties, evidence over claims

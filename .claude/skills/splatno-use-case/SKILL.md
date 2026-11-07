@@ -50,8 +50,9 @@ Each step below is needed.
    refused actor (`Actor::Mcp` and `Actor::Cli` where GUI-only), a locked
    invoice, and that the audit entry exists. Use the demo data only.
 7. **Docs.** Doc comment on the service function: what it does, who may
-   call it, and the spec ID (F-number). Update `CLAUDE.md` or
-   `.claude/ARCHITECTURE.md` if you added a module or a rule.
+   call it, and the spec ID (F-number). Update `docs/architecture.md`
+   if you added a module or a rule (rules for every session go in
+   `AGENTS.md`, on Jakub's decision).
 
 Things that must stay true afterwards: an issued invoice still cannot
 change, totals are still computed only from lines, and a request approved
