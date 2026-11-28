@@ -181,12 +181,30 @@ fn unknown_tag_or_invoice_is_not_found() {
 fn too_many_tags_on_one_invoice_are_refused() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
-    let ids: Vec<i64> = (0..11)
+    let ids: Vec<i64> = (0..4)
         .map(|i| new_tag(&mut db, &format!("T{i}")).id)
         .collect();
     let err = tags::set_invoice_tags(&mut db, Actor::Gui, draft.id, &ids).expect_err("cap");
     assert_eq!(err.issues()[0].field, "invoice.tags");
-    tags::set_invoice_tags(&mut db, Actor::Gui, draft.id, &ids[..10]).expect("ten fit");
+    tags::set_invoice_tags(&mut db, Actor::Gui, draft.id, &ids[..3]).expect("three fit");
+}
+
+#[test]
+fn database_refuses_a_fourth_tag_on_one_invoice() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let ids: Vec<i64> = (0..4)
+        .map(|i| new_tag(&mut db, &format!("T{i}")).id)
+        .collect();
+    tags::set_invoice_tags(&mut db, Actor::Gui, draft.id, &ids[..3]).expect("three");
+    let err = db
+        .conn()
+        .execute(
+            "INSERT INTO invoice_tags (invoice_id, tag_id) VALUES (?1, ?2)",
+            params![draft.id.to_string(), ids[3]],
+        )
+        .expect_err("fourth");
+    assert!(err.to_string().contains("too_many_tags"), "{err}");
 }
 
 #[test]

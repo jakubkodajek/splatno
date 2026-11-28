@@ -119,6 +119,7 @@ export const cs = {
     empty: "Zatím žádný štítek.",
     manage: "Spravovat štítky",
     noneYet: "Zatím nemáte žádné štítky.",
+    limit: (max: number) => `Nejvýš ${max} štítky na fakturu.`,
     name: "Název",
     namePlaceholder: "Např. Acme s.r.o.",
     icon: "Ikona",
@@ -400,7 +401,7 @@ export const cs = {
     currency: "Měna",
     exchange_rate: "Kurz",
     "tag.name": "Název štítku",
-    "invoice.tags": "Štítky faktury (nejvýš 10)",
+    "invoice.tags": "Štítky faktury (nejvýš 3)",
   } as Record<string, string>,
 };
 

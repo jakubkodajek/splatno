@@ -32,3 +32,12 @@ CREATE TABLE invoice_tags (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX invoice_tags_tag ON invoice_tags (tag_id);
+
+-- At most three tags per invoice (MAX_TAGS_PER_INVOICE in domain/tag.rs);
+-- core refuses more first with a readable issue.
+CREATE TRIGGER invoice_tags_at_most_three
+BEFORE INSERT ON invoice_tags
+WHEN (SELECT COUNT(*) FROM invoice_tags WHERE invoice_id = NEW.invoice_id) >= 3
+BEGIN
+    SELECT RAISE(ABORT, 'too_many_tags: an invoice carries at most three tags');
+END;

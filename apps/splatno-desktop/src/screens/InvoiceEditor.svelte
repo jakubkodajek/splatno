@@ -25,6 +25,8 @@
   let { id }: { id: Uuid } = $props();
 
   const PREVIEW_DELAY_MS = 250;
+  /** Mirrors MAX_TAGS_PER_INVOICE in crates/splatno-core/src/domain/tag.rs. */
+  const MAX_TAGS = 3;
 
   let detail = $state<InvoiceDetail | null>(null);
   let form = $state<DraftForm | null>(null);
@@ -270,8 +272,12 @@
             selected={detail.tags.map((t) => t.id)}
             label={i18n.m.tags.label}
             disabled={savingTags}
+            max={MAX_TAGS}
             onchange={setTags}
           />
+          {#if detail.tags.length >= MAX_TAGS}
+            <span class="hint">{i18n.m.tags.limit(MAX_TAGS)}</span>
+          {/if}
         {:else}
           <span class="muted">{i18n.m.tags.noneYet}</span>
         {/if}

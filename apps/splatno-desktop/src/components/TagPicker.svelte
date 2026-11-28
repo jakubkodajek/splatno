@@ -13,6 +13,7 @@
     label,
     multiple = true,
     disabled = false,
+    max = Infinity,
   }: {
     tags: Tag[];
     selected: number[];
@@ -20,7 +21,11 @@
     label: string;
     multiple?: boolean;
     disabled?: boolean;
+    /** With `multiple`: once this many are picked, the others are disabled. */
+    max?: number;
   } = $props();
+
+  const full = $derived(multiple && selected.length >= max);
 
   function toggle(id: number): void {
     const on = selected.includes(id);
@@ -39,7 +44,7 @@
       type="button"
       class="toggle"
       aria-pressed={on}
-      {disabled}
+      disabled={disabled || (full && !on)}
       onclick={() => toggle(tag.id)}
     >
       <TagChip {tag} muted={!on} />
@@ -69,5 +74,8 @@
   }
   .toggle:disabled {
     cursor: default;
+  }
+  .toggle:disabled:not([aria-pressed="true"]) {
+    opacity: 0.5;
   }
 </style>

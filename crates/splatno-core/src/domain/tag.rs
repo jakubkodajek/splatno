@@ -14,9 +14,10 @@ use crate::error::{Issue, IssueCode};
 /// Longest tag name, in characters. Tags are short labels shown as chips.
 pub const MAX_TAG_NAME_CHARS: usize = 40;
 
-/// Most tags one invoice can carry [no source — convention: more chips than
-/// this no longer fit a list row].
-pub const MAX_TAGS_PER_INVOICE: usize = 10;
+/// Most tags one invoice can carry (Jakub's decision, 2026-11-28: three
+/// chips still fit one invoice-list row). The database enforces the same
+/// limit (`invoice_tags_at_most_three` in 0005_tags.sql).
+pub const MAX_TAGS_PER_INVOICE: usize = 3;
 
 text_enum! {
     /// The tag palette. The desktop app maps each name to a background and

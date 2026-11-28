@@ -128,7 +128,13 @@ fn main() -> AnyResult<()> {
             issued_on,
         )?;
         let invoice = service::issuing::issue_invoice(&mut db, gui, draft.id, issued_on)?;
-        service::tags::set_invoice_tags(&mut db, gui, invoice.id, &[software.id, backend.id])?;
+        // The overdue one shows the most tags an invoice can carry (three).
+        let tag_ids = if paid {
+            vec![software.id, backend.id]
+        } else {
+            vec![software.id, backend.id, consulting.id]
+        };
+        service::tags::set_invoice_tags(&mut db, gui, invoice.id, &tag_ids)?;
         if paid {
             let paid_on = issued_on.checked_add_days(Days::new(10)).ok_or("date")?;
             service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on)?;
