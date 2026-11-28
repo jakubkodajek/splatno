@@ -1,25 +1,34 @@
-//! `splatno mcp`: a local Model Context Protocol server over stdio.
+//! Splatno's local Model Context Protocol server, and connecting AI apps to
+//! it.
 //!
-//! An AI client (Claude Desktop, Claude Code, ...) starts this process and
-//! exchanges JSON-RPC 2.0 messages with it, one per line, on stdin and
-//! stdout (MCP spec 2025-11-25, "Transports: stdio",
+//! An AI app (Claude Desktop, Claude Code, Codex, Antigravity, ...) starts
+//! the server as a child process and exchanges JSON-RPC 2.0 messages with
+//! it, one per line, on stdin and stdout (MCP spec 2025-11-25, "Transports:
+//! stdio",
 //! <https://modelcontextprotocol.io/specification/2025-11-25/basic/transports>).
 //! There is no network listener: the server lives exactly as long as the
-//! client keeps the pipe open, and works on the same SQLite file as the
+//! AI app keeps the pipe open, and works on the same SQLite file as the
 //! desktop app.
 //!
-//! Every tool calls `splatno_core::service` with [`Actor::Mcp`], so the core
+//! Two programs serve it, with the same code: the desktop app itself
+//! (`Splatno mcp`, no window; what [`assistants`] connects AI apps to, so
+//! the installed app is all the user needs) and the CLI (`splatno mcp`).
+//! This follows Jakub's Buzzdome and Tectora apps.
+//!
+//! Every tool calls `splatno_core::service` with `Actor::Mcp`, so the core
 //! decides what an AI client may do: read, create and edit drafts and
 //! contacts, and *request* issuing. Issuing, approving, deleting and marking
 //! paid stay in the desktop app (`service::require_gui`).
 //!
 //! The protocol is small enough to implement by hand (initialize, ping,
-//! tools/list, tools/call), which keeps the CLI synchronous and free of an
-//! async runtime and an SDK dependency. See `docs/adr/0002-mcp-stdio-by-hand.md`.
+//! tools/list, tools/call), which keeps the server synchronous and free of
+//! an async runtime and an SDK dependency. See
+//! `docs/adr/0002-mcp-stdio-by-hand.md`.
 //!
 //! stdout carries protocol messages only; diagnostics go to stderr
 //! (required by the stdio transport).
 
+pub mod assistants;
 mod protocol;
 mod tools;
 
@@ -31,6 +40,12 @@ use chrono::NaiveDate;
 use splatno_core::Database;
 
 pub use protocol::handle_line;
+
+/// The server's name in AI apps' settings (`mcpServers.splatno`).
+pub const SERVER_NAME: &str = "splatno";
+/// The argument that makes the Splatno desktop app (and the `splatno` CLI)
+/// serve MCP instead of opening a window.
+pub const MCP_ARG: &str = "mcp";
 
 /// Everything a tool call needs: the open database and a clock.
 pub struct Context {
@@ -46,9 +61,10 @@ impl std::fmt::Debug for Context {
     }
 }
 
-/// Serves requests from stdin until it is closed.
+/// Opens the database at `path` and serves requests from stdin until it is
+/// closed.
 pub fn serve(path: &Path, today: fn() -> Result<NaiveDate>) -> Result<()> {
-    let db = crate::open(path)?;
+    let db = Database::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     eprintln!("splatno mcp: serving {}", path.display());
     let mut ctx = Context { db, today };
     let stdin = io::stdin().lock();

@@ -28,12 +28,18 @@ hand-editable; every dependency passes `cargo deny`.
 ## Decision
 Option 2. A tools-only stdio server is a small, stable subset of MCP, and
 reading every protocol line in one file fits the "hand-editable" rule. The
-tools are a table in `crates/splatno-cli/src/mcp/tools.rs`, each calling one
+tools are a table in `crates/splatno-mcp/src/tools.rs`, each calling one
 service function with `Actor::Mcp`.
 
+Update 2026-11-28: following Jakub's Buzzdome and Tectora apps, the server
+moved into its own crate, `splatno-mcp`, so the desktop app itself can
+serve it (`<exe> mcp`, no window) and connect AI apps from **Připojit AI**
+without the user building the CLI. Editing Codex's `config.toml` without
+losing comments needs `toml_edit` (MIT/Apache-2.0), the one new dependency.
+
 ## Consequences
-- Positive: no async runtime, no new crates (only the `ares-client` feature
-  of our own core and `serde`, already in the lock file); the whole
+- Positive: no async runtime, no MCP SDK (only the `ares-client` feature
+  of our own core, `serde`, and later `toml_edit` for Codex settings); the whole
   protocol is reviewable in one place.
 - Negative / risks: new spec revisions need manual work. MCP 2026-07-28
   drops the `initialize` handshake for `server/discover`; when clients

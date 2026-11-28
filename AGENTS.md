@@ -46,11 +46,13 @@ the spec disagree, this file wins, because it holds the later decisions.
 - `splatno-core`: domain, money, validation, numbering, SQLite through
   `rusqlite` (bundled), use cases, PDF (Typst as a library), QR Platba,
   backups, export. No UI, no async runtime.
+- `splatno-mcp`: the hand-written MCP stdio server (ADR-0002) and
+  `assistants`, which adds it to AI apps' settings files. Served by the
+  desktop app (`<exe> mcp`, no window) and the CLI (`splatno mcp`). Tools
+  call `service` with `Actor::Mcp` and never offer GUI-only actions.
 - `splatno-cli`: the `splatno` binary (`splatno --help`). Stdout carries
   only command output; diagnostics go to stderr, because `splatno mcp`
-  (a hand-written MCP stdio server, `src/mcp/`, ADR-0002) owns stdout.
-  MCP tools call `service` with `Actor::Mcp` and never offer GUI-only
-  actions.
+  owns stdout.
 - `apps/splatno-desktop`: Tauri 2 + Svelte 5 + TypeScript. Its Rust
   commands call `splatno_core::service` with `Actor::Gui`; the frontend only
   draws and asks. It is a workspace member, so building the workspace on

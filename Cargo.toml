@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/splatno-core",
     "crates/splatno-cli",
+    "crates/splatno-mcp",
     "apps/splatno-desktop/src-tauri",
 ]
 
@@ -16,6 +17,7 @@ publish = false
 
 [workspace.dependencies]
 splatno-core = { path = "crates/splatno-core" }
+splatno-mcp = { path = "crates/splatno-mcp" }
 
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }

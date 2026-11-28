@@ -172,6 +172,7 @@ fn tools_list_has_no_gui_only_actions() {
     let tools = replies[0]["result"]["tools"].as_array().expect("tools");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     for expected in [
+        "splatno_guide",
         "get_overview",
         "list_invoices",
         "list_overdue_invoices",

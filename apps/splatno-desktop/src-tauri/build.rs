@@ -35,6 +35,8 @@ const COMMANDS: &[&str] = &[
     "save_profile",
     "add_bank_account",
     "set_vat_mode",
+    "ai_setup",
+    "connect_ai_assistant",
 ];
 
 fn main() {

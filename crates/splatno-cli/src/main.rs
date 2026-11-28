@@ -3,7 +3,8 @@
 //! Creates and inspects the database, exports issued invoices (PDF, e-mail
 //! text), manages recurring templates, backups and full exports, and runs
 //! scheduled work (`run-due`). `splatno mcp` is a local MCP server for AI
-//! clients (see `mcp/mod.rs` and `docs/mcp.md`).
+//! clients (the `splatno-mcp` crate, `docs/mcp.md`); the desktop app
+//! serves the same with `Splatno mcp`.
 //!
 //! Diagnostics go to stderr; stdout carries only command output (the `mcp`
 //! subcommand needs stdout for the protocol alone). A command that
@@ -11,7 +12,6 @@
 //! notice.
 
 mod backup_cmd;
-mod mcp;
 
 use std::path::{Path, PathBuf};
 
@@ -175,7 +175,7 @@ fn main() -> Result<()> {
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
         // The server asks the clock on every call (`crate::today`, not the
         // date above), so a session left open past midnight stays right.
-        Command::Mcp => mcp::serve(&path, crate::today)?,
+        Command::Mcp => splatno_mcp::serve(&path, crate::today)?,
     }
     Ok(())
 }

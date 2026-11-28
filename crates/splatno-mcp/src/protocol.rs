@@ -33,6 +33,7 @@ const INVALID_PARAMS: i64 = -32602;
 /// What the model is told about this server when it connects.
 const INSTRUCTIONS: &str = "\
 Splatno is the user's local invoicing app (Czech sole trader, VAT non-payer). \
+Call splatno_guide before anything else. \
 You may read invoices, contacts and the overview, create and edit contacts and \
 draft invoices, and request that a draft be issued. You cannot issue, delete, \
 approve or mark invoices paid: the user does that in the Splatno desktop app, \

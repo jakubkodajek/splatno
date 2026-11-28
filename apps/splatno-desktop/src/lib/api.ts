@@ -4,6 +4,9 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiAssistantId,
+  AiConnectChange,
+  AiSetup,
   AppInfo,
   ApprovalItem,
   CommandError,
@@ -83,4 +86,8 @@ export const api = {
   saveProfile: (profile: Profile) => call<Profile>("save_profile", { profile }),
   addBankAccount: (account: NewBankAccount) => call<number>("add_bank_account", { account }),
   setVatMode: (change: VatModeChange) => call<void>("set_vat_mode", { change }),
+
+  aiSetup: () => call<AiSetup>("ai_setup"),
+  connectAiAssistant: (id: AiAssistantId) =>
+    call<AiConnectChange>("connect_ai_assistant", { id }),
 };

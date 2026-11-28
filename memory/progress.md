@@ -36,3 +36,18 @@ Template:
   the `MCP` item in `features.json` (status is Jakub's to change).
 - Blockers / open questions: MCP 2026-07-28 (stateless, `server/discover`)
   not implemented; add when clients require it.
+
+## 2026-11-28 - mcp-connect-ai (follows mcp-server, same branch)
+- Done: as in Jakub's Buzzdome and Tectora, the desktop app itself is the
+  MCP server (`<exe> mcp`, no window). The server moved to its own crate
+  `crates/splatno-mcp` (served by the desktop app and `splatno mcp`).
+  `splatno_mcp::assistants` (ported from Tectora) adds the `splatno`
+  entry to Claude Desktop, Codex (`toml_edit`) and Antigravity settings;
+  **Nastavení → Připojit AI** shows each app's state with a Připojit
+  button, plus a copyable `claude mcp add` command and JSON. New tool
+  `splatno_guide` (16 tools).
+- State: branch claude/project-thread-3nop96 (PR #12). Checks run
+  locally; CI does not run (Actions billing).
+- Next: Jakub connects Claude Desktop from the app on macOS and tries a
+  request; then flip the `MCP` item in `features.json`.
+- Blockers / open questions: MCP 2026-07-28 not implemented.

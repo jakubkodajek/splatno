@@ -15,7 +15,7 @@ There is one user, no server, no listening port and no cloud sync.
 ## Three front ends, one core, one file
 
 ```text
-apps/splatno-desktop (Tauri 2)   crates/splatno-cli (`splatno`)   `splatno mcp` (stdio, src/mcp/)
+apps/splatno-desktop (Tauri 2)   crates/splatno-cli (`splatno`)   crates/splatno-mcp (stdio)
    Actor::Gui                      Actor::Cli                        Actor::Mcp
         \                              |                               /
          \_____________ splatno_core::service (use cases) ____________/
@@ -150,10 +150,13 @@ load skills can read them as plain checklists.
 
 - **Deferred by Jakub (2026-11-02):** bank sync (Fio, statement import,
   matching). The spec describes it; do not build it yet.
-- **MCP:** `splatno mcp` is a stdio child process of the AI client, no
-  port. Its tools (`crates/splatno-cli/src/mcp/tools.rs`) call `service`
-  with `Actor::Mcp`; GUI-only actions are neither listed nor allowed by
-  core. ADR-0002 explains why the protocol is written by hand.
+- **MCP:** the server (`crates/splatno-mcp`) runs as a stdio child process
+  of the AI app, no port: the desktop app started as `<exe> mcp` (what
+  **Nastavení → Připojit AI** writes into Claude Desktop, Codex and
+  Antigravity settings, `splatno_mcp::assistants`) or `splatno mcp`. Its
+  tools (`tools.rs`) call `service` with `Actor::Mcp`; GUI-only actions are
+  neither listed nor allowed by core. ADR-0002 explains why the protocol is
+  written by hand.
 - **Network:** the only network call is the ARES lookup (F2,
   `ares::fetch`), which the desktop app runs off the UI thread and outside
   any transaction. No telemetry, no listening ports.

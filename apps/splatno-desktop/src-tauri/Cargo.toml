@@ -19,6 +19,7 @@ tauri-build = { version = "2.6", features = [] }
 
 [dependencies]
 splatno-core = { workspace = true, features = ["ares-client"] }
+splatno-mcp.workspace = true
 chrono.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true

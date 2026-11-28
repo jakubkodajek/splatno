@@ -47,7 +47,22 @@ struct Tool {
     run: fn(&mut Context, Value) -> Outcome,
 }
 
+/// What the AI should know before it starts: conventions, the safety
+/// model and typical requests (`splatno_guide`).
+pub const GUIDE: &str = include_str!("guide.md");
+
 const TOOLS: &[Tool] = &[
+    Tool {
+        name: "splatno_guide",
+        title: "Guide",
+        description: "How Splatno works: what you may do and what only the user does, \
+            amounts in haléře, dates, and the steps for typical requests (this month's \
+            invoice, a new client, reminders). Read it before your first other call.",
+        schema: no_arguments,
+        read_only: true,
+        open_world: false,
+        run: splatno_guide,
+    },
     Tool {
         name: "get_overview",
         title: "Overview",
@@ -398,6 +413,11 @@ fn to_json(value: &impl serde::Serialize) -> Outcome {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NoArgs {}
+
+fn splatno_guide(_ctx: &mut Context, arguments: Value) -> Outcome {
+    args::<NoArgs>(arguments)?;
+    Ok(json!({ "guide": GUIDE }))
+}
 
 fn get_overview(ctx: &mut Context, arguments: Value) -> Outcome {
     args::<NoArgs>(arguments)?;
@@ -791,4 +811,52 @@ fn update_draft_schema() -> Value {
         "required": ["invoice"],
         "additionalProperties": false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every `snake_case` name in backticks in the guide that looks like a
+    /// tool (has an underscore and is not a field) must be a tool, so the
+    /// guide never sends the model to one that does not exist.
+    #[test]
+    fn every_tool_the_guide_names_exists() {
+        let fields = [
+            "vat_rate",
+            "issue_date",
+            "due_days",
+            "contact_id",
+            "days_overdue",
+            "draft_changed_since_request",
+        ];
+        let names: Vec<&str> = GUIDE
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|word| {
+                word.contains('_')
+                    && word.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                    && !fields.contains(word)
+            })
+            .collect();
+        assert!(names.len() >= 8, "{names:?}");
+        for name in names {
+            assert!(
+                TOOLS.iter().any(|tool| tool.name == name),
+                "the guide names `{name}`, which is no tool"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_names_are_unique() {
+        for (i, tool) in TOOLS.iter().enumerate() {
+            assert!(
+                TOOLS[i + 1..].iter().all(|other| other.name != tool.name),
+                "{}",
+                tool.name
+            );
+        }
+    }
 }

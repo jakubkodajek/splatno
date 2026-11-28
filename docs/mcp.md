@@ -1,8 +1,10 @@
 # Connecting an AI client (MCP)
 
-`splatno mcp` is a local [Model Context Protocol](https://modelcontextprotocol.io)
-server. An AI client such as Claude Desktop or Claude Code starts it as a
-child process and talks to it over stdin and stdout. There is no network
+Splatno is a local [Model Context Protocol](https://modelcontextprotocol.io)
+server. An AI app such as Claude Desktop, Claude Code, Codex or Antigravity
+starts the Splatno desktop app with the argument `mcp` (no window opens) as
+a child process and talks to it over stdin and stdout. The `splatno` CLI
+serves the same with `splatno mcp`. There is no network
 port, no account and no cloud service: the server runs on your computer,
 only while the client is open, and works on the same SQLite file as the
 desktop app.
@@ -48,6 +50,7 @@ it can do here is a wrong draft or contact, which you see before approving.
 
 | Tool | Does |
 | --- | --- |
+| `splatno_guide` | how to use the tools: safety model, amounts, typical requests |
 | `get_overview` | dashboard figures: invoiced, paid, unpaid, overdue, VAT and flat-tax trackers |
 | `list_invoices` | invoices newest first; filter by status, contact, issue-date range |
 | `list_overdue_invoices` | overdue (with `days_overdue`) and due today or tomorrow |
@@ -74,37 +77,51 @@ time, so an ARES lookup (up to 10 s) holds the others back.
 
 ## Setup
 
-### 1. Build the binary
+### In the desktop app (recommended)
+
+Open **Nastavení → Připojit AI**. Splatno lists the AI apps it finds on
+this computer, each with its state (not installed, not connected,
+connected, needs reconnecting), and **Připojit** adds the `splatno` entry
+to that app's settings file:
+
+| App | Settings file Splatno edits |
+| --- | --- |
+| Claude Desktop | `claude_desktop_config.json` (`mcpServers`): macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\` and the Microsoft Store copy under `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`, Linux `~/.config/Claude/` |
+| Codex | `~/.codex/config.toml` or `$CODEX_HOME/config.toml` (`[mcp_servers.splatno]`) |
+| Antigravity | `~/.gemini/config/mcp_config.json` (`mcpServers`) |
+
+Only the `splatno` entry is added or replaced; everything else in the file
+is kept (Codex comments included), and the file is written atomically. A
+file that is not valid JSON or TOML is left alone (`ai_config_invalid`).
+The entry starts this app, so "needs reconnecting" means the app moved
+(for example after an update to another folder): press **Připojit znovu**.
+Restart the AI app afterwards.
+
+The same section shows the command for **Claude Code**:
+
+```sh
+claude mcp add --scope user splatno -- "/path/to/Splatno" mcp
+```
+
+and the JSON entry for any other app that runs local MCP servers, both with
+a copy button. `--scope user` makes it available in every project
+(Claude Code docs, "Connect Claude Code to tools via MCP",
+<https://code.claude.com/docs/en/mcp>). ChatGPT on the web cannot start
+local programs, so it cannot use Splatno.
+
+The server uses the same database as the window. If the app was started
+with `SPLATNO_DB`, the entry passes `--db <path>` after `mcp`.
+
+### With the CLI instead
 
 From the repository root (any OS):
 
 ```sh
 cargo build --release -p splatno-cli
+claude mcp add --scope user splatno -- /absolute/path/to/target/release/splatno mcp
 ```
 
-The binary is `target/release/splatno` (`splatno.exe` on Windows). Use its
-absolute path below, or install it with
-`cargo install --path crates/splatno-cli` (to `~/.cargo/bin`).
-
-By default `splatno` uses the same database as the desktop app (the
-platform data directory, see `crates/splatno-core/src/paths.rs`). Check with
-`splatno info`. For another file, add `--db <path>` before `mcp`.
-
-### 2a. Claude Code
-
-```sh
-claude mcp add --scope user splatno -- /absolute/path/to/splatno mcp
-```
-
-`--scope user` makes it available in every project; drop it to add it to
-the current project only. `claude mcp list` shows whether it connected.
-(Claude Code docs, "Connect Claude Code to tools via MCP",
-<https://code.claude.com/docs/en/mcp>.)
-
-### 2b. Claude Desktop
-
-Open *Settings → Developer → Edit Config*, which opens
-`claude_desktop_config.json`, and add:
+or in `claude_desktop_config.json`:
 
 ```json
 {
@@ -117,26 +134,23 @@ Open *Settings → Developer → Edit Config*, which opens
 }
 ```
 
-On Windows write the path with escaped backslashes, for example
-`"C:\\Users\\you\\.cargo\\bin\\splatno.exe"`. Restart Claude Desktop; the
-Splatno tools appear in the tools menu. (MCP docs, "Connect to local MCP
-servers", <https://modelcontextprotocol.io/docs/develop/connect-local-servers>.)
-
-### Other clients
-
-Any MCP client that can start a stdio server works: command
-`/absolute/path/to/splatno`, argument `mcp`.
+On Windows write the path with escaped backslashes. `splatno` uses the same
+database as the desktop app by default (`splatno info` shows it); for
+another file add `--db <path>` before `mcp`. (MCP docs, "Connect to local
+MCP servers",
+<https://modelcontextprotocol.io/docs/develop/connect-local-servers>.)
 
 ## Troubleshooting
 
-- **The client shows no tools.** Run `splatno info` in a terminal to check
-  the binary and the database path. The server logs to stderr, which
+- **The client shows no tools.** Check the state in **Připojit AI** and
+  restart the AI app. The server logs to stderr, which
   Claude Desktop writes to its MCP log file (`mcp-server-splatno.log`) and
   `claude --debug` shows.
 - **`wal_unavailable`.** The database is on a network or synced drive; move
   it to a local disk.
-- **`schema_too_new`.** The `splatno` binary is older than the desktop app;
-  rebuild it from the same commit.
+- **`schema_too_new`.** The program the AI app starts is older than the
+  database (for example a `splatno` CLI from an older commit); reconnect from
+  the desktop app or rebuild the CLI.
 - **Approval is refused with `draft_changed_since_request`.** The draft or
   its customer changed after the AI asked. Ask the AI to call
   `request_issue` again.
@@ -154,5 +168,9 @@ Any MCP client that can start a stdio server works: command
 - The MCP 2026-07-28 revision removes the `initialize` handshake and
   `ping` and adds `server/discover` and `resultType`. Not implemented yet;
   clients in use today still speak 2025-11-25.
-- Code: `crates/splatno-cli/src/mcp/`; tests: `crates/splatno-cli/tests/mcp.rs`.
+- Code: `crates/splatno-mcp/` (protocol, tools, the `splatno_guide` text in
+  `src/guide.md`, and `assistants.rs`, which edits AI apps' settings files);
+  served by `apps/splatno-desktop/src-tauri/src/main.rs` (`<exe> mcp`) and
+  `crates/splatno-cli` (`splatno mcp`). End-to-end tests:
+  `crates/splatno-cli/tests/mcp.rs`.
   Why it is written by hand instead of with an SDK: `docs/adr/0002-mcp-stdio-by-hand.md`.

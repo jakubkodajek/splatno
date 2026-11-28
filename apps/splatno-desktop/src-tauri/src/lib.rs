@@ -16,9 +16,42 @@ mod forms;
 mod notify;
 mod state;
 
+use std::ffi::OsString;
+use std::path::PathBuf;
+
 use tauri::Manager;
 
 use crate::state::AppState;
+
+/// `Splatno mcp --db <path>`: serve another database than the default (the
+/// window passes it on when it was started with `SPLATNO_DB`).
+pub(crate) const DB_ARG: &str = "--db";
+
+/// Serves MCP on stdin/stdout instead of opening a window, for an AI app
+/// that started this executable as `Splatno mcp [--db <path>]`. Returns the
+/// process exit code. The actor is `Actor::Mcp` (inside `splatno-mcp`), not
+/// `Gui`: what an AI may do does not depend on which binary serves it.
+pub fn serve_mcp(args: Vec<OsString>) -> i32 {
+    let path = match args.as_slice() {
+        [] => state::database_path(),
+        [flag, path] if flag == DB_ARG => Some(PathBuf::from(path)),
+        _ => {
+            eprintln!("usage: Splatno mcp [--db <path>]");
+            return 2;
+        }
+    };
+    let Some(path) = path else {
+        eprintln!("splatno mcp: cannot determine the data directory");
+        return 1;
+    };
+    match splatno_mcp::serve(&path, || Ok(commands::today())) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("splatno mcp: {error:#}");
+            1
+        }
+    }
+}
 
 /// Starts the app. Panics only if the window system cannot start at all.
 pub fn run() {
@@ -69,6 +102,8 @@ pub fn run() {
             commands::settings::save_profile,
             commands::settings::add_bank_account,
             commands::settings::set_vat_mode,
+            commands::ai::ai_setup,
+            commands::ai::connect_ai_assistant,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Splatno window");

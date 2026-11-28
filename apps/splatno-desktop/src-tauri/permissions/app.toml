@@ -31,4 +31,6 @@ permissions = [
   "allow-save-profile",
   "allow-add-bank-account",
   "allow-set-vat-mode",
+  "allow-ai-setup",
+  "allow-connect-ai-assistant",
 ]
