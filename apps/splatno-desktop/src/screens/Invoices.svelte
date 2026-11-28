@@ -14,6 +14,8 @@
   let { focusSearch = false }: { focusSearch?: boolean } = $props();
 
   const PAGE_SIZE = 100;
+  /** Chips shown per row; the rest collapse into "+N" so rows stay one line. */
+  const MAX_ROW_TAGS = 2;
   const statuses: InvoiceStatus[] = ["draft", "issued", "partially_paid", "paid", "cancelled"];
   const thisYear = new Date().getFullYear();
   const years = Array.from({ length: 6 }, (_, i) => thisYear - i);
@@ -155,6 +157,7 @@
         <tr>
           <th>{m.number}</th>
           <th>{m.customer}</th>
+          <th>{m.tags}</th>
           <th>{m.issueDate}</th>
           <th>{m.dueDate}</th>
           <th>{m.status}</th>
@@ -170,14 +173,24 @@
                 {row.number ?? m.draftNumber}
               </button>
             </td>
-            <td>
-              <div>{row.customer_name || i18n.m.common.none}</div>
+            <td class="customer">{row.customer_name || i18n.m.common.none}</td>
+            <td class="tags-cell">
               {#if row.tags.length > 0}
+                {@const shown = row.tags.slice(0, MAX_ROW_TAGS)}
+                {@const hidden = row.tags.slice(MAX_ROW_TAGS)}
                 <div class="row-tags">
-                  {#each row.tags as tag (tag.id)}
+                  {#each shown as tag (tag.id)}
                     <TagChip {tag} />
                   {/each}
+                  {#if hidden.length > 0}
+                    <span class="more" title={hidden.map((t) => t.name).join(", ")}>
+                      +{hidden.length}
+                      <span class="visually-hidden">{hidden.map((t) => t.name).join(", ")}</span>
+                    </span>
+                  {/if}
                 </div>
+              {:else}
+                <span class="muted">{i18n.m.common.none}</span>
               {/if}
             </td>
             <td>{date(row.issue_date)}</td>
@@ -207,10 +220,28 @@
     font-weight: var(--weight-bold);
     color: var(--text-muted);
   }
+  .customer {
+    min-width: 140px;
+  }
   .row-tags {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-1);
-    margin-top: var(--space-1);
+    padding: var(--space-1) 0;
+  }
+  .row-tags :global(.chip) {
+    min-width: 0;
+    max-width: 170px;
+  }
+  .more {
+    flex: none;
+    padding: var(--space-0-5) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    line-height: 18px;
+    color: var(--text-muted);
   }
 </style>

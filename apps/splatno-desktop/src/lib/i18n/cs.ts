@@ -110,6 +110,7 @@ export const cs = {
     loadMore: "Načíst další",
     draftNumber: "koncept",
     filterTag: "Štítek",
+    tags: "Štítky",
   },
   tags: {
     title: "Štítky",
