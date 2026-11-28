@@ -1,7 +1,7 @@
-# Splatno architecture (for AI coding assistants)
+# Splatno architecture
 
-A map of the codebase for an assistant that has never seen it: what each
-part owns, which rules hold everywhere, and where to look next. The code
+A map of the codebase for a person or an AI agent that has never seen it:
+what each part owns, which rules hold everywhere, and where to look next. The code
 and its doc comments are the final word; when this file disagrees with
 them, fix this file.
 
@@ -75,9 +75,15 @@ transaction and refuses a draft that changed since the request
 | `crates/splatno-core/src/service/` | use cases, actor checks, audit | The only API front ends call. |
 | `crates/splatno-core/src/error.rs` | `Error` with `code()`, `Issue { code, field, line }`, `IssueCode` | Codes are a contract with the GUI. |
 | `crates/splatno-core/src/paths.rs` | default data directory and database path | Per-user local data dir on each OS. |
+| `crates/splatno-core/src/output/` | SPAYD string (`spayd.rs`), QR SVG (`qr.rs`), PDF (`pdf/`), e-mail text, invoice-language formatting | `pdf/invoice.typ` is the one template; data arrives as JSON through `sys.inputs` (`pdf/view.rs`). |
+| `crates/splatno-core/src/backup/` | snapshots, manifest, retention, verify, restore | See `docs/backups.md`. |
+| `crates/splatno-core/src/export/` | full export: JSON per table, CSV, document files | F22. |
+| `crates/splatno-core/src/ares.rs` | ARES response parsing; HTTPS client (blocking `ureq`) behind the `ares-client` feature | The only network call; never inside a write transaction. |
+| `crates/splatno-core/assets/fonts/` | Inter (SIL OFL 1.1), embedded in the PDF | No system fonts, so rendering is deterministic. |
 | `crates/splatno-core/tests/` | integration tests on real SQLite files | `common/mod.rs` builds a demo profile and contact. |
-| `crates/splatno-cli` | `splatno` binary | stdout for output only. |
-| `apps/splatno-desktop` | Tauri 2 app | Joins the workspace when it lands. |
+| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring` | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
+| `apps/splatno-desktop/src-tauri` | Tauri 2 commands, one module per screen in `src/commands/`; `forms.rs` parses typed text into core input | Always `Actor::Gui`. A command needs `build.rs`, `generate_handler!` and `permissions/app.toml`. |
+| `apps/splatno-desktop/src` | Svelte 5 + TypeScript screens; `lib/api.ts` is the only `invoke` caller; `lib/i18n/cs.ts` holds every string and the wording of core error codes | No business logic; colours from `styles/tokens.css`; strict CSP. |
 | `deny.toml` | allowed licences, sources, advisories | `cargo deny check`. |
 | `.github/workflows/ci.yml` | fmt, clippy + test on 3 OS, MSRV, cargo-deny | Actions pinned to SHAs. |
 
@@ -114,11 +120,14 @@ transaction and refuses a draft that changed since the request
 
 | Task | Start here | Skill |
 | --- | --- | --- |
-| Check a change before a commit or PR | the commands in `CLAUDE.md` | `splatno-verify` |
+| Check a change before a commit or PR | the commands in `AGENTS.md` | `splatno-verify` |
 | Add or change a use case (anything that writes) | `service/`, `db/`, `domain/` | `splatno-use-case` |
 | Change the database schema or a trigger | `db/migrations/`, `db/migrations.rs`, `tests/schema.rs` | `splatno-schema-change` |
 | Invoice fields, VAT modes, numbering, dates, QR Platba, PDF text | `domain/validation.rs`, `vat.rs`, `numbering.rs` | `splatno-legal-rules` |
-| Review a pull request (architecture and security) | the diff | `splatno-review` |
+| Review a pull request (architecture and security) | the diff | `splatno-review`, or `review` for the multi-agent version |
+| Build a whole feature with planning, tests and review | `memory/features.json` | `feature` |
+| Change the invoice layout | `output/pdf/invoice.typ`, `output/pdf/view.rs` | `splatno-legal-rules` for any printed text |
+| Add a desktop screen or command | `apps/splatno-desktop/` (see its README) | `ux-audit` afterwards |
 
 The skills are in `.claude/skills/<name>/SKILL.md`. Assistants that do not
 load skills can read them as plain checklists.
@@ -130,8 +139,10 @@ load skills can read them as plain checklists.
 - Integration tests in `crates/splatno-core/tests/`: issuing, approvals,
   schema triggers (`schema.rs` proves the database itself refuses changes),
   concurrency between two connections.
-- Golden files for SPAYD strings and extracted PDF text when the PDF work
-  lands.
+- Output tests (`tests/documents.rs`): SPAYD strings, QR, the stored PDF
+  and its text extracted with `pdf-extract`, preview, export, e-mail text.
+- Desktop frontend: `svelte-check --fail-on-warnings`, the WCAG contrast
+  check of the design tokens, the production build (CI `frontend` job).
 - CI on every push and PR: rustfmt, clippy with `-D warnings`, tests on
   Linux, Windows and macOS, MSRV check, cargo-deny.
 
@@ -139,7 +150,25 @@ load skills can read them as plain checklists.
 
 - **Deferred by Jakub (2026-11-02):** bank sync (Fio, statement import,
   matching) and MCP tools. The spec describes them; do not build them yet.
-- **Network:** the core makes no network calls yet. The only planned one
-  for now is the ARES lookup (F2). No telemetry, no listening ports.
+- **Network:** the only network call is the ARES lookup (F2,
+  `ares::fetch`), which the desktop app runs off the UI thread and outside
+  any transaction. No telemetry, no listening ports.
 - **Languages:** UI in Czech and English, invoices in Czech or English
   (independent of the UI); code and docs in English.
+
+## AI agent setup
+
+How AI agents are instructed and checked in this repository:
+
+- `AGENTS.md` holds the rules for every agent; `CLAUDE.md` imports it plus
+  the always-loaded memory files.
+- `memory/` is durable project memory (context, decisions, lessons,
+  progress log, feature status); see `memory/README.md`.
+- `.claude/agents/` defines nine subagents (planner, test-engineer,
+  implementer, code-reviewer, security-reviewer, bug-hunter, ux-ui-reviewer,
+  verifier, docs-keeper) and `.claude/skills/` the workflows and Splatno
+  checklists. `scripts/sync_agents.py` generates the Codex and Copilot
+  copies. The protocol is in `docs/agent-workflow.md`.
+- `.claude/hooks/` block destructive commands, edits to secrets, lock
+  files, generated agent files and migrations already on `main`; the CI
+  `agent-config` job tests the hooks and the generated files.

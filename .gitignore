@@ -36,3 +36,6 @@ rustc-ice-*.txt
 splatno-export-*/
 /snapshots/
 /documents/
+
+# AI agent scratch space (plans, findings, repros)
+/.work/

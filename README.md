@@ -1,7 +1,7 @@
 # Splatno
 
-Local-first invoicing for one Czech sole trader (OSVČ): Rust core, a CLI with
-an MCP server, and a Tauri 2 desktop app, all sharing one SQLite file.
+Local-first invoicing for one Czech sole trader (OSVČ): Rust core, a CLI (an MCP
+server is planned), and a Tauri 2 desktop app, all sharing one SQLite file.
 Builds and runs on Linux, Windows and macOS.
 
 ## Layout
@@ -21,12 +21,13 @@ crates/splatno-core/      domain model, validation, numbering, money, SQLite sto
   examples/               sample_invoice: writes a demo PDF
   tests/                  integration tests against real SQLite
 crates/splatno-cli/       the `splatno` binary
-apps/splatno-desktop/     Tauri app (placeholder)
-docs/                     backups and scheduling guides
+apps/splatno-desktop/     Tauri 2 + Svelte 5 desktop app
+docs/                     architecture, agent workflow, ADRs, backups and scheduling guides
+memory/                   project memory for humans and AI agents
 ```
 
 Layers only call downwards: `service` → `db` → `domain`/`money`. Front ends
-call `service` (to change data) and `db` (to read).
+call `service` only (writes and reads), never `db`.
 
 ## Build and test
 
@@ -115,6 +116,13 @@ launchd and Task Scheduler.
 - Issuing, approving AI requests, deleting drafts and marking paid are allowed
   only for the desktop app (`Actor::Gui`). AI clients create drafts and
   pending requests.
+
+## Working with AI agents
+
+The repository is set up for Claude Code, OpenAI Codex and GitHub Copilot:
+rules in [AGENTS.md](AGENTS.md), project memory in [memory/](memory/), and a
+plan → test → implement → review → verify workflow with specialised
+subagents described in [docs/agent-workflow.md](docs/agent-workflow.md).
 
 ## License
 
