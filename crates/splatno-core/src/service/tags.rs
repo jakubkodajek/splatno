@@ -119,6 +119,16 @@ pub fn set_invoice_tags(
                 return Err(Error::not_found("tag", tag_id));
             }
         }
+        let current: Vec<i64> = db::tags::for_invoice(tx, invoice_id)?
+            .iter()
+            .map(|tag| tag.id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if current == tag_ids {
+            // Nothing changes, so nothing is audited.
+            return db::tags::for_invoice(tx, invoice_id);
+        }
         db::tags::replace_for_invoice(tx, invoice_id, &tag_ids)?;
         db::audit::record(
             tx,

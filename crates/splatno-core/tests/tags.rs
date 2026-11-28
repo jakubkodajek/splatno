@@ -320,3 +320,14 @@ fn export_includes_tags_and_pairings() {
     assert_eq!(value["invoice_tags"][0]["tag_id"], tag.id);
     assert_eq!(value["invoice_tags"][0]["invoice_id"], draft.id.to_string());
 }
+
+#[test]
+fn setting_the_same_tags_again_writes_no_audit_entry() {
+    let (mut db, customer) = ready_db();
+    let tag = new_tag(&mut db, "Acme");
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    tags::set_invoice_tags(&mut db, Actor::Gui, draft.id, &[tag.id]).expect("set");
+    tags::set_invoice_tags(&mut db, Actor::Gui, draft.id, &[tag.id, tag.id]).expect("again");
+    let audit = db::audit::for_entity(db.conn(), "invoice", &draft.id.to_string()).expect("audit");
+    assert_eq!(audit.iter().filter(|e| e.action == "set_tags").count(), 1);
+}

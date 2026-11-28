@@ -41,6 +41,7 @@
   let email = $state<EmailText | null>(null);
   let allTags = $state<Tag[]>([]);
   let tagError = $state<CommandError | null>(null);
+  let savingTags = $state(false);
 
   const m = $derived(i18n.m.editor);
   const invoice = $derived(detail?.invoice ?? null);
@@ -91,13 +92,17 @@
   // Tags are not printed: they save at once, on drafts and issued invoices,
   // and leave the draft form (and its unsaved changes) alone.
   async function setTags(ids: number[]): Promise<void> {
-    if (!detail) return;
+    if (!detail || savingTags) return;
+    // One save at a time: a second click builds on the saved selection.
+    savingTags = true;
     try {
       detail.tags = await api.setInvoiceTags(id, ids);
       tagError = null;
       refresh.bump();
     } catch (e) {
       tagError = e as CommandError;
+    } finally {
+      savingTags = false;
     }
   }
 
@@ -264,6 +269,7 @@
             tags={allTags}
             selected={detail.tags.map((t) => t.id)}
             label={i18n.m.tags.label}
+            disabled={savingTags}
             onchange={setTags}
           />
         {:else}
