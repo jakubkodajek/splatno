@@ -49,8 +49,12 @@ pub fn handle_line(ctx: &mut Context, line: &str) -> Option<String> {
         Ok(value) => value,
         Err(err) => return Some(error(&Value::Null, PARSE_ERROR, &err.to_string())),
     };
-    let reply = handle_message(ctx, &message)?;
-    Some(reply)
+    handle_message(ctx, &message)
+}
+
+/// The reply to a line longer than the server accepts.
+pub fn too_long() -> String {
+    error(&Value::Null, INVALID_REQUEST, "message too long")
 }
 
 fn handle_message(ctx: &mut Context, message: &Value) -> Option<String> {
@@ -64,6 +68,11 @@ fn handle_message(ctx: &mut Context, message: &Value) -> Option<String> {
         ));
     };
     let id = object.get("id").cloned();
+    if object.contains_key("result") || object.contains_key("error") {
+        // A response; this server sends no requests, so there is nothing to
+        // match it with, and responses never get a reply.
+        return None;
+    }
     let Some(method) = object.get("method").and_then(Value::as_str) else {
         // A response to a request we never send, or garbage. Only reply if
         // there is an id to reply to.

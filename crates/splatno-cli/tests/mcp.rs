@@ -417,3 +417,189 @@ fn issue_demo_invoice(db: &mut Database, customer: &Contact, issue_date: &str) -
     assert_eq!(issued.status, InvoiceStatus::Issued);
     issued.number.expect("number")
 }
+
+/// Writes raw bytes to the server and returns the parsed reply lines.
+fn raw_session(db: &Path, input: &[u8]) -> Vec<Value> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_splatno"))
+        .env("SPLATNO_TEST_TODAY", TODAY)
+        .arg("--db")
+        .arg(db)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(input)
+        .expect("write");
+    let output = child.wait_with_output().expect("wait");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .expect("utf-8")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("json"))
+        .collect()
+}
+
+#[test]
+fn notifications_and_responses_get_no_reply() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = dir.path().join("splatno.db");
+    let replies = session(
+        &db,
+        &[
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 5, "result": {} }),
+            json!({ "jsonrpc": "2.0", "id": 6, "error": { "code": 1, "message": "x" } }),
+        ],
+    );
+    assert!(replies.is_empty(), "{replies:?}");
+}
+
+#[test]
+fn crlf_lines_and_string_ids_work() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = dir.path().join("splatno.db");
+    let input = format!(
+        "{}\r\n{}\r\n",
+        json!({ "jsonrpc": "2.0", "id": "a-1", "method": "ping" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    );
+    let replies = raw_session(&db, input.as_bytes());
+    assert_eq!(
+        replies[0],
+        json!({ "jsonrpc": "2.0", "id": "a-1", "result": {} })
+    );
+    assert!(replies[1]["result"]["tools"].is_array());
+}
+
+#[test]
+fn invalid_utf8_gets_parse_error_and_server_continues() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = dir.path().join("splatno.db");
+    let mut input = b"\xff\xfe\n".to_vec();
+    input.extend_from_slice(format!("{}\n", request(3, "ping", json!({}))).as_bytes());
+    let replies = raw_session(&db, &input);
+    assert_eq!(replies[0]["error"]["code"], -32700);
+    assert_eq!(replies[1]["id"], 3);
+}
+
+#[test]
+fn overlong_line_is_refused_and_server_continues() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = dir.path().join("splatno.db");
+    let mut input = vec![b' '; 1024 * 1024 + 10];
+    input.push(b'\n');
+    input.extend_from_slice(format!("{}\n", request(4, "ping", json!({}))).as_bytes());
+    let replies = raw_session(&db, &input);
+    assert_eq!(replies[0]["error"]["code"], -32600);
+    assert_eq!(replies[1]["id"], 4);
+}
+
+#[test]
+fn non_object_arguments_are_a_tool_error() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = dir.path().join("splatno.db");
+    let (failed, error) = call_one(&db, "get_invoice", json!(["20260001"]));
+    assert!(failed);
+    assert_eq!(error["error"], "invalid_arguments");
+}
+
+#[test]
+fn unknown_nested_field_is_a_tool_error() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (db, customer) = ready_db(&path);
+    drop(db);
+    let (failed, error) = call_one(
+        &path,
+        "create_draft",
+        json!({ "contact_id": customer.id,
+                "lines": [{ "description": "x", "quantity": 1, "unit_price": 100,
+                            "unti": "h" }] }),
+    );
+    assert!(failed);
+    assert!(
+        error["message"]
+            .as_str()
+            .expect("message")
+            .contains("lines[0].unti"),
+        "{error}"
+    );
+
+    let (failed, error) = call_one(
+        &path,
+        "update_contact",
+        json!({ "id": customer.id, "address": { "steet": "x" } }),
+    );
+    assert!(failed);
+    assert!(
+        error["message"]
+            .as_str()
+            .expect("message")
+            .contains("address.steet")
+    );
+}
+
+#[test]
+fn null_means_not_given() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (db, customer) = ready_db(&path);
+    drop(db);
+    let (failed, draft) = call_one(
+        &path,
+        "create_draft",
+        json!({ "contact_id": customer.id, "note": null, "issue_date": null,
+                "lines": [{ "description": "x", "quantity": 1, "unit_price": 100 }] }),
+    );
+    assert!(!failed, "{draft}");
+    let (failed, updated) = call_one(
+        &path,
+        "update_contact",
+        json!({ "id": customer.id, "email": null }),
+    );
+    assert!(!failed, "{updated}");
+    assert_eq!(updated["email"], "ucetni@example.com");
+}
+
+#[test]
+fn update_draft_changes_given_fields_and_stales_the_request() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (db, customer) = ready_db(&path);
+    drop(db);
+    let (_, draft) = call_one(
+        &path,
+        "create_draft",
+        json!({ "contact_id": customer.id, "note": "Říjen",
+                "lines": [{ "description": "Vývoj", "quantity": 10, "unit_price": 80000 }] }),
+    );
+    let id = draft["id"].as_str().expect("id").to_owned();
+    let (_, requested) = call_one(&path, "request_issue", json!({ "invoice": id }));
+
+    let (failed, updated) = call_one(
+        &path,
+        "update_draft",
+        json!({ "invoice": id, "lines": [{ "description": "Vývoj", "quantity": "12.5",
+                                           "unit_price": 80000 }] }),
+    );
+    assert!(!failed, "{updated}");
+    assert_eq!(updated["note"], "Říjen");
+    assert_eq!(updated["totals"]["total"], 1_000_000);
+
+    // The request pinned the old draft, so the desktop app refuses it.
+    let mut db = Database::open(&path).expect("open");
+    let request_id = requested["request"]["id"]
+        .as_str()
+        .expect("request id")
+        .parse()
+        .expect("uuid");
+    let err = service::approvals::approve(&mut db, Actor::Gui, request_id, today())
+        .expect_err("stale request");
+    assert_eq!(err.code(), "draft_changed_since_request");
+}

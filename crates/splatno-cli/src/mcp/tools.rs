@@ -17,10 +17,8 @@ use serde_json::{Value, json};
 use splatno_core::ares::{self, AresError};
 use splatno_core::db::invoices::InvoiceFilter;
 use splatno_core::domain::actor::Actor;
-use splatno_core::domain::address::Address;
-use splatno_core::domain::contact::ContactData;
+use splatno_core::domain::contact::{ContactData, ContactPatch};
 use splatno_core::domain::invoice::{DraftInput, DraftPatch, InvoiceStatus};
-use splatno_core::domain::language::Language;
 use splatno_core::service;
 
 use super::Context;
@@ -160,8 +158,9 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "update_contact",
         title: "Update contact",
-        description: "Changes the given fields of a contact; fields left out stay as they \
-            are. Issued invoices keep the customer data they were issued with. An open \
+        description: "Changes the given fields of a contact; fields left out (or null) \
+            stay as they are, and a field cannot be cleared. Changing name, IČO, DIČ or \
+            address drops the stored ARES record. Issued invoices keep the customer data they were issued with. An open \
             issue request for a draft to this contact can no longer be approved after \
             the change; request issuing again.",
         schema: update_contact_schema,
@@ -242,39 +241,76 @@ pub fn definitions() -> Vec<Value> {
 }
 
 /// Runs a tool. `None` if no tool has this name.
-pub fn call(ctx: &mut Context, name: &str, arguments: Value) -> Option<Outcome> {
+pub fn call(ctx: &mut Context, name: &str, mut arguments: Value) -> Option<Outcome> {
     let tool = TOOLS.iter().find(|tool| tool.name == name)?;
-    if let Err(err) = check_top_level(&(tool.schema)(), &arguments) {
+    // `null` means "not given", the same as leaving the field out; no tool
+    // clears a field.
+    drop_nulls(&mut arguments);
+    if let Err(err) = check_arguments(&(tool.schema)(), &arguments, "") {
         return Some(Err(err));
     }
     Some((tool.run)(ctx, arguments))
 }
 
-/// Refuses arguments that are not an object, miss a required field or have
-/// a field the schema does not list. Some argument structs reuse core types
-/// that accept unknown fields, so without this a misspelt field (`due_day`)
-/// would be silently ignored. Nested objects are checked by their types.
-fn check_top_level(schema: &Value, arguments: &Value) -> Result<(), ToolError> {
-    let Some(given) = arguments.as_object() else {
-        return Err(ToolError::Arguments(
-            "arguments must be an object".to_owned(),
-        ));
+fn drop_nulls(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|_, v| !v.is_null());
+            map.values_mut().for_each(drop_nulls);
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_nulls),
+        _ => {}
+    }
+}
+
+/// Checks `value` against the object parts of `schema`: it must be an
+/// object, have every `required` field and no field outside `properties`,
+/// recursively for nested objects and arrays of objects. Some argument
+/// structs reuse core types that accept unknown fields, so without this a
+/// misspelt field (`due_day`, `unti`) would be silently ignored. Types and
+/// ranges are left to serde and to core validation.
+fn check_arguments(schema: &Value, value: &Value, path: &str) -> Result<(), ToolError> {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return Ok(());
     };
-    let known = schema.get("properties").and_then(Value::as_object);
-    if let Some(unknown) = given
-        .keys()
-        .find(|key| !known.is_some_and(|k| k.contains_key(*key)))
-    {
-        return Err(ToolError::Arguments(format!("unknown field `{unknown}`")));
+    let Some(given) = value.as_object() else {
+        let what = if path.is_empty() { "arguments" } else { path };
+        return Err(ToolError::Arguments(format!("{what} must be an object")));
+    };
+    let field = |key: &str| {
+        if path.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{path}.{key}")
+        }
+    };
+    for (key, item) in given {
+        let Some(item_schema) = properties.get(key) else {
+            return Err(ToolError::Arguments(format!(
+                "unknown field `{}`",
+                field(key)
+            )));
+        };
+        match (item, item_schema.get("items")) {
+            (Value::Array(items), Some(items_schema)) => {
+                for (index, element) in items.iter().enumerate() {
+                    check_arguments(items_schema, element, &format!("{}[{index}]", field(key)))?;
+                }
+            }
+            _ => check_arguments(item_schema, item, &field(key))?,
+        }
     }
     let required = schema.get("required").and_then(Value::as_array);
     if let Some(missing) = required
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .find(|key| given.get(*key).is_none_or(Value::is_null))
+        .find(|key| !given.contains_key(*key))
     {
-        return Err(ToolError::Arguments(format!("missing field `{missing}`")));
+        return Err(ToolError::Arguments(format!(
+            "missing field `{}`",
+            field(missing)
+        )));
     }
     Ok(())
 }
@@ -297,11 +333,20 @@ impl ToolError {
             ToolError::Arguments(message) => {
                 json!({ "error": "invalid_arguments", "message": message })
             }
-            ToolError::Core(err) => json!({
-                "error": err.code(),
-                "issues": err.issues(),
-                "message": err.to_string(),
-            }),
+            ToolError::Core(err) => {
+                // I/O and SQLite errors can carry local paths or SQL; the
+                // model gets the code, stderr (the client's log) the detail.
+                let message = match err {
+                    splatno_core::Error::Io(_)
+                    | splatno_core::Error::Database(_)
+                    | splatno_core::Error::Json(_) => {
+                        eprintln!("splatno mcp: {err}");
+                        "internal error; details are in the server log".to_owned()
+                    }
+                    _ => err.to_string(),
+                };
+                json!({ "error": err.code(), "issues": err.issues(), "message": message })
+            }
             ToolError::Ares(err) => {
                 let issues = match err {
                     AresError::InvalidIco(issue) => vec![issue.clone()],
@@ -309,7 +354,11 @@ impl ToolError {
                 };
                 json!({ "error": err.code(), "issues": issues, "message": err.to_string() })
             }
-            ToolError::Other(err) => json!({ "error": "internal", "message": format!("{err:#}") }),
+            ToolError::Other(err) => {
+                eprintln!("splatno mcp: {err:#}");
+                json!({ "error": "internal",
+                        "message": "internal error; details are in the server log" })
+            }
         }
     }
 }
@@ -470,78 +519,12 @@ fn lookup_company_in_ares(_ctx: &mut Context, arguments: Value) -> Outcome {
     }))
 }
 
-/// Contact fields an AI client may set. ARES evidence is not among them:
-/// only a real lookup in the desktop app stores it.
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ContactFields {
-    name: Option<String>,
-    ico: Option<String>,
-    dic: Option<String>,
-    address: Option<AddressFields>,
-    email: Option<String>,
-    default_due_days: Option<u32>,
-    language: Option<Language>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AddressFields {
-    street: Option<String>,
-    city: Option<String>,
-    postal_code: Option<String>,
-    country: Option<String>,
-}
-
-impl ContactFields {
-    /// Overlays the given fields on `data`.
-    fn apply(self, mut data: ContactData) -> ContactData {
-        if let Some(name) = self.name {
-            data.name = name;
-        }
-        if let Some(ico) = self.ico {
-            data.ico = Some(ico);
-        }
-        if let Some(dic) = self.dic {
-            data.dic = Some(dic);
-        }
-        if let Some(address) = self.address {
-            data.address = address.apply(data.address);
-        }
-        if let Some(email) = self.email {
-            data.email = Some(email);
-        }
-        if let Some(days) = self.default_due_days {
-            data.default_due_days = Some(days);
-        }
-        if let Some(language) = self.language {
-            data.language = language;
-        }
-        data
-    }
-}
-
-impl AddressFields {
-    fn apply(self, mut address: Address) -> Address {
-        if let Some(street) = self.street {
-            address.street = street;
-        }
-        if let Some(city) = self.city {
-            address.city = city;
-        }
-        if let Some(postal_code) = self.postal_code {
-            address.postal_code = postal_code;
-        }
-        if let Some(country) = self.country {
-            address.country = country;
-        }
-        address
-    }
-}
-
 fn create_contact(ctx: &mut Context, arguments: Value) -> Outcome {
-    let fields: ContactFields = args(arguments)?;
-    let data = fields.apply(ContactData::default());
+    // A patch on empty data: the same field set as update_contact, and no
+    // way to pass ARES evidence (only a real lookup in the desktop app
+    // stores it).
+    let patch: ContactPatch = args(arguments)?;
+    let data = patch.apply(ContactData::default());
     to_json(&service::contacts::create_contact(
         &mut ctx.db,
         ACTOR,
@@ -553,21 +536,19 @@ fn create_contact(ctx: &mut Context, arguments: Value) -> Outcome {
 struct UpdateContactArgs {
     id: i64,
     #[serde(flatten)]
-    fields: Value,
+    patch: Value,
 }
 
 fn update_contact(ctx: &mut Context, arguments: Value) -> Outcome {
     let a: UpdateContactArgs = args(arguments)?;
     // Parsed separately because `deny_unknown_fields` does not work
     // together with `flatten`.
-    let fields: ContactFields = args(a.fields)?;
-    let current = service::queries::contact(&mut ctx.db, a.id)?;
-    let data = fields.apply(current.data);
-    to_json(&service::contacts::update_contact(
+    let patch: ContactPatch = args(a.patch)?;
+    to_json(&service::contacts::patch_contact(
         &mut ctx.db,
         ACTOR,
         a.id,
-        data,
+        patch,
     )?)
 }
 
@@ -634,7 +615,9 @@ fn page_size(limit: Option<u32>) -> u32 {
 // --- schemas ----------------------------------------------------------------
 //
 // JSON Schema objects for `inputSchema`. Keep them in step with the argument
-// structs above; `tests/mcp.rs` checks that every documented example parses.
+// structs above: `check_arguments` refuses any field a schema does not list,
+// so a field missing here cannot be used, and serde refuses fields the
+// structs do not know.
 
 fn no_arguments() -> Value {
     json!({ "type": "object", "properties": {}, "additionalProperties": false })

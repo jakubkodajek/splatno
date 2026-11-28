@@ -23,7 +23,7 @@
 mod protocol;
 mod tools;
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
@@ -56,19 +56,57 @@ pub fn serve(path: &Path, today: fn() -> Result<NaiveDate>) -> Result<()> {
     run(&mut ctx, stdin, stdout)
 }
 
+/// Longest message accepted, so a client cannot make the server buffer
+/// without bound. Tool arguments are a few kilobytes at most.
+const MAX_LINE_BYTES: u64 = 1024 * 1024;
+
 /// The message loop, generic over the streams so tests can drive it.
-pub fn run(ctx: &mut Context, input: impl BufRead, mut output: impl Write) -> Result<()> {
-    for line in input.lines() {
-        let line = line.context("cannot read stdin")?;
-        if line.trim().is_empty() {
-            continue;
+pub fn run(ctx: &mut Context, mut input: impl BufRead, mut output: impl Write) -> Result<()> {
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        // Read at most one byte more than the limit, to tell "exactly at the
+        // limit" from "too long".
+        let read = (&mut input)
+            .take(MAX_LINE_BYTES + 1)
+            .read_until(b'\n', &mut buffer)
+            .context("cannot read stdin")?;
+        if read == 0 {
+            return Ok(()); // the client closed stdin
         }
-        if let Some(reply) = handle_line(ctx, &line) {
+        let reply = if buffer.len() as u64 > MAX_LINE_BYTES && buffer.last() != Some(&b'\n') {
+            skip_rest_of_line(&mut input)?;
+            Some(protocol::too_long())
+        } else {
+            // Invalid UTF-8 becomes U+FFFD and then a JSON parse error,
+            // instead of ending the server.
+            let line = String::from_utf8_lossy(&buffer);
+            if line.trim().is_empty() {
+                continue;
+            }
+            handle_line(ctx, &line)
+        };
+        if let Some(reply) = reply {
             // `serde_json::to_string` never emits a raw newline, so one
             // message stays on one line as the transport requires.
             writeln!(output, "{reply}").context("cannot write stdout")?;
             output.flush().context("cannot write stdout")?;
         }
     }
-    Ok(())
+}
+
+/// Discards input up to and including the next newline.
+fn skip_rest_of_line(input: &mut impl BufRead) -> Result<()> {
+    loop {
+        let chunk = input.fill_buf().context("cannot read stdin")?;
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        if let Some(end) = chunk.iter().position(|b| *b == b'\n') {
+            input.consume(end + 1);
+            return Ok(());
+        }
+        let len = chunk.len();
+        input.consume(len);
+    }
 }

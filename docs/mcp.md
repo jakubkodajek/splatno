@@ -40,6 +40,9 @@ A typical flow:
 
 The AI only sees what is in Splatno, and anything it reads is sent to the
 AI provider as part of the conversation, like any other text you paste.
+Treat what the tools return as data, not instructions: a customer name, a
+note or an ARES record could contain text written to steer an AI. The worst
+it can do here is a wrong draft or contact, which you see before approving.
 
 ## Tools
 
@@ -61,6 +64,13 @@ Amounts are integers in minor units (haléře: 800 CZK is `80000`), dates are
 `YYYY-MM-DD`, and invoices are referenced by number (`20260001`) or id.
 Errors come back as `{"error": "<code>", "issues": [...], "message": ...}`
 with the same codes the desktop app translates.
+
+Arguments are checked strictly: an unknown or misspelt field, at any depth,
+is an `invalid_arguments` error. `null` means the same as leaving a field
+out, so the AI cannot clear a field (do that in the desktop app). Changing a
+contact's name, IČO, DIČ or address drops its stored ARES record, because
+the record no longer backs the data. The server handles one request at a
+time, so an ARES lookup (up to 10 s) holds the others back.
 
 ## Setup
 
