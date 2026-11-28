@@ -65,6 +65,13 @@ everything it prints. Approving in the GUI runs the same issuing
 transaction and refuses a draft that changed since the request
 (`service/approvals.rs`).
 
+Tags (`service/tags.rs`, migration `0005_tags.sql`) are the user's own
+labels with an icon and a colour. They are never printed, so they sit
+outside the immutability triggers: issued invoices can be tagged, and
+tagging neither bumps a draft's `revision` nor touches the approval
+fingerprint. Managing the tag list is a setting (refused for `Actor::Mcp`);
+setting an invoice's tags is open to every actor.
+
 ## Crates and folders
 
 | Path | Owns | Notes |

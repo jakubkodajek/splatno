@@ -29,4 +29,9 @@ permissions = [
   "allow-save-profile",
   "allow-add-bank-account",
   "allow-set-vat-mode",
+  "allow-list-tags",
+  "allow-create-tag",
+  "allow-update-tag",
+  "allow-delete-tag",
+  "allow-set-invoice-tags",
 ]

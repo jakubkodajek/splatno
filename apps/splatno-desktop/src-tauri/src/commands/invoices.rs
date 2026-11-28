@@ -28,6 +28,8 @@ pub struct ListFilter {
     /// Calendar year of the issue date; drafts have none and are listed
     /// only when no year is chosen.
     pub year: Option<i32>,
+    /// Only invoices carrying this tag.
+    pub tag_id: Option<i64>,
     #[serde(default)]
     pub offset: u32,
 }
@@ -52,6 +54,7 @@ pub fn list_invoices(
         contact_id: filter.contact_id,
         issued_from,
         issued_to,
+        tag_id: filter.tag_id,
         limit: PAGE_SIZE,
         offset: filter.offset,
     };

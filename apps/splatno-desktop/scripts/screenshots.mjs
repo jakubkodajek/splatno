@@ -45,6 +45,13 @@ await shot("1-prehled");
 
 await nav(/Faktury/);
 await shot("2-faktury");
+// Filtered by the first tag, when the fixtures have tags.
+const firstTag = (fixtures.list_tags ?? [])[0];
+if (firstTag) {
+  await page.getByRole("group", { name: "Štítek" }).getByRole("button", { name: firstTag.name }).click();
+  await shot("2b-faktury-filtr-stitek");
+  await page.getByRole("group", { name: "Štítek" }).getByRole("button", { name: firstTag.name }).click();
+}
 
 // Issued, overdue invoice detail
 const rows = fixtures.list_invoices;
@@ -70,5 +77,12 @@ await shot("6-ke-schvaleni");
 await nav(/Nastavení/);
 await shot("7-nastaveni");
 await page.screenshot({ path: path.join(outDir, "7b-nastaveni-cele.png"), fullPage: true });
+const tagsSection = page.locator("#tags");
+if (await tagsSection.count()) {
+  await tagsSection.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await tagsSection.screenshot({ path: path.join(outDir, "7c-nastaveni-stitky.png") });
+  console.log("saved 7c-nastaveni-stitky");
+}
 
 await browser.close();

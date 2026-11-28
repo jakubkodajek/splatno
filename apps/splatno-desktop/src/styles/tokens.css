@@ -56,6 +56,25 @@
   --warning: #8a5000;
   --warning-subtle: #fbf0dc;
   --paper: #ffffff;
+  /* Tag palette (domain/tag.rs TagColor): text and icon on the subtle fill. */
+  --tag-gray: #4b5260;
+  --tag-gray-subtle: #eef0f3;
+  --tag-red: #b42318;
+  --tag-red-subtle: #fcebe9;
+  --tag-orange: #a63c00;
+  --tag-orange-subtle: #fdeee3;
+  --tag-amber: #8a5000;
+  --tag-amber-subtle: #fbf0dc;
+  --tag-green: #18723b;
+  --tag-green-subtle: #e5f3ea;
+  --tag-teal: #0b6b6b;
+  --tag-teal-subtle: #e0f2f1;
+  --tag-blue: #2551c9;
+  --tag-blue-subtle: #e9eefb;
+  --tag-violet: #6b3fc4;
+  --tag-violet-subtle: #f1ecfb;
+  --tag-pink: #b0246a;
+  --tag-pink-subtle: #fbe9f2;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -82,6 +101,25 @@
     --warning: #f2b45a;
     --warning-subtle: #272727;
     --paper: #ffffff;
+    /* Tag palette: dark fills stay neutral, the colour is in text and icon. */
+    --tag-gray: #b8bdc6;
+    --tag-gray-subtle: #272727;
+    --tag-red: #ff8f84;
+    --tag-red-subtle: #272727;
+    --tag-orange: #ffa66b;
+    --tag-orange-subtle: #272727;
+    --tag-amber: #f2b45a;
+    --tag-amber-subtle: #272727;
+    --tag-green: #6cd193;
+    --tag-green-subtle: #272727;
+    --tag-teal: #5fd3c9;
+    --tag-teal-subtle: #272727;
+    --tag-blue: #8ea8f6;
+    --tag-blue-subtle: #272727;
+    --tag-violet: #b69cf7;
+    --tag-violet-subtle: #272727;
+    --tag-pink: #f59ac6;
+    --tag-pink-subtle: #272727;
   }
 }
 
@@ -108,6 +146,25 @@
   --warning: #f2b45a;
   --warning-subtle: #272727;
   --paper: #ffffff;
+  /* Tag palette: dark fills stay neutral, the colour is in text and icon. */
+  --tag-gray: #b8bdc6;
+  --tag-gray-subtle: #272727;
+  --tag-red: #ff8f84;
+  --tag-red-subtle: #272727;
+  --tag-orange: #ffa66b;
+  --tag-orange-subtle: #272727;
+  --tag-amber: #f2b45a;
+  --tag-amber-subtle: #272727;
+  --tag-green: #6cd193;
+  --tag-green-subtle: #272727;
+  --tag-teal: #5fd3c9;
+  --tag-teal-subtle: #272727;
+  --tag-blue: #8ea8f6;
+  --tag-blue-subtle: #272727;
+  --tag-violet: #b69cf7;
+  --tag-violet-subtle: #272727;
+  --tag-pink: #f59ac6;
+  --tag-pink-subtle: #272727;
 }
 
 :root {

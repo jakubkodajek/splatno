@@ -221,6 +221,8 @@ pub struct InvoiceFilter {
     /// Inclusive range on the issue date. Drafts without a date never match.
     pub issued_from: Option<NaiveDate>,
     pub issued_to: Option<NaiveDate>,
+    /// Only invoices that carry this tag.
+    pub tag_id: Option<i64>,
     /// Page size, capped at [`MAX_PAGE_SIZE`].
     pub limit: u32,
     pub offset: u32,
@@ -235,6 +237,9 @@ pub fn list(conn: &Connection, filter: &InvoiceFilter) -> Result<Vec<Invoice>> {
            AND (?2 IS NULL OR contact_id = ?2)
            AND (?3 IS NULL OR issue_date >= ?3)
            AND (?4 IS NULL OR issue_date <= ?4)
+           AND (?7 IS NULL OR EXISTS (SELECT 1 FROM invoice_tags
+                                      WHERE invoice_tags.invoice_id = invoices.id
+                                        AND invoice_tags.tag_id = ?7))
          ORDER BY COALESCE(issue_date, '9999-12-31') DESC, created_at DESC
          LIMIT ?5 OFFSET ?6",
     )?;
@@ -246,6 +251,7 @@ pub fn list(conn: &Connection, filter: &InvoiceFilter) -> Result<Vec<Invoice>> {
             filter.issued_to,
             limit,
             filter.offset,
+            filter.tag_id,
         ],
         from_row,
     )?;

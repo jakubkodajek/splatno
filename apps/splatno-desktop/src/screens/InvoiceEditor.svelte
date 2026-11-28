@@ -3,6 +3,7 @@
   // open read-only. Totals come from core (preview_totals) as the user types.
   import ErrorBox from "../components/ErrorBox.svelte";
   import StatusLabel from "../components/StatusLabel.svelte";
+  import TagPicker from "../components/TagPicker.svelte";
   import { blankLine } from "../lib/actions";
   import { api } from "../lib/api";
   import { date, decimalToInput, localToday, minorToInput, money, timestamp } from "../lib/format";
@@ -16,6 +17,7 @@
     EmailText,
     InvoiceDetail,
     Issue,
+    Tag,
     TotalsPreview,
     Uuid,
   } from "../lib/types";
@@ -37,6 +39,8 @@
   let pages = $state<string[]>([]);
   let previewError = $state<CommandError | null>(null);
   let email = $state<EmailText | null>(null);
+  let allTags = $state<Tag[]>([]);
+  let tagError = $state<CommandError | null>(null);
 
   const m = $derived(i18n.m.editor);
   const invoice = $derived(detail?.invoice ?? null);
@@ -78,7 +82,24 @@
   $effect(() => {
     load();
     api.listContacts("").then((c) => (contacts = c)).catch(() => {});
+    api
+      .listTags()
+      .then((t) => (allTags = t))
+      .catch((e: CommandError) => (tagError = e));
   });
+
+  // Tags are not printed: they save at once, on drafts and issued invoices,
+  // and leave the draft form (and its unsaved changes) alone.
+  async function setTags(ids: number[]): Promise<void> {
+    if (!detail) return;
+    try {
+      detail.tags = await api.setInvoiceTags(id, ids);
+      tagError = null;
+      refresh.bump();
+    } catch (e) {
+      tagError = e as CommandError;
+    }
+  }
 
   // Recompute totals in core shortly after the lines change.
   $effect(() => {
@@ -234,6 +255,26 @@
     {/if}
 
     <ErrorBox {error} title={error?.code === "validation_failed" ? m.issueBlocked : undefined} />
+
+    {#if detail}
+      <div class="tags-row">
+        <span class="tags-label">{i18n.m.tags.label}</span>
+        {#if allTags.length > 0}
+          <TagPicker
+            tags={allTags}
+            selected={detail.tags.map((t) => t.id)}
+            label={i18n.m.tags.label}
+            onchange={setTags}
+          />
+        {:else}
+          <span class="muted">{i18n.m.tags.noneYet}</span>
+        {/if}
+        <button class="link" onclick={() => router.go({ name: "settings" })}>
+          {i18n.m.tags.manage}
+        </button>
+      </div>
+      <ErrorBox error={tagError} />
+    {/if}
 
     {#if invoice && form && isDraft}
       <div class="form-grid">
@@ -519,6 +560,17 @@
 </div>
 
 <style>
+  .tags-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+  }
+  .tags-label {
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    color: var(--text-muted);
+  }
   .editor {
     display: grid;
     grid-template-columns: minmax(600px, 3fr) minmax(320px, 2fr);

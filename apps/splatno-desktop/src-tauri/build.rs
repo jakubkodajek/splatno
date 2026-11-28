@@ -33,6 +33,11 @@ const COMMANDS: &[&str] = &[
     "save_profile",
     "add_bank_account",
     "set_vat_mode",
+    "list_tags",
+    "create_tag",
+    "update_tag",
+    "delete_tag",
+    "set_invoice_tags",
 ];
 
 fn main() {

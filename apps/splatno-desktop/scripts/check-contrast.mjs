@@ -51,6 +51,12 @@ const pairs = [
   ["warning", "bg", TEXT],
   ["border-strong", "surface", NON_TEXT],
   ["accent", "surface", NON_TEXT],
+  // Tag chips: name and icon on the chip fill, and the colour swatch
+  // (a non-text indicator) on the card behind it.
+  ...["gray", "red", "orange", "amber", "green", "teal", "blue", "violet", "pink"].flatMap((c) => [
+    [`tag-${c}`, `tag-${c}-subtle`, TEXT],
+    [`tag-${c}`, "surface", TEXT],
+  ]),
 ];
 
 function luminance(hex) {
