@@ -235,13 +235,14 @@
   }
   .list {
     border-right: 1px solid var(--border);
+    background: var(--sidebar);
     padding: var(--space-6);
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
   }
   .detail {
-    padding: var(--space-6) var(--space-8);
+    padding: var(--space-8) var(--space-10);
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
@@ -253,7 +254,8 @@
     gap: var(--space-3);
   }
   tr.selected td {
-    background: var(--bg);
+    background: var(--accent-subtle);
+    color: var(--accent);
     font-weight: var(--weight-bold);
   }
 </style>

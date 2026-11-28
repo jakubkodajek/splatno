@@ -80,7 +80,8 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    background: transparent;
+    background: var(--bg);
+    opacity: 0.6;
   }
   .palette {
     position: fixed;
@@ -89,22 +90,25 @@
     transform: translateX(-50%);
     width: min(520px, 90vw);
     background: var(--surface);
-    border: 1px solid var(--text-muted);
-    border-radius: var(--radius);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
     display: flex;
     flex-direction: column;
   }
   input {
     border: 0;
     border-bottom: 1px solid var(--border);
-    border-radius: var(--radius) var(--radius) 0 0;
-    height: 40px;
-    padding: 0 var(--space-3);
+    border-radius: 0;
+    height: 48px;
+    padding: 0 var(--space-4);
+    font-size: var(--size-title);
+    outline: none;
   }
   ul {
     list-style: none;
     margin: 0;
-    padding: var(--space-1) 0;
+    padding: var(--space-2);
     max-height: 50vh;
     overflow: auto;
   }
@@ -113,21 +117,21 @@
     display: flex;
     justify-content: space-between;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--radius-sm);
     background: none;
-    height: var(--row-height);
+    height: 40px;
     padding: 0 var(--space-3);
+    font-weight: var(--weight-regular);
+    font-size: var(--size-body);
   }
   li button.selected {
-    background: var(--bg);
+    background: var(--accent-subtle);
     color: var(--accent);
   }
   .empty {
     padding: var(--space-2) var(--space-3);
   }
   kbd {
-    font-family: var(--font-mono);
-    font-size: var(--size-small);
-    color: var(--text-muted);
+    background: none;
   }
 </style>

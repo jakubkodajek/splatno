@@ -19,7 +19,9 @@ src/                  frontend
   lib/types.ts        TypeScript mirrors of the Rust types
   lib/i18n/cs.ts      every UI string, plus translations of core error codes
   lib/format.ts       display formatting (money, dates); no arithmetic
-  styles/tokens.css   design tokens from the spec
+  styles/tokens.css   design tokens, light and dark themes
+  lib/theme.svelte.ts system / light / dark choice (per machine, localStorage)
+  lib/icons.ts        Phosphor icon paths (MIT)
   screens/            Dashboard, Invoices, InvoiceEditor, Contacts, Approvals, Settings
 scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 ```
@@ -34,7 +36,8 @@ scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
   cannot call it.
 - No `{@html}`, no inline `style="…"` attributes (the CSP blocks them); use
   `style:` directives, which go through CSSOM.
-- Colours only from `tokens.css`. No shadows, gradients or radius above 4 px.
+- Colours, spacing and radius only from `tokens.css`; both themes must pass
+  `npm run check:contrast`. Flat surfaces: no shadows or gradients.
 
 ## Running
 
@@ -70,5 +73,28 @@ Checks: `npm run check` (svelte-check), `npm run check:contrast`,
 
 ## Not done yet
 
-- English UI and the dark theme are v1 (the catalog type and token names are
-  ready for them).
+- English UI is v1 (the catalog type is ready for it).
+
+## Screenshots without a window
+
+`examples/record_fixtures.rs` records what the read-only commands return
+for a database; `scripts/screenshots.mjs` loads the Vite dev server in
+headless Chrome with Tauri's IPC answered from that file:
+
+```sh
+cargo run -p splatno-desktop --example demo_db -- /tmp/demo.db
+cargo run -p splatno-desktop --example record_fixtures -- /tmp/demo.db /tmp/fixtures.json
+npm run dev &                                  # Vite on 127.0.0.1:5173
+npm install --no-save playwright-core          # uses the installed Chrome
+node scripts/screenshots.mjs /tmp/fixtures.json /tmp/shots light   # or dark
+```
+
+Writes (saving a draft, issuing) are not recorded, and the editor's live
+line totals stay empty.
+
+## App icon
+
+`src-tauri/icons/logo.svg` is the mark; `app-icon.svg` is the icon source
+(rendered to `source.png`, 1024 px). Regenerate the bundle icons with
+`npx tauri icon src-tauri/icons/source.png` and keep the files listed in
+`tauri.conf.json`.

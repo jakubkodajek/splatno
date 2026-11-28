@@ -1,5 +1,6 @@
 <script lang="ts">
   import ErrorBox from "../components/ErrorBox.svelte";
+  import ThemeSwitch from "../components/ThemeSwitch.svelte";
   import { api } from "../lib/api";
   import { date, localToday } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
@@ -287,10 +288,10 @@
         {m.uiLanguage}
         <select disabled><option>{i18n.m.language.cs}</option></select>
       </label>
-      <label class="field">
-        {m.theme}
-        <select disabled><option>{m.themeLight}</option></select>
-      </label>
+      <div class="field">
+        <span id="theme-label">{m.theme}</span>
+        <ThemeSwitch />
+      </div>
     </div>
     <p class="hint">{m.laterNote}</p>
   </section>
@@ -314,6 +315,15 @@
     display: flex;
     gap: var(--space-3);
     align-items: center;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    align-items: flex-start;
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    color: var(--text-muted);
   }
   dl {
     display: grid;
