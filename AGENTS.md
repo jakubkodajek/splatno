@@ -21,15 +21,16 @@ glossary), the latest entries of `memory/progress.md`, and
 
 ## Status and scope
 
-Milestone M1 (MVP) is in progress. Scope decided by Jakub on 2026-11-02:
+Milestone M1 (MVP) is in progress. Scope decided by Jakub on 2026-11-02,
+updated 2026-11-28:
 
-- **Deferred:** bank sync (Fio API, statement import, payment matching) and
-  the MCP server tools. Do not build them, and do not add dependencies for
-  them, until Jakub says so. Keep the core ready for them (the `Actor::Mcp`
-  rules stay).
+- **Deferred:** bank sync (Fio API, statement import, payment matching). Do
+  not build it, and do not add dependencies for it, until Jakub says so.
 - **In:** profile, contacts (ARES), drafts, issuing with PDF/A and QR Platba
   (Typst), mark paid by hand, dashboard, backups, export, recurring
-  templates (F16, pulled forward), desktop app.
+  templates (F16, pulled forward), desktop app, and the local MCP server
+  `splatno mcp` (stdio, `Actor::Mcp`; wanted by Jakub 2026-11-28,
+  `docs/mcp.md`).
 - **Not needed now:** expenses (F18), because flat-rate expenses need no
   expense records for the income-tax return.
 
@@ -46,8 +47,10 @@ the spec disagree, this file wins, because it holds the later decisions.
   `rusqlite` (bundled), use cases, PDF (Typst as a library), QR Platba,
   backups, export. No UI, no async runtime.
 - `splatno-cli`: the `splatno` binary (`splatno --help`). Stdout carries
-  only command output; diagnostics go to stderr, so a future `mcp`
-  subcommand can own stdout.
+  only command output; diagnostics go to stderr, because `splatno mcp`
+  (a hand-written MCP stdio server, `src/mcp/`, ADR-0002) owns stdout.
+  MCP tools call `service` with `Actor::Mcp` and never offer GUI-only
+  actions.
 - `apps/splatno-desktop`: Tauri 2 + Svelte 5 + TypeScript. Its Rust
   commands call `splatno_core::service` with `Actor::Gui`; the frontend only
   draws and asks. It is a workspace member, so building the workspace on

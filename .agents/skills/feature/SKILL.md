@@ -13,7 +13,7 @@ small: delegate heavy reading and keep only their handoff reports. Protocol,
 roles and formats: `docs/agent-workflow.md`.
 
 ## 0. Set up
-- Check scope in `AGENTS.md`: bank sync and MCP tools are deferred, expenses
+- Check scope in `AGENTS.md`: bank sync is deferred, expenses
   (F18) not needed now. If the task is there, ask Jakub before anything else.
 - Pick a short kebab-case `<task-slug>` and create `.work/<task-slug>/`.
 - Find the item in `memory/features.json` (by F-number or title). If there

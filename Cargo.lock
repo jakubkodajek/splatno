@@ -5088,6 +5088,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "serde",
  "serde_json",
  "splatno-core",
  "tempfile",

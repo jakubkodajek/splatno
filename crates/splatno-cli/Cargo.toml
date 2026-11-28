@@ -16,8 +16,10 @@ path = "src/main.rs"
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-splatno-core.workspace = true
+# `ares-client` for the MCP `lookup_company_in_ares` tool.
+splatno-core = { workspace = true, features = ["ares-client"] }
 
 [lints]
 workspace = true
