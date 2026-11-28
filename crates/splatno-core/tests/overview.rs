@@ -70,12 +70,18 @@ fn flat_tax_limits_follow_the_profile_expense_rate() {
     // Default profile: 60 % (trades such as IT), saved and read back.
     let d = service::overview::dashboard(&mut db, today()).expect("dashboard");
     assert_eq!(d.flat_tax.expense_rate, ExpenseRate::Rate60);
-    assert_eq!(d.flat_tax.band_limits, flat_tax_band_limits(ExpenseRate::Rate60));
+    assert_eq!(
+        d.flat_tax.band_limits,
+        flat_tax_band_limits(ExpenseRate::Rate60)
+    );
 
     let mut profile = common::demo_profile();
     profile.expense_rate = ExpenseRate::Rate40;
     service::profile::save_profile(&mut db, Actor::Gui, profile).expect("save");
     let d = service::overview::dashboard(&mut db, today()).expect("dashboard");
     assert_eq!(d.flat_tax.expense_rate, ExpenseRate::Rate40);
-    assert_eq!(d.flat_tax.band_limits, flat_tax_band_limits(ExpenseRate::Rate40));
+    assert_eq!(
+        d.flat_tax.band_limits,
+        flat_tax_band_limits(ExpenseRate::Rate40)
+    );
 }
