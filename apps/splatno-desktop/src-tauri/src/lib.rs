@@ -25,6 +25,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             app.manage(AppState::open_default());
+            // Catch up on recurring drafts and the daily backup without
+            // holding up the window; commands wait for the database lock.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                handle.state::<AppState>().run_due_work(commands::today());
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

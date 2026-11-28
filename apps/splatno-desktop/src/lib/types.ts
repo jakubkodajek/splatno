@@ -18,6 +18,8 @@ export type Currency = "CZK" | "EUR";
 export type Language = "cs" | "en";
 export type Actor = "gui" | "mcp" | "cli";
 export type VatMode = "non_payer" | "payer" | "identified";
+/** Flat-rate expense category (výdajový paušál) in percent. */
+export type ExpenseRate = "80" | "60" | "40" | "30";
 export type InvoiceStatus = "draft" | "issued" | "partially_paid" | "paid" | "cancelled";
 export type InvoiceKind = "invoice" | "credit_note";
 export type PendingActionKind = "issue" | "send" | "cancel";
@@ -213,6 +215,7 @@ export interface Profile {
   phone: string | null;
   default_due_days: number;
   number_pattern: string;
+  expense_rate: ExpenseRate;
 }
 
 export interface BankAccount {
@@ -295,6 +298,7 @@ export interface Dashboard {
   flat_tax: {
     year: number;
     income: Minor;
+    expense_rate: ExpenseRate;
     band_limits: [Minor, Minor, Minor];
     lowest_band: 1 | 2 | 3 | null;
   };

@@ -70,7 +70,6 @@ fn pdf_prints_the_legal_fields() {
         "Odběratel s.r.o.",
         CUSTOMER_ICO,
         "Datum vystavení: 2. 11. 2026",
-        "Datum zdanitelného plnění: 2. 11. 2026",
         "Datum splatnosti: 16. 11. 2026",
         "1000000005/2010",
         "Variabilní symbol: 20260001",
@@ -84,6 +83,8 @@ fn pdf_prints_the_legal_fields() {
     // A non-payer's invoice never shows VAT or the supplier DIČ.
     assert!(!text.contains("DPH:"), "{text}");
     assert!(!text.contains("DIČ"), "{text}");
+    // Nor the VAT-act date of taxable supply (DUZP).
+    assert!(!text.contains("zdanitelného"), "{text}");
 }
 
 #[test]

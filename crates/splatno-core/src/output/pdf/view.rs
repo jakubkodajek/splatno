@@ -99,6 +99,15 @@ impl InvoiceView {
         let lang = invoice.language;
         let currency = invoice.currency;
         let shows_vat = supplier.vat_mode.charges_vat();
+        // The date of taxable supply (DUZP) is a VAT-act field (§ 29 odst. 1
+        // písm. h of 235/2004 Sb.). It is printed only on invoices that carry
+        // the § 29 field set: a payer's, or an identified person's invoice to
+        // another EU state (the only case where the supplier DIČ is in the
+        // snapshot). A non-payer leaves it off so the invoice shows nothing
+        // that reads as VAT (Fakturoid, "Jak správně určit DUZP",
+        // <https://www.fakturoid.cz/almanach/zacatky-podnikani/duzp>). It is
+        // still stored on every invoice: VAT turnover is counted by it.
+        let shows_supply_date = shows_vat || supplier.dic.is_some();
         let money = |amount| format::money(amount, currency, lang);
         let number = |amount| format::amount_number(amount, lang);
         let date =
@@ -152,7 +161,11 @@ impl InvoiceView {
             vat_mode: supplier.vat_mode,
             shows_vat,
             issue_date: date(invoice.issue_date),
-            taxable_supply_date: date(invoice.taxable_supply_date),
+            taxable_supply_date: if shows_supply_date {
+                date(invoice.taxable_supply_date)
+            } else {
+                String::new()
+            },
             due_date: date(invoice.due_date),
             variable_symbol: invoice.variable_symbol.clone().unwrap_or_default(),
             supplier: PartyView::supplier(supplier),
