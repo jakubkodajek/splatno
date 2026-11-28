@@ -280,6 +280,12 @@ export interface ClientIncome {
   invoice_count: number;
 }
 
+export interface PaymentAlerts {
+  today: IsoDate;
+  overdue: OverdueInvoice[];
+  due_soon: OverdueInvoice[];
+}
+
 export interface Dashboard {
   today: IsoDate;
   currency: Currency;

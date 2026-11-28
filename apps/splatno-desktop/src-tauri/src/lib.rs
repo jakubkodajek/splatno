@@ -13,6 +13,7 @@
 mod commands;
 mod error;
 mod forms;
+mod notify;
 mod state;
 
 use tauri::Manager;
@@ -23,13 +24,19 @@ use crate::state::AppState;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             app.manage(AppState::open_default());
             // Catch up on recurring drafts and the daily backup without
             // holding up the window; commands wait for the database lock.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                handle.state::<AppState>().run_due_work(commands::today());
+                let today = commands::today();
+                let state = handle.state::<AppState>();
+                state.run_due_work(today);
+                if let Some(alerts) = state.payment_alerts(today) {
+                    notify::payment_alerts(&handle, &alerts);
+                }
             });
             Ok(())
         })
@@ -48,6 +55,8 @@ pub fn run() {
             commands::documents::render_preview,
             commands::documents::open_invoice_pdf,
             commands::documents::email_text,
+            commands::documents::reminder_text,
+            commands::dashboard::payment_alerts,
             commands::contacts::list_contacts,
             commands::contacts::get_contact,
             commands::contacts::create_contact,

@@ -27,6 +27,7 @@ base64 = "0.22"
 uuid.workspace = true
 tauri = { version = "2.12", features = [] }
 tauri-plugin-opener = "2.5"
+tauri-plugin-notification = "2.8"
 
 [features]
 # Serve the built frontend from dist/ instead of the Vite dev server. `tauri

@@ -6,9 +6,10 @@
   import { i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
   import { router } from "../lib/router.svelte";
-  import type { CommandError, Dashboard } from "../lib/types";
+  import type { CommandError, Dashboard, PaymentAlerts } from "../lib/types";
 
   let data = $state<Dashboard | null>(null);
+  let alerts = $state<PaymentAlerts | null>(null);
   let error = $state<CommandError | null>(null);
 
   $effect(() => {
@@ -20,6 +21,10 @@
         error = null;
       })
       .catch((e: CommandError) => (error = e));
+    api
+      .paymentAlerts()
+      .then((a) => (alerts = a))
+      .catch(() => (alerts = null));
   });
 
   const m = $derived(i18n.m.dashboard);
@@ -73,6 +78,26 @@
           </button>
         {/if}
       </div>
+    {/if}
+
+    {#if alerts && alerts.due_soon.length > 0}
+      <section class="card">
+        <h2>{m.dueSoonTitle}</h2>
+        <table>
+          <tbody>
+            {#each alerts.due_soon as row (row.id)}
+              <tr class="clickable" onclick={() => router.go({ name: "invoice", id: row.id })}>
+                <td class="mono">{row.number}</td>
+                <td>{row.customer_name}</td>
+                <td class="warning nowrap">
+                  {row.due_date === alerts.today ? m.dueToday : m.dueTomorrow}
+                </td>
+                <td class="num">{money(row.total, row.currency)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </section>
     {/if}
 
     <div class="columns">

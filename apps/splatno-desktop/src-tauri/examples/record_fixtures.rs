@@ -35,6 +35,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "get_dashboard".into(),
         serde_json::to_value(overview::dashboard(&mut db, today)?)?,
     );
+    f.insert(
+        "payment_alerts".into(),
+        serde_json::to_value(overview::payment_alerts(&mut db, today)?)?,
+    );
     let all = InvoiceFilter {
         status: None,
         contact_id: None,
@@ -62,6 +66,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 format!("email_text:{id}"),
                 serde_json::to_value(documents::email_text(&mut db, id)?)?,
             );
+            if row.overdue {
+                f.insert(
+                    format!("reminder_text:{id}"),
+                    serde_json::to_value(documents::reminder_text(&mut db, id, today)?)?,
+                );
+            }
         }
     }
     let contacts = queries::search_contacts(&mut db, "", 100)?;

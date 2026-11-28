@@ -73,7 +73,7 @@ enum Command {
         to: PathBuf,
     },
     /// Do all scheduled work that is due: create drafts from recurring
-    /// templates, then back up. Meant for the OS scheduler (cron, launchd,
+    /// templates, back up, then list overdue and soon-due invoices. Meant for the OS scheduler (cron, launchd,
     /// Task Scheduler; see docs/scheduling.md); safe to run as often as you
     /// like. Exits with status 1 if any step failed.
     RunDue,
@@ -209,10 +209,44 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
         failed = true;
     }
 
+    // Listing is information, not a failure: overdue invoices never fail
+    // the run, so a scheduler only reports real errors.
+    match service::overview::payment_alerts(db, today).context("payment alerts") {
+        Ok(alerts) => print_payment_alerts(&alerts),
+        Err(error) => {
+            eprintln!("payments: {error:#}");
+            failed = true;
+        }
+    }
+
     if failed {
         bail!("some scheduled work failed; see the messages above");
     }
     Ok(())
+}
+
+/// Lists overdue invoices and those due today or tomorrow.
+fn print_payment_alerts(alerts: &service::overview::PaymentAlerts) {
+    use splatno_core::domain::language::Language;
+    use splatno_core::output::format;
+    let line = |label: &str, inv: &splatno_core::db::overview::OverdueInvoice| {
+        out(format_args!(
+            "payments: {label} {} {} due {} {}",
+            inv.number,
+            inv.customer_name,
+            inv.due_date,
+            format::money(inv.total, inv.currency, Language::Czech).replace('\u{a0}', " ")
+        ));
+    };
+    for inv in &alerts.overdue {
+        line("overdue", inv);
+    }
+    for inv in &alerts.due_soon {
+        line("due soon", inv);
+    }
+    if alerts.is_empty() {
+        out(format_args!("payments: nothing overdue or due soon"));
+    }
 }
 
 /// Prints what `recurring::run_due` did; returns true if any template failed.

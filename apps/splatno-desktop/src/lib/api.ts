@@ -11,6 +11,7 @@ import type {
   ContactData,
   Dashboard,
   EmailText,
+  PaymentAlerts,
   DraftForm,
   Invoice,
   InvoiceDetail,
@@ -65,6 +66,8 @@ export const api = {
   renderPreview: (id: Uuid) => call<string[]>("render_preview", { id }),
   openInvoicePdf: (id: Uuid) => call<void>("open_invoice_pdf", { id }),
   emailText: (id: Uuid) => call<EmailText>("email_text", { id }),
+  reminderText: (id: Uuid) => call<EmailText>("reminder_text", { id }),
+  paymentAlerts: () => call<PaymentAlerts>("payment_alerts"),
 
   listContacts: (query: string) => call<Contact[]>("list_contacts", { query }),
   getContact: (id: number) => call<Contact>("get_contact", { id }),

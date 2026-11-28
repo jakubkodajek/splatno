@@ -59,6 +59,15 @@ The database lives in the platform data directory (see `splatno info`);
 Checks: `npm run check` (svelte-check), `npm run check:contrast`,
 `npm run build`, then `cargo clippy --workspace --all-targets --all-features`.
 
+## Payment reminders
+
+On start the app runs the scheduled work (recurring drafts, daily backup)
+and shows one system notification when invoices are overdue or due today
+or tomorrow (`src/notify.rs`, through `tauri-plugin-notification` from Rust
+only; the window gets no notification permission). The dashboard lists the
+soon-due invoices, and an overdue invoice shows a ready reminder e-mail
+(`reminder_text`) next to the normal e-mail text.
+
 ## Security settings
 
 - CSP (`tauri.conf.json`): `default-src 'self'`, scripts and styles only from

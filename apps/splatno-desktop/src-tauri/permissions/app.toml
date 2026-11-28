@@ -17,6 +17,8 @@ permissions = [
   "allow-render-preview",
   "allow-open-invoice-pdf",
   "allow-email-text",
+  "allow-reminder-text",
+  "allow-payment-alerts",
   "allow-list-contacts",
   "allow-get-contact",
   "allow-create-contact",

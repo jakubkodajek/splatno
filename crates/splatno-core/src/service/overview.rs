@@ -174,6 +174,36 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
     })
 }
 
+/// Invoices to act on: past due (send a reminder) and due today or tomorrow
+/// (expect the payment). Used for the start-up notification in the desktop
+/// app and by `splatno run-due`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PaymentAlerts {
+    pub today: NaiveDate,
+    pub overdue: Vec<OverdueInvoice>,
+    pub due_soon: Vec<OverdueInvoice>,
+}
+
+impl PaymentAlerts {
+    pub fn is_empty(&self) -> bool {
+        self.overdue.is_empty() && self.due_soon.is_empty()
+    }
+}
+
+/// Most invoices listed per group; the notification only needs a few.
+const ALERT_LIST_LIMIT: u32 = 50;
+
+pub fn payment_alerts(db: &mut Database, today: NaiveDate) -> Result<PaymentAlerts> {
+    let tomorrow = today.succ_opt().unwrap_or(today);
+    db.read(|tx| {
+        Ok(PaymentAlerts {
+            today,
+            overdue: q::overdue_invoices(tx, today, ALERT_LIST_LIMIT)?,
+            due_soon: q::open_invoices_due_between(tx, today, tomorrow, ALERT_LIST_LIMIT)?,
+        })
+    })
+}
+
 /// The lowest flat-tax band (1 to 3) whose income limit `income` stays
 /// within.
 pub fn lowest_flat_tax_band(income: Amount, limits: [Amount; 3]) -> Option<u8> {
