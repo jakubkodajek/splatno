@@ -1,0 +1,387 @@
+//! Obligations watchdog: the acceptance criteria of the
+//! `obligations-watchdog` plan (numbers in the test names), against the
+//! domain rules and through the service on a real file.
+
+mod common;
+
+use common::*;
+use rust_decimal_macros::dec;
+use splatno_core::db;
+use splatno_core::domain::actor::Actor;
+use splatno_core::domain::invoice::DraftInput;
+use splatno_core::domain::obligations::calc::{YearEstimate, estimate};
+use splatno_core::domain::obligations::deadlines::{Deadline, DeadlineKind, upcoming};
+use splatno_core::domain::obligations::params::params_for;
+use splatno_core::domain::obligations::{Activity, ObligationSettings, TaxRegime};
+use splatno_core::domain::profile::ExpenseRate;
+use splatno_core::money::Amount;
+use splatno_core::service;
+
+fn czk(crowns: i64) -> Amount {
+    Amount::from_minor(crowns * 100)
+}
+
+fn main_activity() -> ObligationSettings {
+    ObligationSettings::default()
+}
+
+fn secondary() -> ObligationSettings {
+    ObligationSettings {
+        activity: Activity::Secondary,
+        ..ObligationSettings::default()
+    }
+}
+
+fn run(settings: &ObligationSettings, income: i64, year: i32) -> YearEstimate {
+    estimate(
+        settings,
+        ExpenseRate::Rate60,
+        czk(income),
+        year,
+        params_for(year).params,
+    )
+    .expect("estimate")
+}
+
+#[test]
+fn ac1_main_2027_income_1_200_000() {
+    let e = run(&main_activity(), 1_200_000, 2027);
+    assert_eq!(e.expenses, czk(720_000));
+    assert_eq!(e.tax_base, czk(480_000));
+    assert_eq!(e.income_tax.tax_before_credits, czk(72_000));
+    assert_eq!(e.income_tax.credits, czk(30_840));
+    assert_eq!(e.income_tax.tax, czk(41_160));
+    assert_eq!(e.social.base, czk(264_000));
+    assert!(!e.social.minimum_applied);
+    assert_eq!(e.social.insurance, czk(77_088));
+    assert_eq!(e.health.minimum_base, Amount::from_minor(30_997_800));
+    assert!(e.health.minimum_applied);
+    assert_eq!(e.health.insurance, czk(41_848));
+    assert_eq!(e.total, czk(41_160 + 77_088 + 41_848));
+    // 160 096 / 1 200 000 = 13.34 %.
+    assert_eq!(e.set_aside_share, dec!(13.3));
+    // Next advances: 77 088 / 12 = 6 424; health stays at the minimum.
+    assert_eq!(e.social.next_advance, czk(6_424));
+    assert_eq!(e.health.next_advance, czk(3_488));
+}
+
+#[test]
+fn ac2_main_2027_without_income_pays_the_minimums() {
+    let e = run(&main_activity(), 0, 2027);
+    assert_eq!(e.social.minimum_base, czk(12 * 18_083));
+    assert!(e.social.minimum_applied);
+    assert_eq!(e.social.insurance, czk(63_363));
+    assert_eq!(e.health.insurance, czk(41_848));
+    assert_eq!(e.income_tax.tax, Amount::ZERO);
+    assert_eq!(e.set_aside_share, dec!(0));
+}
+
+#[test]
+fn ac3_secondary_below_decisive_amount_without_health_minimum() {
+    let settings = ObligationSettings {
+        health_minimum: false,
+        ..secondary()
+    };
+    let e = run(&settings, 300_000, 2027);
+    assert_eq!(e.tax_base, czk(120_000));
+    assert_eq!(e.social.decisive_amount, Some(czk(123_992)));
+    assert!(e.social.below_decisive_amount);
+    assert_eq!(e.social.insurance, Amount::ZERO);
+    assert_eq!(e.social.next_advance, Amount::ZERO);
+    assert_eq!(e.health.base, czk(60_000));
+    assert_eq!(e.health.insurance, czk(8_100));
+    assert_eq!(e.health.next_advance, Amount::ZERO);
+    assert_eq!(e.income_tax.tax_before_credits, czk(18_000));
+    assert_eq!(e.income_tax.tax, Amount::ZERO);
+}
+
+#[test]
+fn ac4_secondary_above_decisive_amount() {
+    let e = run(&secondary(), 400_000, 2027);
+    assert_eq!(e.tax_base, czk(160_000));
+    assert!(!e.social.below_decisive_amount);
+    assert_eq!(e.social.minimum_base, czk(68_196));
+    assert_eq!(e.social.base, czk(88_000));
+    assert_eq!(e.social.insurance, czk(25_696));
+}
+
+#[test]
+fn ac5_student_credit_only_from_2027() {
+    let student = ObligationSettings {
+        student: true,
+        ..main_activity()
+    };
+    let with = run(&student, 1_200_000, 2027);
+    let without = run(&main_activity(), 1_200_000, 2027);
+    assert_eq!(with.income_tax.credits, czk(30_840 + 4_020));
+    assert_eq!(with.income_tax.tax, without.income_tax.tax - czk(4_020));
+    let in_2026 = run(&student, 1_200_000, 2026);
+    assert_eq!(in_2026.income_tax.credits, czk(30_840));
+}
+
+#[test]
+fn ac6_2026_main_minimum_changes_in_july() {
+    let e = run(&main_activity(), 0, 2026);
+    assert_eq!(e.social.minimum_base, czk(6 * 19_587 + 6 * 17_139));
+    assert_eq!(e.social.base, czk(220_356));
+    // 29.2 % of 220 356 = 64 343.95, rounded up.
+    assert_eq!(e.social.insurance, czk(64_344));
+}
+
+#[test]
+fn ac7_expense_cap() {
+    let e = run(&main_activity(), 2_500_000, 2027);
+    assert_eq!(e.expenses, czk(1_200_000));
+    assert_eq!(e.tax_base, czk(1_300_000));
+    assert_eq!(e.trackers.expense_cap_income, czk(2_000_000));
+}
+
+#[test]
+fn ac8_higher_rate_only_on_the_excess() {
+    // Income 3 200 000 at 60 %: capped expenses, tax base 2 000 000.
+    let e = run(&main_activity(), 3_200_000, 2027);
+    assert_eq!(e.income_tax.base_rounded, czk(2_000_000));
+    // 15 % x 1 859 868 + 23 % x 140 132 = 278 980.20 + 32 230.36.
+    assert_eq!(e.income_tax.tax_before_credits, czk(311_211));
+    // Just below the threshold everything is 15 %.
+    let at = estimate(
+        &main_activity(),
+        ExpenseRate::Rate60,
+        czk(3_059_800),
+        2027,
+        params_for(2027).params,
+    )
+    .expect("estimate");
+    assert_eq!(at.income_tax.base_rounded, czk(1_859_800));
+    assert_eq!(at.income_tax.tax_before_credits, czk(278_970));
+}
+
+#[test]
+fn ac9_unknown_year_falls_back_to_2027() {
+    let lookup = params_for(2028);
+    assert!(lookup.estimated);
+    assert_eq!(lookup.params.year, 2027);
+    let e = run(&main_activity(), 1_200_000, 2028);
+    assert_eq!(e.social.insurance, czk(77_088));
+}
+
+fn find(list: &[Deadline], kind: DeadlineKind) -> Option<Deadline> {
+    list.iter().copied().find(|d| d.kind == kind)
+}
+
+#[test]
+fn ac10_deadlines_shift_in_2027() {
+    let settings = main_activity();
+    let around_may = upcoming(&settings, date(2027, 4, 20), 30);
+    let electronic = find(&around_may, DeadlineKind::TaxReturnElectronic).expect("return");
+    assert_eq!(electronic.statutory_date, date(2027, 5, 1));
+    assert_eq!(electronic.date, date(2027, 5, 3));
+    let health = around_may
+        .iter()
+        .find(|d| d.kind == DeadlineKind::HealthAdvance && d.period.month == Some(4))
+        .expect("april health advance");
+    assert_eq!(health.statutory_date, date(2027, 5, 8));
+    assert_eq!(health.date, date(2027, 5, 10));
+
+    let january = upcoming(&settings, date(2027, 1, 1), 15);
+    let registration = find(&january, DeadlineKind::FlatTaxRegistration).expect("registration");
+    assert_eq!(registration.date, date(2027, 1, 11));
+
+    let june = upcoming(&settings, date(2027, 5, 20), 30);
+    for kind in [DeadlineKind::SocialOverview, DeadlineKind::HealthOverview] {
+        let overview = find(&june, kind).expect("overview");
+        assert_eq!(overview.date, date(2027, 6, 3));
+        assert_eq!(overview.period.year, 2026);
+    }
+}
+
+#[test]
+fn ac10_flat_tax_deadlines() {
+    let settings = ObligationSettings {
+        tax_regime: TaxRegime::FlatTax,
+        flat_tax_band: 1,
+        ..main_activity()
+    };
+    let list = upcoming(&settings, date(2027, 3, 1), 60);
+    let kinds: Vec<_> = list.iter().map(|d| (d.kind, d.date, d.amount)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (
+                DeadlineKind::FlatTaxAdvance,
+                date(2027, 3, 22),
+                Some(czk(9_661))
+            ),
+            (
+                DeadlineKind::FlatTaxAdvance,
+                date(2027, 4, 20),
+                Some(czk(9_661))
+            ),
+        ]
+    );
+}
+
+// --- Through the service ---------------------------------------------------
+
+#[test]
+fn ac11_settings_saved_by_gui_and_cli_and_audited() {
+    let (mut db, _) = ready_db();
+    assert_eq!(
+        service::settings::obligation_settings(&db).expect("read"),
+        ObligationSettings::default()
+    );
+    let settings = ObligationSettings {
+        activity: Activity::Secondary,
+        health_minimum: false,
+        tax_regime: TaxRegime::FlatTax,
+        flat_tax_band: 2,
+        student: true,
+        started_on: Some(date(2025, 3, 1)),
+        reduced_start: true,
+        social_advance: Some(czk(1_660)),
+        health_advance: Some(Amount::from_minor(348_850)),
+        last_tax: Some(czk(41_160)),
+    };
+    let saved = service::settings::save_obligation_settings(&mut db, Actor::Gui, settings.clone())
+        .expect("gui saves");
+    assert_eq!(saved, settings);
+    assert_eq!(
+        service::settings::obligation_settings(&db).expect("read"),
+        settings
+    );
+    let cli = ObligationSettings {
+        last_tax: None,
+        ..settings.clone()
+    };
+    service::settings::save_obligation_settings(&mut db, Actor::Cli, cli.clone())
+        .expect("cli saves");
+    assert_eq!(
+        service::settings::obligation_settings(&db).expect("read"),
+        cli
+    );
+    let audit = db::audit::for_entity(db.conn(), "obligation_settings", "1").expect("audit");
+    assert_eq!(audit.len(), 2);
+    assert_eq!(audit[0].actor, Actor::Gui);
+    assert_eq!(audit[1].actor, Actor::Cli);
+    assert_eq!(audit[1].action, "save");
+}
+
+#[test]
+fn ac11_settings_refused_for_mcp() {
+    let (mut db, _) = ready_db();
+    let err = service::settings::save_obligation_settings(
+        &mut db,
+        Actor::Mcp,
+        ObligationSettings::default(),
+    )
+    .expect_err("mcp refused");
+    assert_eq!(err.code(), "gui_only");
+    let audit = db::audit::for_entity(db.conn(), "obligation_settings", "1").expect("audit");
+    assert!(audit.is_empty());
+}
+
+#[test]
+fn ac11_invalid_settings_are_refused_with_codes() {
+    let (mut db, _) = ready_db();
+    let err = service::settings::save_obligation_settings(
+        &mut db,
+        Actor::Gui,
+        ObligationSettings {
+            flat_tax_band: 4,
+            social_advance: Some(Amount::from_minor(-100)),
+            ..ObligationSettings::default()
+        },
+    )
+    .expect_err("invalid");
+    assert_eq!(err.code(), "validation_failed");
+    let fields: Vec<_> = err.issues().iter().map(|i| i.field).collect();
+    assert_eq!(fields, ["flat_tax_band", "social_advance"]);
+}
+
+/// The report counts money received in the year and uses the profile's
+/// expense rate (AC 1 through the service).
+#[test]
+fn report_uses_paid_income_of_the_year() {
+    let (mut db, customer) = ready_db();
+    let issued_on = date(2027, 1, 4);
+    let input = DraftInput {
+        contact_id: Some(customer.id),
+        lines: vec![line("Vývoj", dec!(1), "1200000")],
+        ..DraftInput::default()
+    };
+    let draft =
+        service::invoices::create_draft(&mut db, Actor::Gui, input, issued_on).expect("draft");
+    service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, issued_on).expect("issue");
+    service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, date(2027, 1, 20)).expect("paid");
+    // An unpaid invoice does not count.
+    let unpaid = demo_draft(&mut db, Actor::Gui, &customer);
+    service::issuing::issue_invoice(&mut db, Actor::Gui, unpaid.id, issued_on).expect("issue");
+
+    let today = date(2027, 4, 20);
+    let report = service::obligations::obligations(&mut db, today, 2027).expect("report");
+    assert_eq!(report.year, 2027);
+    assert_eq!(report.income, czk(1_200_000));
+    assert_eq!(report.expense_rate, ExpenseRate::Rate60);
+    assert!(!report.params_estimated);
+    assert_eq!(report.estimate.income_tax.tax, czk(41_160));
+    assert_eq!(report.estimate.social.insurance, czk(77_088));
+    assert_eq!(report.estimate.health.insurance, czk(41_848));
+    assert_eq!(report.vat.year, 2027);
+    assert!(report.deadlines.iter().all(|d| d.date >= today));
+    assert!(find(&report.deadlines, DeadlineKind::TaxReturnElectronic).is_some());
+    let comparison = report
+        .estimate
+        .flat_tax_comparison
+        .clone()
+        .expect("comparison");
+    assert_eq!(comparison.lowest_band, Some(1));
+
+    // The previous year saw no income; 2028 is estimated.
+    let previous = service::obligations::obligations(&mut db, today, 2026).expect("2026");
+    assert_eq!(previous.income, Amount::ZERO);
+    let later = service::obligations::obligations(&mut db, today, 2028).expect("2028");
+    assert!(later.params_estimated);
+    assert_eq!(later.params_year, 2027);
+
+    // The report is JSON for the front ends, with codes for the enums.
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["settings"]["activity"], "main");
+    assert_eq!(json["settings"]["tax_regime"], "standard");
+    assert!(json["deadlines"][0]["kind"].is_string());
+}
+
+#[test]
+fn alerts_cover_the_next_seven_days() {
+    let (mut db, _) = ready_db();
+    let alerts = service::obligations::obligation_alerts(&db, date(2027, 5, 1)).expect("alerts");
+    let kinds: Vec<_> = alerts.iter().map(|d| (d.kind, d.date)).collect();
+    assert_eq!(
+        kinds,
+        [(DeadlineKind::TaxReturnElectronic, date(2027, 5, 3))]
+    );
+    // Without the health minimum and in the flat-tax regime the list changes.
+    service::settings::save_obligation_settings(
+        &mut db,
+        Actor::Gui,
+        ObligationSettings {
+            tax_regime: TaxRegime::FlatTax,
+            ..ObligationSettings::default()
+        },
+    )
+    .expect("save");
+    let alerts = service::obligations::obligation_alerts(&db, date(2027, 3, 16)).expect("alerts");
+    let kinds: Vec<_> = alerts.iter().map(|d| (d.kind, d.date)).collect();
+    assert_eq!(kinds, [(DeadlineKind::FlatTaxAdvance, date(2027, 3, 22))]);
+}
+
+#[test]
+fn nothing_is_due_before_the_business_starts() {
+    let settings = ObligationSettings {
+        started_on: Some(date(2027, 7, 1)),
+        ..main_activity()
+    };
+    let list = upcoming(&settings, date(2027, 4, 20), 60);
+    assert!(list.is_empty(), "{list:?}");
+    let e = run(&settings, 0, 2027);
+    assert_eq!(e.active_months, 6);
+}

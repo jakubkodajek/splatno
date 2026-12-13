@@ -162,10 +162,73 @@ pub fn vat_amount(base: Amount, rate_percent: Decimal) -> Option<Amount> {
     Amount::from_decimal_rounded(exact)
 }
 
+/// One crown in minor units.
+const MINOR_PER_WHOLE: i64 = 100;
+/// One hundred crowns in minor units.
+const MINOR_PER_HUNDRED: i64 = 100 * MINOR_PER_WHOLE;
+
+/// `value` (crowns) rounded up to whole crowns (towards positive infinity).
+///
+/// Social and health insurance and their advances are rounded up to whole
+/// crowns: § 14 odst. 8 and § 15 of act 589/1992 Sb. (social), § 8 and § 15
+/// of act 592/1992 Sb. (health), and the income tax by § 146 odst. 1 of act
+/// 280/2009 Sb. [no source fetched; the published minimum advances match
+/// rounding up]. Returns `None` if it does not fit.
+pub fn round_up_to_whole(value: Decimal) -> Option<Amount> {
+    let whole = value.ceil();
+    Amount::from_decimal_exact(whole)
+}
+
+/// `value` (crowns) rounded up to whole hundreds of crowns.
+///
+/// Income-tax advances are rounded up to whole hundreds (Finanční správa,
+/// "Podnikatel (OSVČ)",
+/// <https://financnisprava.gov.cz/cs/dane/dane/dan-z-prijmu/fyzicke-osoby/podnikatel-osvc>).
+pub fn round_up_to_hundreds(value: Decimal) -> Option<Amount> {
+    let hundreds = value.checked_div(Decimal::ONE_HUNDRED)?.ceil();
+    Amount::from_decimal_exact(hundreds.checked_mul(Decimal::ONE_HUNDRED)?)
+}
+
+/// `amount` rounded down to whole hundreds of crowns (towards zero for
+/// positive amounts, towards negative infinity otherwise).
+///
+/// The income-tax base is rounded down to whole hundreds of crowns (§ 16 of
+/// act 586/1992 Sb.) [no source fetched; the usual worked examples match].
+pub fn round_down_to_hundreds(amount: Amount) -> Amount {
+    Amount(amount.0.div_euclid(MINOR_PER_HUNDRED) * MINOR_PER_HUNDRED)
+}
+
+/// `amount × percent / 100`, exact (not rounded), for the obligation rules
+/// that round with their own rule afterwards.
+pub fn percent_of(amount: Amount, percent: Decimal) -> Option<Decimal> {
+    amount
+        .to_decimal()
+        .checked_mul(percent)?
+        .checked_div(Decimal::ONE_HUNDRED)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rust_decimal_macros::dec;
+
+    #[test]
+    fn obligation_rounding_helpers() {
+        assert_eq!(round_up_to_whole(dec!(41847.03)), Some(Amount(4_184_800)));
+        assert_eq!(round_up_to_whole(dec!(77088)), Some(Amount(7_708_800)));
+        assert_eq!(round_up_to_whole(dec!(0)), Some(Amount(0)));
+        assert_eq!(round_up_to_hundreds(dec!(16464)), Some(Amount(1_650_000)));
+        assert_eq!(round_up_to_hundreds(dec!(16400)), Some(Amount(1_640_000)));
+        assert_eq!(
+            round_down_to_hundreds(Amount(48_009_999)),
+            Amount(48_000_000)
+        );
+        assert_eq!(round_down_to_hundreds(Amount(0)), Amount(0));
+        assert_eq!(
+            percent_of(Amount(48_000_000), dec!(15)),
+            Some(dec!(72000.00))
+        );
+    }
 
     #[test]
     fn rounds_half_away_from_zero() {

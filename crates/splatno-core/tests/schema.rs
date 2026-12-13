@@ -227,3 +227,75 @@ fn duplicate_number_is_a_coded_error() {
         .expect_err("number taken");
     assert_eq!(err.code(), "invoice_number_taken");
 }
+
+/// The database itself refuses obligation settings the domain would refuse,
+/// and allows only one row.
+#[test]
+fn obligation_settings_checks() {
+    let db = Database::open_in_memory().expect("open");
+    let conn = db.conn();
+    let insert = |columns: &str, values: &str| {
+        conn.execute(
+            &format!(
+                "INSERT INTO obligation_settings (id, updated_at{columns})
+                 VALUES (1, '2027-01-01T00:00:00Z'{values})"
+            ),
+            [],
+        )
+    };
+    for (columns, values) in [
+        (", activity", ", 'part_time'"),
+        (", tax_regime", ", 'flat'"),
+        (", flat_tax_band", ", 0"),
+        (", flat_tax_band", ", 4"),
+        (", health_minimum", ", 2"),
+        (", student", ", -1"),
+        (", reduced_start", ", 3"),
+        (", started_on", ", '1989-12-31'"),
+        (", started_on", ", '2101-01-01'"),
+        (", started_on", ", '1. 1. 2027'"),
+        (", social_advance_minor", ", -1"),
+        (", health_advance_minor", ", 1000000001"),
+        (", last_tax_minor", ", -100"),
+        (", activity", ", NULL"),
+    ] {
+        let result = insert(columns, values);
+        assert!(result.is_err(), "{columns} = {values} must be refused");
+    }
+    insert(
+        ", started_on, social_advance_minor, last_tax_minor",
+        ", '2027-03-01', 528100, 1000000000",
+    )
+    .expect("valid row");
+    let second = conn.execute(
+        "INSERT INTO obligation_settings (id, updated_at) VALUES (2, 'x')",
+        [],
+    );
+    assert!(second.is_err(), "only one row");
+    let stored = db::obligation_settings::get(conn).expect("read");
+    assert_eq!(stored.social_advance.map(|a| a.minor()), Some(528_100));
+    assert_eq!(stored.flat_tax_band, 1);
+    assert!(stored.health_minimum);
+}
+
+/// A file at version 4 (before the obligations watchdog) gains the
+/// `obligation_settings` table, and reading it gives the defaults.
+#[test]
+fn version_4_file_migrates_to_obligation_settings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("splatno.db");
+    {
+        let conn = rusqlite::Connection::open(&path).expect("raw");
+        for migration in db::migrations::MIGRATIONS.iter().filter(|m| m.version <= 4) {
+            conn.execute_batch(migration.sql).expect("old migration");
+        }
+        conn.pragma_update(None, "user_version", 4)
+            .expect("version");
+    }
+    let db = Database::open(&path).expect("migrate");
+    assert_eq!(db.schema_version().expect("version"), LATEST_VERSION);
+    assert_eq!(
+        service::settings::obligation_settings(&db).expect("read"),
+        splatno_core::domain::obligations::ObligationSettings::default()
+    );
+}
