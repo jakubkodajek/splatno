@@ -251,6 +251,8 @@ fn obligation_settings_checks() {
         (", health_minimum", ", 2"),
         (", student", ", -1"),
         (", reduced_start", ", 3"),
+        // The reduced start needs a start date.
+        (", reduced_start", ", 1"),
         (", started_on", ", '1989-12-31'"),
         (", started_on", ", '2101-01-01'"),
         (", started_on", ", '1. 1. 2027'"),

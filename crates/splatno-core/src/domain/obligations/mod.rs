@@ -120,6 +120,12 @@ impl ObligationSettings {
         {
             issues.push(Issue::new(IssueCode::OutOfRange, "started_on"));
         }
+        // The reduced start runs from the start year, so it needs the start
+        // date; reported on the empty field. Mirrored by a CHECK in
+        // `0005_obligation_settings.sql`.
+        if self.reduced_start && self.started_on.is_none() {
+            issues.push(Issue::new(IssueCode::Required, "started_on"));
+        }
         for (amount, field) in [
             (self.social_advance, "social_advance"),
             (self.health_advance, "health_advance"),
@@ -159,6 +165,23 @@ mod tests {
             fields,
             ["flat_tax_band", "started_on", "social_advance", "last_tax"]
         );
+    }
+
+    #[test]
+    fn reduced_start_needs_a_start_date() {
+        let settings = ObligationSettings {
+            reduced_start: true,
+            ..ObligationSettings::default()
+        };
+        assert_eq!(
+            settings.validate(),
+            [Issue::new(IssueCode::Required, "started_on")]
+        );
+        let with_start = ObligationSettings {
+            started_on: NaiveDate::from_ymd_opt(2027, 1, 1),
+            ..settings
+        };
+        assert!(with_start.validate().is_empty());
     }
 
     #[test]

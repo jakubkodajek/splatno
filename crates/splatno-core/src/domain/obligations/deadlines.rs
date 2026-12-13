@@ -139,17 +139,33 @@ pub fn for_year(settings: &ObligationSettings, year: i32) -> Vec<Deadline> {
     out
 }
 
+/// Monthly social and health advances of `year`.
+///
+/// The amount shown is the saved advance, but never less than the legal
+/// minimum of that month: a saved advance is typically the one set by the
+/// last overview and stays valid only while it is at least the current
+/// minimum, which rises every January (and, in 2026, changed in July):
+///
+/// - Social, main activity: at least the month's minimum advance, or the
+///   reduced one in the start year and the two following ones (CSSZ-Z).
+/// - Social, secondary activity: no advances unless a non-zero advance is
+///   saved (it pays advances only after a year above the decisive amount,
+///   CSSZ-K); a saved one is at least the year's secondary minimum advance
+///   (CSSZ-Z). A saved 0 means no advances.
+/// - Health, with the minimum base: at least the year's minimum advance
+///   (VZP-M). Without the minimum base there are no advances (VZP-N).
 fn standard_monthly(settings: &ObligationSettings, year: i32, out: &mut Vec<Deadline>) {
     let params = params_for(year).params;
     let reduced = reduced_start_applies(settings, year);
     for month in 1..=12 {
-        let social_amount = match (settings.social_advance, settings.activity) {
-            (Some(advance), _) => Some(advance),
-            (None, Activity::Main) if reduced => Some(params.social_min_reduced_advance),
-            (None, Activity::Main) => Some(params.social_min_main_in(month).advance),
-            // A secondary activity pays advances only after a year above the
-            // decisive amount; without a known advance there is nothing due.
-            (None, Activity::Secondary) => None,
+        let saved = settings.social_advance.unwrap_or(Amount::ZERO);
+        let social_amount = match settings.activity {
+            Activity::Main if reduced => Some(saved.max(params.social_min_reduced_advance)),
+            Activity::Main => Some(saved.max(params.social_min_main_in(month).advance)),
+            Activity::Secondary if saved > Amount::ZERO => {
+                Some(saved.max(params.social_min_secondary_advance))
+            }
+            Activity::Secondary => None,
         };
         if let (Some(amount), Some(statutory)) = (social_amount, last_day_of_month(year, month)) {
             out.push(Deadline {
@@ -162,7 +178,10 @@ fn standard_monthly(settings: &ObligationSettings, year: i32, out: &mut Vec<Dead
         }
         // No minimum, no advances (VZP-N).
         if settings.health_minimum {
-            let amount = settings.health_advance.unwrap_or(params.health_min_advance);
+            let amount = settings
+                .health_advance
+                .unwrap_or(Amount::ZERO)
+                .max(params.health_min_advance);
             if let Some(statutory) = first_of_next_month(year, month).and_then(|d| d.with_day(8)) {
                 out.push(shifted(
                     DeadlineKind::HealthAdvance,
@@ -220,7 +239,11 @@ fn standard_yearly(settings: &ObligationSettings, year: i32, out: &mut Vec<Deadl
     }
 }
 
-/// True when the deadline concerns a time before the business started.
+/// True when the deadline concerns a time before the business started, or
+/// falls (by its statutory date) before the start. The second covers yearly
+/// deadlines of the start year, such as income-tax advances due before the
+/// start, and the 10 January flat-tax entry (entering the flat tax at the
+/// start of a business has its own deadline).
 fn before_start(settings: &ObligationSettings, deadline: &Deadline) -> bool {
     let Some(start) = settings.started_on else {
         return false;
@@ -230,11 +253,7 @@ fn before_start(settings: &ObligationSettings, deadline: &Deadline) -> bool {
         None => ymd(deadline.period.year, 12, 31),
     };
     let ended_before = period_end.is_some_and(|end| end < start);
-    // Entering the flat tax at the start of a business has its own
-    // deadline; the 10 January one only matters from the next year.
-    let registration_before =
-        deadline.kind == DeadlineKind::FlatTaxRegistration && deadline.statutory_date < start;
-    ended_before || registration_before
+    ended_before || deadline.statutory_date < start
 }
 
 fn shifted(

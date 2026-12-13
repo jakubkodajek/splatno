@@ -385,3 +385,148 @@ fn nothing_is_due_before_the_business_starts() {
     let e = run(&settings, 0, 2027);
     assert_eq!(e.active_months, 6);
 }
+
+/// A saved advance below a later year's minimum is shown as that minimum:
+/// on 2027-01-25 advances saved in 2026 (5 005 / 3 306) are too low.
+#[test]
+fn saved_advances_below_the_new_minimum_show_the_minimum() {
+    let settings = ObligationSettings {
+        social_advance: Some(czk(5_005)),
+        health_advance: Some(czk(3_306)),
+        ..main_activity()
+    };
+    let list = upcoming(&settings, date(2027, 1, 25), 20);
+    let social = find(&list, DeadlineKind::SocialAdvance).expect("social");
+    assert_eq!(social.date, date(2027, 1, 31));
+    assert_eq!(social.amount, Some(czk(5_281)));
+    let health = find(&list, DeadlineKind::HealthAdvance).expect("health");
+    assert_eq!(health.date, date(2027, 2, 8));
+    assert_eq!(health.amount, Some(czk(3_488)));
+}
+
+#[test]
+fn saved_advances_above_the_minimum_are_kept() {
+    let settings = ObligationSettings {
+        social_advance: Some(czk(7_000)),
+        health_advance: Some(czk(4_000)),
+        ..main_activity()
+    };
+    let list = upcoming(&settings, date(2027, 1, 25), 20);
+    let social = find(&list, DeadlineKind::SocialAdvance).expect("social");
+    assert_eq!(social.amount, Some(czk(7_000)));
+    let health = find(&list, DeadlineKind::HealthAdvance).expect("health");
+    assert_eq!(health.amount, Some(czk(4_000)));
+}
+
+#[test]
+fn saved_advance_below_the_reduced_minimum_shows_the_reduced_minimum() {
+    let settings = ObligationSettings {
+        started_on: Some(date(2026, 1, 1)),
+        reduced_start: true,
+        social_advance: Some(czk(3_575)),
+        ..main_activity()
+    };
+    let list = upcoming(&settings, date(2027, 1, 25), 10);
+    let social = find(&list, DeadlineKind::SocialAdvance).expect("social");
+    assert_eq!(social.amount, Some(czk(3_772)));
+}
+
+#[test]
+fn secondary_saved_advance_is_at_least_the_secondary_minimum() {
+    let settings = ObligationSettings {
+        social_advance: Some(czk(1_574)),
+        ..secondary()
+    };
+    let list = upcoming(&settings, date(2027, 1, 25), 10);
+    let social = find(&list, DeadlineKind::SocialAdvance).expect("social");
+    assert_eq!(social.amount, Some(czk(1_660)));
+    // A saved zero means no social advances at all.
+    let zero = ObligationSettings {
+        social_advance: Some(Amount::ZERO),
+        ..secondary()
+    };
+    let list = upcoming(&zero, date(2027, 1, 1), 365);
+    assert!(
+        find(&list, DeadlineKind::SocialAdvance).is_none(),
+        "{list:?}"
+    );
+}
+
+#[test]
+fn no_insurance_before_the_business_year() {
+    for settings in [
+        ObligationSettings {
+            started_on: Some(date(2028, 3, 1)),
+            ..main_activity()
+        },
+        ObligationSettings {
+            started_on: Some(date(2028, 3, 1)),
+            ..secondary()
+        },
+    ] {
+        let e = run(&settings, 0, 2027);
+        assert_eq!(e.active_months, 0);
+        assert_eq!(e.social.insurance, Amount::ZERO);
+        assert_eq!(e.social.next_advance, Amount::ZERO);
+        assert!(!e.social.below_decisive_amount);
+        assert_eq!(e.health.insurance, Amount::ZERO);
+        assert_eq!(e.health.next_advance, Amount::ZERO);
+        assert_eq!(e.trackers.decisive_amount, Amount::ZERO);
+        assert_eq!(e.total, Amount::ZERO);
+        let comparison = e.flat_tax_comparison.expect("comparison");
+        assert!(
+            comparison
+                .options
+                .iter()
+                .all(|o| o.yearly.is_none_or(|y| y == Amount::ZERO))
+        );
+    }
+}
+
+#[test]
+fn income_tax_advances_before_the_start_are_not_due() {
+    let settings = ObligationSettings {
+        started_on: Some(date(2027, 7, 1)),
+        last_tax: Some(czk(41_160)),
+        ..main_activity()
+    };
+    let list = upcoming(&settings, date(2027, 1, 1), 365);
+    let advances: Vec<_> = list
+        .iter()
+        .filter(|d| d.kind == DeadlineKind::IncomeTaxAdvance)
+        .map(|d| d.date)
+        .collect();
+    assert_eq!(advances, [date(2027, 12, 15)]);
+    assert!(list.iter().all(|d| d.statutory_date >= date(2027, 7, 1)));
+}
+
+#[test]
+fn next_params_estimated_flags_a_borrowed_next_year() {
+    assert!(!run(&main_activity(), 0, 2026).next_params_estimated);
+    // 2028 is not in the table: the next advance uses 2027 minimums.
+    let e = run(&main_activity(), 0, 2027);
+    assert!(e.next_params_estimated);
+    let json = serde_json::to_value(&e).expect("json");
+    assert_eq!(json["next_params_estimated"], true);
+}
+
+#[test]
+fn reduced_start_without_start_date_is_refused() {
+    let (mut db, _) = ready_db();
+    let err = service::settings::save_obligation_settings(
+        &mut db,
+        Actor::Gui,
+        ObligationSettings {
+            reduced_start: true,
+            ..ObligationSettings::default()
+        },
+    )
+    .expect_err("invalid");
+    assert_eq!(err.code(), "validation_failed");
+    let issues: Vec<_> = err
+        .issues()
+        .iter()
+        .map(|i| (i.code.as_str(), i.field))
+        .collect();
+    assert_eq!(issues, [("required", "started_on")]);
+}

@@ -60,6 +60,11 @@ pub struct YearEstimate {
     /// `total / income` in percent with one decimal; 0 when income is 0.
     pub set_aside_share: Decimal,
     pub trackers: Trackers,
+    /// True when the next year's parameters (behind `social.next_advance`
+    /// and `health.next_advance`) are not in the table and were borrowed
+    /// from the nearest known year, so the next advances rest on this
+    /// year's minimums.
+    pub next_params_estimated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -188,6 +193,11 @@ pub fn reduced_start_applies(settings: &ObligationSettings, year: i32) -> bool {
 
 /// Estimates the year. `income` is the money received in `year`; `params`
 /// are that year's parameters (possibly borrowed from another year).
+///
+/// A year before the business starts (`active_months == 0`) has no social
+/// or health insurance, no next advances and a decisive amount of 0; the
+/// flat tax for it is 0 (0 months). Income tax is still computed from the
+/// income, which normally is 0 then.
 pub fn estimate(
     settings: &ObligationSettings,
     expense_rate: ExpenseRate,
@@ -200,9 +210,14 @@ pub fn estimate(
     let expense_cap = params.expense_cap(expense_rate);
     let expenses = money(percent_of(income, expense_percent(expense_rate)))?.min(expense_cap);
     let tax_base = (income - expenses).max(Amount::ZERO);
-    let decisive_amount = (params.decisive_amount
-        - times(params.decisive_monthly_reduction, MONTHS - months))
-    .max(Amount::ZERO);
+    // A year before the business starts has no decisive amount, and below
+    // no insurance at all (nothing derived from the minimum floors).
+    let decisive_amount = if months == 0 {
+        Amount::ZERO
+    } else {
+        (params.decisive_amount - times(params.decisive_monthly_reduction, MONTHS - months))
+            .max(Amount::ZERO)
+    };
     let trackers = Trackers {
         higher_rate_threshold: params.higher_rate_threshold,
         expense_cap_income: money(
@@ -233,6 +248,7 @@ pub fn estimate(
         total: Amount::ZERO,
         set_aside_share: Decimal::ZERO,
         trackers,
+        next_params_estimated: params_for(year.saturating_add(1)).estimated,
     };
 
     match settings.tax_regime {
@@ -255,8 +271,17 @@ pub fn estimate(
         }
         TaxRegime::Standard => {
             result.income_tax = income_tax(settings, tax_base, params)?;
-            result.social = social(settings, tax_base, year, months, decisive_amount, params)?;
-            result.health = health(settings, tax_base, months, year, params)?;
+            if months > 0 {
+                result.social = social(settings, tax_base, year, months, decisive_amount, params)?;
+                result.health = health(settings, tax_base, months, year, params)?;
+            } else {
+                // Not in business in `year`: no insurance, no advances, no
+                // next advance.
+                result.social.decisive_amount = match settings.activity {
+                    Activity::Main => None,
+                    Activity::Secondary => Some(Amount::ZERO),
+                };
+            }
             result.flat_tax_comparison = Some(FlatTaxComparison {
                 options: (1u8..=3)
                     .zip(limits)

@@ -2,7 +2,8 @@
 -- tax). Exactly one row (id = 1), created on first save; until then core
 -- uses the defaults of `ObligationSettings`.
 --
--- Version 6, not 5: 0005 is taken by the open tags branch.
+-- Version 5. The open tags branch also adds a 0005 migration; whichever of
+-- the two merges second must be renumbered before it reaches main.
 --
 -- Amounts are minor units (haléře), at most 10 000 000 CZK. started_on is an
 -- ISO-8601 date between 1990-01-01 and 2100-12-31.
@@ -29,5 +30,7 @@ CREATE TABLE obligation_settings (
     last_tax_minor       INTEGER
                          CHECK (last_tax_minor IS NULL
                                 OR last_tax_minor BETWEEN 0 AND 1000000000),
-    updated_at           TEXT    NOT NULL
+    updated_at           TEXT    NOT NULL,
+    -- The reduced start runs from the start year, so it needs started_on.
+    CHECK (reduced_start = 0 OR started_on IS NOT NULL)
 ) STRICT;
