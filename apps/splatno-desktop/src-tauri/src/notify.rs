@@ -1,4 +1,5 @@
-//! The start-up notification about invoices to act on.
+//! The start-up notifications about invoices to act on and about tax and
+//! insurance deadlines in the next days.
 //!
 //! It fires from Rust before (or without) the window being looked at, so its
 //! short Czech text lives here rather than in the frontend catalog
@@ -6,6 +7,8 @@
 
 use splatno_core::db::overview::OverdueInvoice;
 use splatno_core::domain::language::Language;
+use splatno_core::domain::obligations::deadlines::{Deadline, DeadlineKind};
+use splatno_core::money::Currency;
 use splatno_core::output::format;
 use splatno_core::service::overview::PaymentAlerts;
 use tauri::AppHandle;
@@ -21,6 +24,73 @@ pub fn payment_alerts(app: &AppHandle, alerts: &PaymentAlerts) {
     if let Err(error) = app.notification().builder().title(title).body(body).show() {
         eprintln!("splatno: notification not shown: {error}");
     }
+}
+
+/// Shows one system notification when a tax or insurance deadline falls in
+/// the next days (`service::obligations::ALERT_HORIZON_DAYS`); nothing
+/// otherwise.
+pub fn obligation_alerts(app: &AppHandle, deadlines: &[Deadline]) {
+    let Some((title, body)) = obligation_text(deadlines) else {
+        return;
+    };
+    if let Err(error) = app.notification().builder().title(title).body(body).show() {
+        eprintln!("splatno: notification not shown: {error}");
+    }
+}
+
+/// Short Czech name of a deadline. The same words as `obligations.kind` in
+/// the frontend catalog (`src/lib/i18n/cs.ts`), so the notification and the
+/// Hlídač screen name a deadline identically; change both together.
+fn kind_name(kind: DeadlineKind) -> &'static str {
+    match kind {
+        DeadlineKind::SocialAdvance => "Záloha na sociální pojištění",
+        DeadlineKind::HealthAdvance => "Záloha na zdravotní pojištění",
+        DeadlineKind::TaxReturn => "Daňové přiznání a úhrada daně",
+        DeadlineKind::TaxReturnElectronic => "Elektronické daňové přiznání a úhrada daně",
+        DeadlineKind::SocialOverview => "Přehled pro ČSSZ",
+        DeadlineKind::HealthOverview => "Přehled pro zdravotní pojišťovnu",
+        DeadlineKind::IncomeTaxAdvance => "Záloha na daň z příjmů",
+        DeadlineKind::FlatTaxAdvance => "Paušální daň",
+        DeadlineKind::FlatTaxRegistration => "Vstup do paušální daně nebo změna pásma",
+    }
+}
+
+/// How many deadlines a notification lists by name.
+const LISTED: usize = 3;
+
+/// "a 1 další", "a 3 další", "a 5 dalších": the Czech plural of the
+/// adjective after a number (1, 2 to 4, 5 and more).
+fn more_line(n: usize) -> String {
+    let word = if n <= 4 { "další" } else { "dalších" };
+    format!("a {n} {word}")
+}
+
+fn obligation_text(deadlines: &[Deadline]) -> Option<(String, String)> {
+    if deadlines.is_empty() {
+        return None;
+    }
+    let line = |d: &Deadline| {
+        let period = match d.period.month {
+            Some(month) => format!("{month}/{}", d.period.year),
+            None => d.period.year.to_string(),
+        };
+        let amount = d
+            .amount
+            .map(|a| format!(", {}", format::money(a, Currency::Czk, Language::Czech)))
+            .unwrap_or_default();
+        format!(
+            "{}: {} za {period}{amount}",
+            format::date(d.date, Language::Czech),
+            kind_name(d.kind)
+        )
+    };
+    let title = format!("Odvody a daně v příštích dnech: {}", deadlines.len());
+    let mut lines: Vec<String> = deadlines.iter().take(LISTED).map(line).collect();
+    let rest = deadlines.len().saturating_sub(LISTED);
+    if rest > 0 {
+        lines.push(more_line(rest));
+    }
+    Some((title, lines.join("\n")))
 }
 
 fn text(alerts: &PaymentAlerts) -> Option<(String, String)> {
@@ -53,6 +123,7 @@ fn text(alerts: &PaymentAlerts) -> Option<(String, String)> {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+    use splatno_core::domain::obligations::deadlines::Period;
     use splatno_core::money::{Amount, Currency};
     use uuid::Uuid;
 
@@ -90,5 +161,75 @@ mod tests {
         assert_eq!(title, "Po splatnosti: 1, splatné brzy: 1");
         assert!(body.contains("20260003 Odběratel s.r.o."), "{body}");
         assert!(body.contains("20260004"), "{body}");
+    }
+
+    #[test]
+    fn no_deadline_means_no_obligation_notification() {
+        assert!(obligation_text(&[]).is_none());
+    }
+
+    #[test]
+    fn obligation_deadlines_are_counted_and_listed() {
+        let day = |d| NaiveDate::from_ymd_opt(2027, 1, d).unwrap_or_default();
+        let deadlines = [Deadline {
+            kind: DeadlineKind::HealthAdvance,
+            date: day(8),
+            statutory_date: day(8),
+            period: Period {
+                year: 2026,
+                month: Some(12),
+            },
+            amount: Some(Amount::from_minor(330_600)),
+        }];
+        let (title, body) = obligation_text(&deadlines).unwrap_or_default();
+        assert_eq!(title, "Odvody a daně v příštích dnech: 1");
+        assert!(
+            body.contains("Záloha na zdravotní pojištění za 12/2026"),
+            "{body}"
+        );
+        assert!(body.contains("Kč"), "{body}");
+        assert!(!body.contains("další"), "{body}");
+    }
+
+    fn deadlines(n: u32) -> Vec<Deadline> {
+        (1..=n)
+            .map(|d| {
+                let day = NaiveDate::from_ymd_opt(2027, 1, d).unwrap_or_default();
+                Deadline {
+                    kind: DeadlineKind::SocialAdvance,
+                    date: day,
+                    statutory_date: day,
+                    period: Period {
+                        year: 2026,
+                        month: Some(12),
+                    },
+                    amount: None,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deadlines_beyond_the_listed_ones_are_counted_in_czech() {
+        let last_line = |n| {
+            let (_, body) = obligation_text(&deadlines(n)).unwrap_or_default();
+            body.lines().last().unwrap_or_default().to_owned()
+        };
+        assert!(!last_line(3).starts_with("a "));
+        assert_eq!(last_line(4), "a 1 další");
+        assert_eq!(last_line(5), "a 2 další");
+        assert_eq!(last_line(7), "a 4 další");
+        assert_eq!(last_line(8), "a 5 dalších");
+        let (_, body) = obligation_text(&deadlines(8)).unwrap_or_default();
+        assert_eq!(body.lines().count(), 4);
+    }
+
+    #[test]
+    fn deadline_names_match_the_frontend_catalog() {
+        let catalog = include_str!("../../src/lib/i18n/cs.ts");
+        for kind in DeadlineKind::ALL.iter() {
+            let entry = format!("{}: \"{}\",", kind.as_str(), kind_name(*kind));
+            assert!(catalog.contains(&entry), "cs.ts lacks `{entry}`");
+        }
     }
 }

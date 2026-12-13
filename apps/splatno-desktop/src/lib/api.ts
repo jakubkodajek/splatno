@@ -12,6 +12,7 @@ import type {
   Dashboard,
   EmailText,
   PaymentAlerts,
+  Deadline,
   DraftForm,
   Invoice,
   InvoiceDetail,
@@ -20,6 +21,9 @@ import type {
   LineForm,
   ListFilter,
   NewBankAccount,
+  ObligationSettings,
+  ObligationSettingsForm,
+  ObligationsReport,
   PendingAction,
   Profile,
   Settings,
@@ -83,4 +87,12 @@ export const api = {
   saveProfile: (profile: Profile) => call<Profile>("save_profile", { profile }),
   addBankAccount: (account: NewBankAccount) => call<number>("add_bank_account", { account }),
   setVatMode: (change: VatModeChange) => call<void>("set_vat_mode", { change }),
+  obligationSettings: () => call<ObligationSettings>("obligation_settings"),
+  saveObligationSettings: (form: ObligationSettingsForm) =>
+    call<ObligationSettings>("save_obligation_settings", { form }),
+
+  /** The watchdog report; `null` means the current year. */
+  obligations: (year: number | null) => call<ObligationsReport>("obligations", { year }),
+  /** Deadlines in the next few days, the ones the screen highlights. */
+  obligationAlerts: () => call<Deadline[]>("obligation_alerts"),
 };

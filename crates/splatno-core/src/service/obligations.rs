@@ -8,10 +8,10 @@ use serde::Serialize;
 
 use crate::db::overview as q;
 use crate::db::{self, Database};
-use crate::domain::obligations::ObligationSettings;
 use crate::domain::obligations::calc::{self, YearEstimate};
-use crate::domain::obligations::deadlines::{self, Deadline};
+use crate::domain::obligations::deadlines::{self, Deadline, DeadlineKind};
 use crate::domain::obligations::params::params_for;
+use crate::domain::obligations::{ObligationSettings, TaxRegime};
 use crate::domain::profile::ExpenseRate;
 use crate::error::{Error, Issue, IssueCode, Result};
 use crate::money::{Amount, Currency};
@@ -42,6 +42,17 @@ pub struct ObligationsReport {
     pub estimate: YearEstimate,
     /// Deadlines from `today` to `today + REPORT_HORIZON_DAYS`.
     pub deadlines: Vec<Deadline>,
+    /// The entries of `deadlines` due within `alert_days`, for highlighting.
+    /// Unlike [`obligation_alerts`] it does not depend on saved settings or
+    /// the tax regime: the screen marks every listed deadline that is near.
+    pub due_soon: Vec<Deadline>,
+    /// False until the user saved obligation settings; the figures then
+    /// rest on the defaults (main activity, standard regime).
+    pub settings_saved: bool,
+    /// `REPORT_HORIZON_DAYS`, for the screen's wording.
+    pub horizon_days: u32,
+    /// `ALERT_HORIZON_DAYS`, for the screen's wording.
+    pub alert_days: u32,
     pub vat: VatTracker,
 }
 
@@ -62,7 +73,9 @@ pub fn obligations(db: &mut Database, today: NaiveDate, year: i32) -> Result<Obl
     };
     let lookup = params_for(year);
     db.read(|tx| {
-        let settings = db::obligation_settings::get(tx)?;
+        let stored = db::obligation_settings::stored(tx)?;
+        let settings_saved = stored.is_some();
+        let settings = stored.unwrap_or_default();
         let expense_rate = db::profile::get(tx)?
             .map(|profile| profile.expense_rate)
             .unwrap_or_default();
@@ -75,10 +88,23 @@ pub fn obligations(db: &mut Database, today: NaiveDate, year: i32) -> Result<Obl
             annual_limit: VAT_ANNUAL_LIMIT,
             immediate_limit: VAT_IMMEDIATE_LIMIT,
         };
+        let listed = deadlines::upcoming(&settings, today, REPORT_HORIZON_DAYS);
+        let soon_until = today
+            .checked_add_days(chrono::Days::new(u64::from(ALERT_HORIZON_DAYS)))
+            .unwrap_or(today);
+        let due_soon = listed
+            .iter()
+            .copied()
+            .filter(|d| d.date <= soon_until)
+            .collect();
         Ok(ObligationsReport {
             today,
             year,
-            deadlines: deadlines::upcoming(&settings, today, REPORT_HORIZON_DAYS),
+            deadlines: listed,
+            due_soon,
+            settings_saved,
+            horizon_days: REPORT_HORIZON_DAYS,
+            alert_days: ALERT_HORIZON_DAYS,
             settings,
             expense_rate,
             params_year: lookup.params.year,
@@ -92,7 +118,19 @@ pub fn obligations(db: &mut Database, today: NaiveDate, year: i32) -> Result<Obl
 
 /// Deadlines due from `today` to `today + ALERT_HORIZON_DAYS`, for the
 /// start-up notification and `splatno run-due`.
+///
+/// Empty until obligation settings have been saved: the defaults (main
+/// activity with the health minimum) would remind a user who may owe no
+/// advances at all. The flat-tax registration deadline is the last day to
+/// enter or change the flat-tax regime; it stays in the report for
+/// everyone but alerts only those already in the regime.
 pub fn obligation_alerts(db: &Database, today: NaiveDate) -> Result<Vec<Deadline>> {
-    let settings = db::obligation_settings::get(db.conn())?;
-    Ok(deadlines::upcoming(&settings, today, ALERT_HORIZON_DAYS))
+    let Some(settings) = db::obligation_settings::stored(db.conn())? else {
+        return Ok(Vec::new());
+    };
+    let flat_tax = settings.tax_regime == TaxRegime::FlatTax;
+    Ok(deadlines::upcoming(&settings, today, ALERT_HORIZON_DAYS)
+        .into_iter()
+        .filter(|d| flat_tax || d.kind != DeadlineKind::FlatTaxRegistration)
+        .collect())
 }

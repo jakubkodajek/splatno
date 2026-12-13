@@ -35,6 +35,10 @@ const COMMANDS: &[&str] = &[
     "save_profile",
     "add_bank_account",
     "set_vat_mode",
+    "obligations",
+    "obligation_alerts",
+    "obligation_settings",
+    "save_obligation_settings",
 ];
 
 fn main() {

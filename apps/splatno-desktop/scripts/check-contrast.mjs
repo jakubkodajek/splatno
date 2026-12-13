@@ -49,6 +49,12 @@ const pairs = [
   ["warning", "surface", TEXT],
   ["warning", "warning-subtle", TEXT],
   ["warning", "bg", TEXT],
+  // Hlídač: highlighted deadline rows and the estimate cards.
+  ["text", "warning-subtle", TEXT],
+  ["text-muted", "warning-subtle", TEXT],
+  ["positive", "surface-subtle", TEXT],
+  ["negative", "surface-subtle", TEXT],
+  ["warning", "surface-subtle", TEXT],
   ["border-strong", "surface", NON_TEXT],
   ["accent", "surface", NON_TEXT],
 ];

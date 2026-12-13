@@ -7,22 +7,30 @@
 //! cargo run -p splatno-desktop --example demo_db -- /tmp/demo.db
 //! cargo run -p splatno-desktop --example record_fixtures -- /tmp/demo.db fixtures.json
 //! ```
+//!
+//! An optional third argument (`YYYY-MM-DD`) records as of that day, to
+//! match a demo database seeded with the same date.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use chrono::Datelike;
 use serde_json::{Value, json};
 use splatno_core::Database;
 use splatno_core::db::invoices::{InvoiceFilter, MAX_PAGE_SIZE};
-use splatno_core::service::{documents, overview, queries};
+use splatno_core::service::{documents, obligations, overview, queries, settings};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let db_path = PathBuf::from(args.next().ok_or("usage: record_fixtures DB OUT.json")?);
     let out = PathBuf::from(args.next().ok_or("usage: record_fixtures DB OUT.json")?);
-    let today = chrono::Local::now().date_naive();
+    let today = match args.next() {
+        Some(day) => chrono::NaiveDate::from_str(&day.to_string_lossy())?,
+        None => chrono::Local::now().date_naive(),
+    };
     let mut db = Database::open(&db_path)?;
 
     let mut f: BTreeMap<String, Value> = BTreeMap::new();
@@ -87,6 +95,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "get_settings".into(),
         serde_json::to_value(queries::settings(&mut db)?)?,
     );
+
+    f.insert(
+        "obligation_settings".into(),
+        serde_json::to_value(settings::obligation_settings(&db)?)?,
+    );
+    // The watchdog screen asks for the current year first (no argument),
+    // then for a year picked by the switch.
+    f.insert(
+        "obligations".into(),
+        serde_json::to_value(obligations::obligations(&mut db, today, today.year())?)?,
+    );
+    f.insert(
+        "obligation_alerts".into(),
+        serde_json::to_value(obligations::obligation_alerts(&db, today)?)?,
+    );
+    for year in [today.year(), today.year() - 1] {
+        f.insert(
+            format!("obligations:{year}"),
+            serde_json::to_value(obligations::obligations(&mut db, today, year)?)?,
+        );
+    }
 
     std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
     eprintln!("{} fixtures written to {}", f.len(), out.display());

@@ -22,7 +22,8 @@ await page.addInitScript((fx) => {
     unregisterCallback: () => {},
     convertFileSrc: (p) => p,
     invoke: async (cmd, args = {}) => {
-      const key = args.id !== undefined ? `${cmd}:${args.id}` : cmd;
+      const arg = args.id ?? args.year;
+      const key = arg !== undefined && arg !== null ? `${cmd}:${arg}` : cmd;
       if (key in fx) return structuredClone(fx[key]);
       if (cmd in fx) return structuredClone(fx[cmd]);
       if (cmd === "preview_totals") return null;

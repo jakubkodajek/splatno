@@ -2,20 +2,23 @@
   import ErrorBox from "../components/ErrorBox.svelte";
   import ThemeSwitch from "../components/ThemeSwitch.svelte";
   import { api } from "../lib/api";
-  import { date, localToday } from "../lib/format";
-  import { i18n } from "../lib/i18n/index.svelte";
+  import { date, localToday, minorToInput } from "../lib/format";
+  import { i18n, issueMessage } from "../lib/i18n/index.svelte";
   import type {
     ExpenseRate,
     AppInfo,
     CommandError,
+    Issue,
     NewBankAccount,
+    ObligationSettings,
+    ObligationSettingsForm,
     Profile,
     Settings,
     VatMode,
     VatModeChange,
   } from "../lib/types";
 
-  let { info }: { info: AppInfo } = $props();
+  let { info, section }: { info: AppInfo; section?: "obligations" } = $props();
 
   const vatModes: VatMode[] = ["non_payer", "identified", "payer"];
   const expenseRates: ExpenseRate[] = ["80", "60", "40", "30"];
@@ -24,6 +27,7 @@
   let profile = $state<Profile | null>(null);
   let account = $state<NewBankAccount>(blankAccount());
   let vatChange = $state<VatModeChange>({ mode: "non_payer", effective_from: localToday() });
+  let obligations = $state<ObligationSettingsForm | null>(null);
   let errors = $state<Record<string, CommandError | null>>({});
   let notices = $state<Record<string, boolean>>({});
 
@@ -53,8 +57,36 @@
     }
   }
 
+  function toForm(o: ObligationSettings): ObligationSettingsForm {
+    const text = (v: number | null) => (v === null ? "" : minorToInput(v));
+    return {
+      ...o,
+      social_advance: text(o.social_advance),
+      health_advance: text(o.health_advance),
+      last_tax: text(o.last_tax),
+    };
+  }
+
+  async function loadObligations(): Promise<void> {
+    try {
+      obligations = toForm(await api.obligationSettings());
+    } catch (e) {
+      errors.load = e as CommandError;
+    }
+  }
+
   $effect(() => {
     load();
+    loadObligations().then(() => {
+      if (section) {
+        // Wait for the section to render, bring it into view and move the
+        // keyboard focus to its heading, so Tab continues inside it.
+        requestAnimationFrame(() => {
+          document.getElementById(`settings-${section}`)?.scrollIntoView();
+          document.getElementById(`settings-${section}-title`)?.focus({ preventScroll: true });
+        });
+      }
+    });
   });
 
   async function run(key: string, action: () => Promise<unknown>): Promise<void> {
@@ -91,11 +123,32 @@
       account = blankAccount();
     });
 
+  const saveObligations = () =>
+    run("obligations", async () => {
+      if (!obligations) return;
+      const o = $state.snapshot(obligations);
+      obligations = toForm(
+        await api.saveObligationSettings({ ...o, started_on: o.started_on ? o.started_on : null }),
+      );
+    });
+
+  /** The issue core returned for an obligations field, if any. */
+  const obligationIssue = (field: string): Issue | null =>
+    errors.obligations?.issues.find((i) => i.field === field) ?? null;
+  /** Id of the inline message under a field, for aria-describedby. */
+  const issueId = (field: string) => `obligations-${field}-issue`;
+  const describedBy = (field: string) => (obligationIssue(field) ? issueId(field) : undefined);
+
   const setVatMode = () => run("vat", () => api.setVatMode($state.snapshot(vatChange)));
 
   const m = $derived(i18n.m.settings);
   const c = $derived(i18n.m.contacts);
 </script>
+
+{#snippet fieldIssue(field: string)}
+  {@const issue = obligationIssue(field)}
+  {#if issue}<span class="field-issue error-text" id={issueId(field)}>{issueMessage(issue)}</span>{/if}
+{/snippet}
 
 <div class="screen">
   <div class="screen-header">
@@ -281,6 +334,127 @@
     </section>
   {/if}
 
+  {#if obligations}
+    <section id="settings-obligations">
+      <h2 id="settings-obligations-title" tabindex="-1">{m.obligations}</h2>
+      <p class="hint">{m.obligationsIntro}</p>
+      <ErrorBox error={errors.obligations ?? null} />
+      <fieldset>
+        <legend>{m.activity}</legend>
+        <div class="segmented">
+          <label class:on={obligations.activity === "main"}>
+            <input type="radio" name="activity" value="main" bind:group={obligations.activity} />
+            {m.activityMain}
+          </label>
+          <label class:on={obligations.activity === "secondary"}>
+            <input type="radio" name="activity" value="secondary" bind:group={obligations.activity} />
+            {m.activitySecondary}
+          </label>
+        </div>
+        <p class="hint">{m.activityHint}</p>
+      </fieldset>
+      <label class="check">
+        <input type="checkbox" bind:checked={obligations.health_minimum} />
+        {m.healthMinimum}
+      </label>
+      <p class="hint indent">{m.healthMinimumHint}</p>
+      <fieldset>
+        <legend>{m.taxRegime}</legend>
+        <div class="toolbar">
+          <div class="segmented">
+            <label class:on={obligations.tax_regime === "standard"}>
+              <input type="radio" name="tax_regime" value="standard" bind:group={obligations.tax_regime} />
+              {m.regimeStandard}
+            </label>
+            <label class:on={obligations.tax_regime === "flat_tax"}>
+              <input type="radio" name="tax_regime" value="flat_tax" bind:group={obligations.tax_regime} />
+              {m.regimeFlatTax}
+            </label>
+          </div>
+          {#if obligations.tax_regime === "flat_tax"}
+            <label class="field">
+              {m.flatTaxBand}
+              <select
+                bind:value={obligations.flat_tax_band}
+                aria-invalid={obligationIssue("flat_tax_band") !== null}
+                aria-describedby={describedBy("flat_tax_band")}
+              >
+                {#each [1, 2, 3] as band (band)}
+                  <option value={band}>{i18n.m.obligations.band(band)}</option>
+                {/each}
+              </select>
+              {@render fieldIssue("flat_tax_band")}
+            </label>
+          {/if}
+        </div>
+      </fieldset>
+      <div class="checks">
+        <label class="check">
+          <input type="checkbox" bind:checked={obligations.student} />
+          {m.student}
+        </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={obligations.reduced_start} />
+          {m.reducedStart}
+        </label>
+        <p class="hint indent">{m.reducedStartHint}</p>
+      </div>
+      <div class="form-grid">
+        <label class="field">
+          {m.startedOn}
+          <input
+            type="date"
+            bind:value={obligations.started_on}
+            aria-invalid={obligationIssue("started_on") !== null}
+            aria-describedby={describedBy("started_on")}
+          />
+          {@render fieldIssue("started_on")}
+          <span class="hint">{m.startedOnHint}</span>
+        </label>
+      </div>
+      <div class="form-grid">
+        <label class="field">
+          {m.socialAdvance}
+          <input
+            class="number"
+            inputmode="decimal"
+            bind:value={obligations.social_advance}
+            aria-invalid={obligationIssue("social_advance") !== null}
+            aria-describedby={describedBy("social_advance")}
+          />
+          {@render fieldIssue("social_advance")}
+        </label>
+        <label class="field">
+          {m.healthAdvance}
+          <input
+            class="number"
+            inputmode="decimal"
+            bind:value={obligations.health_advance}
+            aria-invalid={obligationIssue("health_advance") !== null}
+            aria-describedby={describedBy("health_advance")}
+          />
+          {@render fieldIssue("health_advance")}
+        </label>
+        <label class="field">
+          {m.lastTax}
+          <input
+            class="number"
+            inputmode="decimal"
+            bind:value={obligations.last_tax}
+            aria-invalid={obligationIssue("last_tax") !== null}
+            aria-describedby={describedBy("last_tax")}
+          />
+          {@render fieldIssue("last_tax")}
+        </label>
+        <p class="hint wide">{m.advancesHint} {m.lastTaxHint}</p>
+      </div>
+      <div class="row">
+        <button class="primary" onclick={saveObligations}>{i18n.m.common.save}</button>
+        {#if notices.obligations}<span class="muted">{i18n.m.common.saved}</span>{/if}
+      </div>
+    </section>
+  {/if}
+
   <section>
     <h2>{m.appearance}</h2>
     <div class="toolbar">
@@ -324,6 +498,36 @@
     font-size: var(--size-caption);
     font-weight: var(--weight-bold);
     color: var(--text-muted);
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  legend {
+    padding: 0;
+    margin-bottom: var(--space-2);
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    color: var(--text-muted);
+  }
+  .field-issue {
+    font-weight: var(--weight-regular);
+  }
+  .checks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .indent {
+    margin-top: calc(-1 * var(--space-2));
+    padding-left: var(--space-6);
+  }
+  .checks .indent {
+    margin-top: 0;
   }
   dl {
     display: grid;

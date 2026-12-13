@@ -353,6 +353,7 @@ fn report_uses_paid_income_of_the_year() {
 #[test]
 fn alerts_cover_the_next_seven_days() {
     let (mut db, _) = ready_db();
+    save_settings(&mut db, main_activity());
     let alerts = service::obligations::obligation_alerts(&db, date(2027, 5, 1)).expect("alerts");
     let kinds: Vec<_> = alerts.iter().map(|d| (d.kind, d.date)).collect();
     assert_eq!(
@@ -529,4 +530,98 @@ fn reduced_start_without_start_date_is_refused() {
         .map(|i| (i.code.as_str(), i.field))
         .collect();
     assert_eq!(issues, [("required", "started_on")]);
+}
+
+fn save_settings(db: &mut splatno_core::Database, settings: ObligationSettings) {
+    service::settings::save_obligation_settings(db, Actor::Gui, settings).expect("save");
+}
+
+/// A fresh database has no obligation settings: no notification may be
+/// built on the defaults, but the report still lists the deadlines and
+/// says the settings were never saved.
+#[test]
+fn no_alerts_until_settings_are_saved() {
+    let (mut db, _) = ready_db();
+    let today = date(2027, 5, 1);
+    let alerts = service::obligations::obligation_alerts(&db, today).expect("alerts");
+    assert!(alerts.is_empty(), "{alerts:?}");
+    let report = service::obligations::obligations(&mut db, today, 2027).expect("report");
+    assert!(!report.settings_saved);
+    assert!(!report.deadlines.is_empty());
+
+    save_settings(&mut db, main_activity());
+    let report = service::obligations::obligations(&mut db, today, 2027).expect("report");
+    assert!(report.settings_saved);
+    assert!(
+        !service::obligations::obligation_alerts(&db, today)
+            .expect("alerts")
+            .is_empty()
+    );
+}
+
+/// The flat-tax registration deadline concerns everyone (it is the last day
+/// to enter the regime), so the report lists it, but only a flat-tax payer
+/// is alerted about it.
+#[test]
+fn flat_tax_registration_alerts_only_flat_tax_payers() {
+    let (mut db, _) = ready_db();
+    let today = date(2027, 1, 6);
+    let registration = |list: &[Deadline]| find(list, DeadlineKind::FlatTaxRegistration).is_some();
+
+    save_settings(&mut db, main_activity());
+    let alerts = service::obligations::obligation_alerts(&db, today).expect("alerts");
+    assert!(!registration(&alerts), "{alerts:?}");
+    let report = service::obligations::obligations(&mut db, today, 2027).expect("report");
+    assert!(registration(&report.deadlines));
+    // The screen highlights every listed deadline in the alert window.
+    assert!(registration(&report.due_soon));
+
+    save_settings(
+        &mut db,
+        ObligationSettings {
+            tax_regime: TaxRegime::FlatTax,
+            ..main_activity()
+        },
+    );
+    let alerts = service::obligations::obligation_alerts(&db, today).expect("alerts");
+    assert!(registration(&alerts), "{alerts:?}");
+}
+
+#[test]
+fn report_states_its_horizons() {
+    let (mut db, _) = ready_db();
+    let report =
+        service::obligations::obligations(&mut db, date(2027, 5, 1), 2027).expect("report");
+    assert_eq!(
+        report.horizon_days,
+        service::obligations::REPORT_HORIZON_DAYS
+    );
+    assert_eq!(report.alert_days, service::obligations::ALERT_HORIZON_DAYS);
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["horizon_days"], 120);
+    assert_eq!(json["alert_days"], 7);
+    assert_eq!(json["settings_saved"], false);
+}
+
+/// The credits are reported one by one, so the screen can say which were
+/// counted and why the student credit was not.
+#[test]
+fn credits_are_reported_separately() {
+    let student = ObligationSettings {
+        student: true,
+        ..main_activity()
+    };
+    let with = run(&student, 1_200_000, 2027);
+    assert_eq!(with.income_tax.basic_credit, czk(30_840));
+    assert_eq!(with.income_tax.student_credit, czk(4_020));
+    assert!(with.income_tax.student_credit_available);
+
+    let not_student = run(&main_activity(), 1_200_000, 2027);
+    assert_eq!(not_student.income_tax.student_credit, Amount::ZERO);
+    assert!(not_student.income_tax.student_credit_available);
+
+    let in_2026 = run(&student, 1_200_000, 2026);
+    assert_eq!(in_2026.income_tax.basic_credit, czk(30_840));
+    assert_eq!(in_2026.income_tax.student_credit, Amount::ZERO);
+    assert!(!in_2026.income_tax.student_credit_available);
 }

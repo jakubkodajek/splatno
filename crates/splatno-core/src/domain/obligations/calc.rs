@@ -75,6 +75,15 @@ pub struct IncomeTaxEstimate {
     /// Credits claimed (basic, plus student when it applies).
     pub credits: Amount,
     pub tax: Amount,
+    /// The basic taxpayer credit counted in `credits` (sleva na
+    /// poplatníka, § 35ba odst. 1 písm. a) of act 586/1992 Sb.).
+    pub basic_credit: Amount,
+    /// The student credit counted in `credits`; zero when the settings do
+    /// not claim it or the year has none.
+    pub student_credit: Amount,
+    /// Whether the year has a student credit at all, so the screen can say
+    /// why a claimed one was not counted.
+    pub student_credit_available: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -328,6 +337,9 @@ fn income_tax(
         tax_before_credits,
         credits,
         tax: (tax_before_credits - credits).max(Amount::ZERO),
+        basic_credit: params.basic_credit,
+        student_credit: student,
+        student_credit_available: params.student_credit.is_some(),
     })
 }
 

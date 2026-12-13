@@ -7,7 +7,9 @@ invoices that are overdue or due today or tomorrow (`payments: ...` lines)
 and the tax and insurance deadlines of the next 7 days from the obligations
 watchdog (`obligations: <kind> for <period> due <date> [amount]` lines, where
 `<kind>` is a code such as `social_advance`, `health_advance` or
-`tax_return_electronic`); listing never fails the run. Running it more often than needed is
+`tax_return_electronic`). Deadlines are listed only after the obligation
+settings have been saved (Settings → Odvody a daně), and the flat-tax
+registration deadline only in the flat-tax regime; listing never fails the run. Running it more often than needed is
 harmless, so schedule it once or twice a day. The desktop app also runs it
 on start, which catches up after days the computer was off, and shows the
 overdue and soon-due invoices as a system notification.

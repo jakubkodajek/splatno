@@ -37,10 +37,36 @@ fn obligations_prints_json_for_the_year() {
     assert_eq!(json["year"], 2027);
 }
 
+/// Saves the default obligation settings (main activity), as the user would
+/// in the desktop app's Settings.
+fn save_default_settings(db: &Path) {
+    let mut database = splatno_core::Database::open(db).expect("open");
+    splatno_core::service::settings::save_obligation_settings(
+        &mut database,
+        splatno_core::domain::actor::Actor::Cli,
+        splatno_core::domain::obligations::ObligationSettings::default(),
+    )
+    .expect("save settings");
+}
+
+#[test]
+fn run_due_lists_no_obligations_before_settings_are_saved() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = dir.path().join("splatno.db");
+    let output = splatno(&db, "2027-04-28", &["run-due"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("obligations: nothing due in the next 7 days"),
+        "{stdout}"
+    );
+}
+
 #[test]
 fn run_due_lists_obligation_deadlines() {
     let dir = tempfile::tempdir().expect("temp dir");
     let db = dir.path().join("splatno.db");
+    save_default_settings(&db);
     let output = splatno(&db, "2027-04-28", &["run-due"]);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);

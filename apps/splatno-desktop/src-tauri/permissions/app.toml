@@ -31,4 +31,8 @@ permissions = [
   "allow-save-profile",
   "allow-add-bank-account",
   "allow-set-vat-mode",
+  "allow-obligations",
+  "allow-obligation-alerts",
+  "allow-obligation-settings",
+  "allow-save-obligation-settings",
 ]

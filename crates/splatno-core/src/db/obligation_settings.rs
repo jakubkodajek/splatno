@@ -9,6 +9,12 @@ use crate::money::Amount;
 
 /// The stored settings, or the defaults if never saved.
 pub fn get(conn: &Connection) -> Result<ObligationSettings> {
+    Ok(stored(conn)?.unwrap_or_default())
+}
+
+/// The stored settings, or `None` if they were never saved. Callers that
+/// must not act on guessed defaults (notifications) use this.
+pub fn stored(conn: &Connection) -> Result<Option<ObligationSettings>> {
     let stored = conn
         .query_row(
             "SELECT activity, health_minimum, tax_regime, flat_tax_band, student,
@@ -19,7 +25,7 @@ pub fn get(conn: &Connection) -> Result<ObligationSettings> {
             from_row,
         )
         .optional()?;
-    Ok(stored.unwrap_or_default())
+    Ok(stored)
 }
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<ObligationSettings> {

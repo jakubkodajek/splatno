@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-obligations"
+description = "Enables the obligations command without any pre-configured scope."
+commands.allow = ["obligations"]
+
+[[permission]]
+identifier = "deny-obligations"
+description = "Denies the obligations command without any pre-configured scope."
+commands.deny = ["obligations"]
