@@ -17,7 +17,8 @@ qrcode.workspace = true
 rusqlite.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value` reads bank amounts from the JSON number text, never via f64.
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 thiserror.workspace = true
 typst.workspace = true
@@ -31,6 +32,8 @@ ureq = { workspace = true, optional = true }
 # HTTPS client for the ARES register. Off by default so the core has no
 # network code unless a front end asks for it.
 ares-client = ["dep:ureq"]
+# HTTPS client for the Fio bank API. The MCP server must not turn it on.
+fio-client = ["dep:ureq"]
 
 [dev-dependencies]
 rust_decimal_macros.workspace = true

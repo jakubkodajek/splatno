@@ -9,7 +9,10 @@ import type {
   AiSetup,
   AppInfo,
   ApprovalItem,
+  BankOverview,
+  BankProvider,
   CommandError,
+  ConnectionView,
   Contact,
   ContactData,
   ContactForm,
@@ -22,11 +25,14 @@ import type {
   Deadline,
   DraftForm,
   Invoice,
+  InvoiceCandidate,
   InvoiceDetail,
+  InvoicePayments,
   InvoiceRow,
   IsoDate,
   LineForm,
   ListFilter,
+  MatchKind,
   NewBankAccount,
   ObligationSettings,
   ObligationSettingsForm,
@@ -37,6 +43,7 @@ import type {
   TripExpense,
   TripForm,
   Settings,
+  SyncReport,
   Tag,
   TagData,
   TagUsage,
@@ -132,4 +139,31 @@ export const api = {
   obligations: (year: number | null) => call<ObligationsReport>("obligations", { year }),
   /** Deadlines in the next few days, the ones the screen highlights. */
   obligationAlerts: () => call<Deadline[]>("obligation_alerts"),
+
+  bankConnections: () => call<ConnectionView[]>("bank_connections"),
+  setBankProvider: (accountId: number, provider: BankProvider) =>
+    call<void>("set_bank_provider", { account_id: accountId, provider }),
+  saveBankToken: (accountId: number, token: string) =>
+    call<void>("save_bank_token", { account_id: accountId, token }),
+  removeBankToken: (accountId: number) =>
+    call<void>("remove_bank_token", { account_id: accountId }),
+  verifyBankConnection: (accountId: number) =>
+    call<void>("verify_bank_connection", { account_id: accountId }),
+  syncBankAccount: (accountId: number) =>
+    call<SyncReport>("sync_bank_account", { account_id: accountId }),
+  bankOverview: () => call<BankOverview>("bank_overview"),
+  invoiceBankPayments: (id: Uuid) => call<InvoicePayments>("invoice_bank_payments", { id }),
+  assignableInvoices: (movementId: number) =>
+    call<InvoiceCandidate[]>("assignable_invoices", { movement_id: movementId }),
+  /** `expected` is the kind the user saw; a changed match is refused. */
+  confirmBankPayment: (movementId: number, invoiceId: Uuid, expected: MatchKind) =>
+    call<void>("confirm_bank_payment", {
+      movement_id: movementId,
+      invoice_id: invoiceId,
+      expected,
+    }),
+  rejectBankMatch: (movementId: number, invoiceId: Uuid) =>
+    call<void>("reject_bank_match", { movement_id: movementId, invoice_id: invoiceId }),
+  setBankMovementsDismissed: (movementIds: number[], dismissed: boolean) =>
+    call<void>("set_bank_movements_dismissed", { movement_ids: movementIds, dismissed }),
 };

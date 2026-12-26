@@ -12,6 +12,10 @@
 //! Next to these, [`backup`] (snapshots, retention, verify, restore) and
 //! [`export`] (CSV/JSON and documents) work with files outside the database.
 //!
+//! [`bank`] holds the bank client: reading the bank's answers, the token type
+//! and the traits for the network and the OS keychain. Only [`service::bank`]
+//! uses it.
+//!
 //! Front ends (GUI, CLI, MCP) should only call [`service`] and read through
 //! [`db`]; they never write SQL themselves.
 
@@ -20,6 +24,7 @@ mod macros;
 
 pub mod ares;
 pub mod backup;
+pub mod bank;
 pub mod db;
 pub mod domain;
 pub mod error;

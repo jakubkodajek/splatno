@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 use crate::backup::BackupProblem;
+use crate::bank::BankError;
 use crate::domain::actor::Actor;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -47,6 +48,11 @@ pub enum Error {
     #[error("backup is not usable: {}", format_list(.0))]
     BackupInvalid(Vec<BackupProblem>),
 
+    /// Talking to the bank or to the OS keychain failed. Carries no text: the
+    /// request URL holds the token, and an answer holds private data.
+    #[error(transparent)]
+    Bank(#[from] BankError),
+
     /// Typst could not render the invoice PDF. The string is Typst's
     /// diagnostic, meant for logs and bug reports.
     #[error("PDF rendering failed: {0}")]
@@ -82,6 +88,7 @@ impl Error {
             Error::WalUnavailable(_) => "wal_unavailable",
             Error::SchemaTooNew { .. } => "schema_too_new",
             Error::BackupInvalid(_) => "backup_invalid",
+            Error::Bank(error) => error.code(),
 
             Error::Render(_) => "render_failed",
             Error::DocumentCorrupted { .. } => "document_corrupted",

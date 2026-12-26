@@ -640,3 +640,101 @@ export interface ImportedDesign {
   /** false when the same design was already imported. */
   created: boolean;
 }
+
+/** Where an account's movements come from; "none" = not connected. */
+export type BankProvider = "none" | "fio" | "moneta" | "other";
+/** How well a payment fits an invoice, best first. */
+export type MatchKind =
+  | "exact"
+  | "check"
+  | "vs_only"
+  | "amount_only"
+  | "already_paid"
+  | "manual";
+export type CheckReason = "several_invoices" | "several_movements" | "before_issue";
+
+export interface ConnectionView {
+  bank_account_id: number;
+  label: string;
+  account_number: string;
+  bank_code: string;
+  currency: Currency;
+  provider: BankProvider;
+  /** Whether a token is stored; the token itself never reaches the window. */
+  token_set: boolean;
+  verified_at: Timestamp | null;
+  last_success_at: Timestamp | null;
+  /** Movements up to and including this day were downloaded. */
+  synced_to: IsoDate | null;
+  /** An error code. */
+  last_error: string | null;
+  last_error_at: Timestamp | null;
+  /** When the bank may be asked again; null = now. */
+  next_request_at: Timestamp | null;
+}
+
+export interface SyncReport {
+  from: IsoDate;
+  to: IsoDate;
+  received: number;
+  inserted: number;
+  exact: number;
+  to_check: number;
+  /** Days that can no longer be downloaded, both included. */
+  gap: { from: IsoDate; to: IsoDate } | null;
+}
+
+export interface MovementView {
+  id: number;
+  booked_on: IsoDate;
+  amount: Minor;
+  /** As the bank sent it, so not only `Currency`. */
+  currency: string;
+  variable_symbol: string | null;
+  /** With the bank code, `number/code`. */
+  counter_account: string | null;
+  counter_name: string | null;
+  message: string | null;
+  user_note: string | null;
+  payer_reference: string | null;
+  /** The bank's own text. Display only. */
+  kind_text: string;
+}
+
+export interface InvoiceCandidate {
+  invoice_id: Uuid;
+  number: string;
+  customer_name: string;
+  total: Minor;
+  currency: Currency;
+  status: InvoiceStatus;
+  due_date: IsoDate | null;
+  kind: MatchKind;
+  /** Filled for "check" only. */
+  reasons: CheckReason[];
+}
+
+export interface PaymentSuggestion {
+  movement: MovementView;
+  candidates: InvoiceCandidate[];
+}
+
+export interface UnmatchedMovement {
+  movement: MovementView;
+  reversed: boolean;
+  /** The invoice the variable symbol belongs to, as a hint. */
+  vs_invoice: { number: string; status: InvoiceStatus } | null;
+}
+
+export interface BankOverview {
+  connected: boolean;
+  suggestions: PaymentSuggestion[];
+  unmatched: UnmatchedMovement[];
+  dismissed: MovementView[];
+  reversed_payments: { invoice_id: Uuid; number: string; movement: MovementView }[];
+}
+
+export interface InvoicePayments {
+  linked: MovementView[];
+  suggestions: PaymentSuggestion[];
+}

@@ -26,6 +26,7 @@
 //! refuses them for `Actor::Mcp` so the rule does not depend on the server.
 
 pub mod approvals;
+pub mod bank;
 pub mod contacts;
 pub mod designs;
 pub mod documents;
