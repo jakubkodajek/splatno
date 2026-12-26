@@ -138,3 +138,16 @@ Template:
   cargo-deny advisories red as on the base branch (PR #19 fixes the stack).
 - Next: merge-order renumbering of migration 0005.
 - Blockers / open questions: none.
+
+## 2026-12-26 - merge-all-open-prs
+- Done: merged every open PR (#9-#23, Dependabot #14-#16 included) into
+  main through one integration branch with merge commits. Migrations
+  renumbered at merge: 0005 tags, 0006 client invoicing rules, 0007
+  obligation settings, 0008 invoice designs. Fixes in the merged tree: MCP
+  `list_invoices` sets `tag_id: None` (PR #12 predates the tag filter), a
+  duplicate `Language` import in `api.ts`, setup-node v7.1.0 in
+  `release.yml` as well.
+- State: fmt, clippy, 351 tests, svelte-check, contrast, build, agent sync
+  and hook tests pass locally on Linux; cargo-deny and MSRV left to CI.
+- Next: MCP tag filter for `list_invoices`; first release v0.2.0.
+- Blockers / open questions: none.
