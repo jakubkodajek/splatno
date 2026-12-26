@@ -2,7 +2,8 @@
 
 ## Product
 - **One-liner:** local-first invoicing for one Czech sole trader (OSVČ).
-- **User:** the repository owner (Jakub), a Czech sole trader.
+- **User:** the repository owner (Jakub), a Czech sole trader. His tax
+  and client details are private and stay out of the repository.
 - **Problem:** issue legally correct invoices with QR Platba quickly, keep
   them unchanged for 10 years, see what is unpaid, never lose data.
 - **Distribution:** none. Personal use; at most the source on GitHub (MIT).

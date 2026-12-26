@@ -1,7 +1,8 @@
 # Splatno for AI assistants
 
 Splatno is the user's local invoicing app. The user is a Czech sole trader
-(OSVČ); this version issues invoices as a VAT non-payer (neplátce DPH). The Splatno desktop app works on
+(OSVČ); this version issues invoices as a VAT non-payer (neplátce DPH).
+The Splatno desktop app works on
 the same data you do: what you create appears there.
 
 ## What you may do, and what only the user does
