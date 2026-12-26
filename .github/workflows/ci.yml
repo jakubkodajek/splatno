@@ -17,6 +17,9 @@ env:
 # Third-party actions are pinned to full commit SHAs (tag in the comment), as
 # GitHub's hardening guide recommends:
 # https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-third-party-actions
+# Checkouts do not leave the token in .git/config (persist-credentials:
+# false), so code from a dependency that runs in a later step cannot read
+# it there. npm runs no install scripts (apps/splatno-desktop/.npmrc).
 
 jobs:
   agent-config:
@@ -28,6 +31,7 @@ jobs:
         with:
           # The hook test checks that migrations on main are frozen.
           fetch-depth: 0
+          persist-credentials: false
       - name: Generated agent files are in sync
         run: python3 scripts/sync_agents.py --check
       - name: JSON files are valid
@@ -46,6 +50,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: rustfmt
@@ -59,12 +65,14 @@ jobs:
         working-directory: apps/splatno-desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/splatno-desktop/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm run check:contrast
       - run: npm run build
@@ -84,6 +92,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Tauri system libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $TAURI_LINUX_DEPS
@@ -95,7 +105,7 @@ jobs:
       # The desktop crate embeds dist/ at compile time, so build it first.
       - name: Build frontend
         working-directory: apps/splatno-desktop
-        run: npm ci && npm run build
+        run: npm ci --ignore-scripts && npm run build
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
@@ -108,6 +118,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y $TAURI_LINUX_DEPS
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -116,7 +128,7 @@ jobs:
           cache-dependency-path: apps/splatno-desktop/package-lock.json
       - name: Build frontend
         working-directory: apps/splatno-desktop
-        run: npm ci && npm run build
+        run: npm ci --ignore-scripts && npm run build
       # Typst 0.15 needs Rust 1.92.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -129,6 +141,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check advisories bans licenses sources
