@@ -1,7 +1,7 @@
 //! Bank connections, the movements downloaded through them, and what the
 //! user decided about the movements.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -59,8 +59,37 @@ impl NewMovement {
     /// Whether two reports of one movement agree on the facts that matter.
     /// Texts may differ; the first one is kept.
     pub fn same_money(&self, other: &NewMovement) -> bool {
-        (self.booked_on, self.amount, &self.currency)
-            == (other.booked_on, other.amount, &other.currency)
+        self.booked_on == other.booked_on && self.same_amount(other)
+    }
+
+    /// Whether two reports agree on amount and currency, whatever the day.
+    pub fn same_amount(&self, other: &NewMovement) -> bool {
+        (self.amount, &self.currency) == (other.amount, &other.currency)
+    }
+}
+
+/// Days that no request covered, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DateGap {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+}
+
+impl DateGap {
+    /// The shortest gap that holds both; the days between them count too.
+    pub fn widened(self, other: DateGap) -> DateGap {
+        DateGap {
+            from: self.from.min(other.from),
+            to: self.to.max(other.to),
+        }
+    }
+
+    /// The part before `day`, if there is any.
+    pub fn before(self, day: NaiveDate) -> Option<DateGap> {
+        (self.from < day).then(|| DateGap {
+            from: self.from,
+            to: self.to.min(day - Days::new(1)),
+        })
     }
 }
 
@@ -71,7 +100,8 @@ pub struct BankMovement {
     pub bank_account_id: i64,
     #[serde(flatten)]
     pub data: NewMovement,
-    /// The user marked it as "not an invoice payment".
+    /// The user marked it as "not an invoice payment", or has seen that the
+    /// bank reversed this confirmed payment.
     pub dismissed: bool,
 }
 
@@ -89,6 +119,8 @@ pub struct BankConnection {
     pub last_success_at: Option<DateTime<Utc>>,
     /// Movements up to and including this day were downloaded.
     pub synced_to: Option<NaiveDate>,
+    /// Days that can no longer be downloaded, until the user has checked them.
+    pub gap: Option<DateGap>,
     /// An error code.
     pub last_error: Option<String>,
     pub last_error_at: Option<DateTime<Utc>>,

@@ -57,8 +57,14 @@ The HTTP client stays in core behind the feature `fio-client` (`ureq`, already u
 for ARES), behind a `Transport` trait. We call only the `periods` endpoint and keep
 our own cursor: the bank's `last` cursor belongs to the token (ch. 5), so two
 programs that share a token would take movements from each other. That `periods`
-does not move that cursor is our assumption; the document does not say. Matches are suggestions; only the GUI marks an
-invoice paid.
+does not move that cursor is our assumption; the document does not say. Matches
+are suggestions; only the GUI marks an invoice paid.
+
+The first request covers today and the 88 days before it, because Fio does not say
+whether its 90-day limit counts days or hours. Days that can no longer be read are
+stored as a gap until the user has checked them. If the bank reports a stored
+movement on another day, we keep our row and report it; with another amount or
+currency we refuse the whole answer (`bank_movement_changed`).
 
 Amounts are read from the JSON number text (`serde_json` feature `raw_value`), not
 through `f64`. We rejected `arbitrary_precision`, because it changes
@@ -73,8 +79,12 @@ through `f64`. We rejected `arbitrary_precision`, because it changes
   signed ad hoc, so macOS may ask for permission on the first scheduled run and
   again after an update. Without a Secret Service there is no sync. On Linux a
   locked keyring opens the system's unlock prompt and the call waits for it without a
-  time limit, so `run-due` and the app's start-up sync can wait too; the app
-  therefore syncs last and on its own database connection.
+  time limit, so `run-due` and the app's start-up sync can wait too; both
+  therefore sync last, after the backup, and the app on its own database connection.
+- The keychain does not protect against programs that run as the user, for example an
+  AI client with shell access. The token must be read-only for that reason too.
+- A movement whose amount the bank changed stops new downloads until it leaves the
+  period, up to 88 days.
 - Every store error becomes `keychain_locked` or `keychain_unavailable` and its text is
   dropped, because it may quote the secret. macOS reports a refusal as a general platform
   failure, so its codes -128, -25293, -25308 and -25315 are mapped to `keychain_locked`.

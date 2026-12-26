@@ -57,6 +57,7 @@ permissions = [
   "allow-remove-bank-token",
   "allow-verify-bank-connection",
   "allow-sync-bank-account",
+  "allow-clear-bank-gap",
   "allow-bank-overview",
   "allow-invoice-bank-payments",
   "allow-assignable-invoices",

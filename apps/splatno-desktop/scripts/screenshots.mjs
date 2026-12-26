@@ -39,6 +39,8 @@ const shot = async (name) => {
   await page.screenshot({ path: path.join(outDir, name + ".png") });
   console.log("saved", name);
 };
+// <main> keeps its scroll position from one screen to the next.
+const toTop = () => page.locator("main").evaluate((main) => main.scrollTo(0, 0));
 const nav = (label) => page.getByRole("navigation").getByRole("button", { name: label }).click();
 
 await page.goto(url);
@@ -92,6 +94,14 @@ if (fixtures.bank_overview) {
   await page.setViewportSize({ width: 1280, height: 1500 });
   await shot("8b-platby-cele");
   await page.setViewportSize({ width: 1280, height: 820 });
+  // A payment of another amount: the whole invoice would become paid.
+  const review = page.getByRole("button", { name: /^Potvrdit…/ }).first();
+  if (await review.count()) {
+    await review.click();
+    await page.locator(".confirm").scrollIntoViewIfNeeded();
+    await shot("8d-platby-jina-castka");
+    await page.keyboard.press("Escape");
+  }
   const assign = page.getByRole("button", { name: /^Přiřadit k faktuře/ }).first();
   if (await assign.count()) {
     await assign.click();
@@ -110,7 +120,8 @@ if (await bankSection.count()) {
     console.log("saved", name);
   };
   await bankShot("7d-nastaveni-banka");
-  // The states a freshly synced demo account does not have.
+  // The states (made up from the recorded account) that a freshly synced demo
+  // account does not have.
   const bankState = async (name, change) => {
     await page.evaluate((c) => Object.assign(window.__fixtures.bank_connections[0], c), change);
     await nav(/Přehled/);
@@ -119,8 +130,41 @@ if (await bankSection.count()) {
   };
   const failedAt = fixtures.bank_connections[0]?.last_success_at;
   await bankState("7e-nastaveni-banka-chyba", { last_error: "bank_token_rejected", last_error_at: failedAt });
+  // The dashboard says so too, and names days nobody downloaded.
+  await nav(/Přehled/);
+  await page.waitForTimeout(300);
+  await toTop();
+  await shot("1b-prehled-chyba-stahovani");
+  const gap = { from: "2026-08-14", to: "2026-09-28" };
+  await bankState("7g-nastaveni-banka-mezera", { last_error: null, last_error_at: null, gap });
+  await nav(/Přehled/);
+  await page.waitForTimeout(300);
+  await toTop();
+  await shot("1c-prehled-mezera");
+  await nav(/Platby/);
+  await page.waitForTimeout(300);
+  await toTop();
+  await shot("8e-platby-mezera");
+  // A confirmed payment the bank took back, on the dashboard and its invoice.
+  const paidBy = linked && fixtures[`invoice_bank_payments:${linked.id}`].linked[0];
+  if (paidBy) {
+    await page.evaluate(([id, number, movement]) => {
+      const fx = window.__fixtures;
+      fx.bank_connections[0].gap = null;
+      fx.bank_overview.reversed_payments = [{ invoice_id: id, number, movement }];
+      fx[`invoice_bank_payments:${id}`].linked[0].reversed = true;
+    }, [linked.id, linked.number, paidBy]);
+    await nav(/Přehled/);
+    await page.waitForTimeout(300);
+    await toTop();
+    await shot("1d-prehled-vracena-platba");
+    await nav(/Faktury/);
+    await page.getByText(linked.number, { exact: true }).first().click();
+    await page.getByRole("heading", { name: "Platby z banky" }).scrollIntoViewIfNeeded();
+    await shot("3e-faktura-vracena-platba");
+  }
   await bankState("7f-nastaveni-banka-bez-tokenu", {
-    token_set: false, verified_at: null, last_success_at: null, synced_to: null, last_error: null, last_error_at: null,
+    token_set: false, verified_at: null, last_success_at: null, synced_to: null, gap: null, last_error: null, last_error_at: null,
   });
 }
 const tagsSection = page.locator("#tags");

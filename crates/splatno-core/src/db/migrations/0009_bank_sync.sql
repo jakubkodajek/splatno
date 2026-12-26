@@ -15,10 +15,18 @@ CREATE TABLE bank_connections (
     -- Movements up to and including this day were downloaded (our own cursor).
     synced_to       TEXT CHECK (synced_to IS NULL OR
                       synced_to GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    -- Days nobody downloaded and the bank no longer gives out, both included.
+    -- Kept until the user says they were checked by hand.
+    gap_from        TEXT CHECK (gap_from IS NULL OR
+                      gap_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    gap_to          TEXT CHECK (gap_to IS NULL OR
+                      gap_to GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     last_error      TEXT,   -- an error code, never a message
     last_error_at   TEXT,
     updated_at      TEXT NOT NULL,
     CHECK ((last_error IS NULL) = (last_error_at IS NULL)),
+    CHECK ((gap_from IS NULL) = (gap_to IS NULL)),
+    CHECK (gap_from IS NULL OR gap_from <= gap_to),
     CHECK (provider IN ('fio', 'moneta') OR token_saved_at IS NULL)
 ) STRICT;
 
@@ -45,7 +53,9 @@ CREATE TABLE bank_movements (
     payer_reference   TEXT,   -- Fio column27
     kind_text         TEXT NOT NULL DEFAULT '',  -- Fio column8, display only
     downloaded_at     TEXT NOT NULL,
-    dismissed_at      TEXT,   -- "not an invoice payment"; the only mutable column
+    -- "Not an invoice payment", or for a confirmed payment that the bank
+    -- reversed: "I have seen the notice". The only mutable column.
+    dismissed_at      TEXT,
     UNIQUE (bank_account_id, provider, bank_ref)
 ) STRICT;
 
@@ -108,18 +118,17 @@ BEGIN
 END;
 
 -- INSERT OR REPLACE deletes the conflicting row without firing the delete
--- trigger (recursive_triggers is off), so replacing a linked movement or a
--- link is refused here.
-CREATE TRIGGER bank_movements_no_replace_linked
+-- trigger (recursive_triggers is off), so replacing a movement, linked or
+-- not, or a link is refused here.
+CREATE TRIGGER bank_movements_no_replace
 BEFORE INSERT ON bank_movements
-WHEN EXISTS (SELECT 1 FROM bank_payment_links
-             JOIN bank_movements ON bank_movements.id = bank_payment_links.movement_id
-             WHERE bank_movements.id = NEW.id
-                OR (bank_movements.bank_account_id = NEW.bank_account_id
-                    AND bank_movements.provider = NEW.provider
-                    AND bank_movements.bank_ref = NEW.bank_ref))
+WHEN EXISTS (SELECT 1 FROM bank_movements
+             WHERE id = NEW.id
+                OR (bank_account_id = NEW.bank_account_id
+                    AND provider = NEW.provider
+                    AND bank_ref = NEW.bank_ref))
 BEGIN
-    SELECT RAISE(ABORT, 'bank_movement_immutable: an invoice was paid with it');
+    SELECT RAISE(ABORT, 'bank_movement_immutable: the movement is already stored');
 END;
 
 CREATE TRIGGER bank_payment_links_no_replace
@@ -130,9 +139,12 @@ BEGIN
 END;
 
 -- Only an incoming movement can pay, and only an issued invoice can be paid.
+-- NOT EXISTS also refuses a NULL movement_id: SQLite would fill in the next
+-- row id, which a BEFORE trigger does not see.
 CREATE TRIGGER bank_payment_links_check
 BEFORE INSERT ON bank_payment_links
-WHEN (SELECT amount_minor FROM bank_movements WHERE id = NEW.movement_id) <= 0
+WHEN NOT EXISTS (SELECT 1 FROM bank_movements
+                 WHERE id = NEW.movement_id AND amount_minor > 0)
   OR EXISTS (SELECT 1 FROM invoices
              WHERE id = NEW.invoice_id
                AND (status IN ('draft', 'cancelled') OR kind = 'credit_note'))

@@ -48,7 +48,8 @@ In **Nastavení → Napojení na banku**:
 1. Choose **Fio** at the bank account (possible only for bank code 2010) and
    press **Uložit napojení**.
 2. Paste the token into **Token z Fio** and press **Uložit token**.
-3. Press **Ověřit připojení**. This asks the bank for today only, checks that
+3. If you have just created the token, wait 5 minutes [Fio ch. 2]. Then press
+   **Ověřit připojení**. This asks the bank for today only, checks that
    the token belongs to this account, and stores no movement. It counts as a
    request, so the next one must wait.
 4. Press **Synchronizovat** to download the movements. Payments to confirm are
@@ -59,15 +60,20 @@ With the CLI:
 ```sh
 splatno bank status                      # shows the account IDs
 splatno bank set-provider 1 fio          # or none, other; leaving fio deletes the token
-splatno bank set-token 1 < token.txt     # one line from stdin, then delete the file
+splatno bank set-token 1                 # reads one line from stdin, see below
 splatno bank verify 1
 splatno bank sync 1                      # without an ID: every connected account
+splatno bank clear-gap 1 2026-08-14 2026-09-28   # you have checked these days yourself
 splatno bank remove-token 1
 ```
 
+The desktop app's password field is the best place to enter the token. With
+the CLI, pipe it from a password manager, for example
+`pass show fio | splatno bank set-token 1`. Do not put it in a file: deleting a
+file does not remove it from backups, synced folders or an editor's copies.
 There is no token argument on purpose: arguments end up in the shell history
-and in process lists. If you type the token in a terminal, it is visible while
-you type.
+and in process lists. If you add one anyway, the command refuses it without
+repeating it. If you type the token in a terminal, it is visible while you type.
 
 ## Where the token is stored
 
@@ -86,11 +92,19 @@ delete the real token. The database only records *that* a token was saved.
 After restoring a backup on another computer you must enter the token again. An
 entry that no longer holds a well-formed token, for example one edited in the
 system's password manager, counts as missing (`bank_token_missing`); saving the
-token again replaces it.
+token again replaces it. A token that Settings do not show as saved is not used,
+even if the keychain still holds one.
+
+**The keychain does not protect against programs that run as you.** An AI client
+with shell access, for example, can read the downloaded movements in the
+database file, run `splatno bank sync` and, while the keyring is unlocked, on
+Linux ask it for the token. That is one more reason to use only a read-only token.
 
 **Odebrat token**, or choosing another provider, deletes the keychain entry.
-To make the token useless everywhere, also cancel it at the bank; the Fio
-document does not describe how.
+The token itself stays valid until it expires. To make it useless everywhere,
+cancel it at the bank; the Fio document does not say how a token is cancelled, so
+ask Fio. If the keychain refuses to delete the token, nothing changes: the
+account stays connected, and the app says so.
 
 ## What is downloaded and stored
 
@@ -118,12 +132,38 @@ token), `bank_movements`, `bank_payment_links` and `bank_match_rejections`;
 
 ### Which days are asked for
 
-- **First sync:** the last 90 calendar days including today (from today - 89).
+- **First sync:** today and the 88 days before it. Fio refuses data older than
+  90 days but does not say whether it counts days or hours. At the end of a day,
+  midnight 89 days ago is almost 90 x 24 hours back, and more than that after
+  the clocks change in autumn; 88 days pass either way [A-6].
 - **Later:** from 10 days before the last downloaded day, never earlier than
-  today - 89. The overlap catches late bookings [A-4]; the movement ID is
+  today - 88. The overlap catches late bookings [A-4]; the movement ID is
   unique [Fio document v1.9], so nothing is stored twice.
-- **After a long pause,** days that can no longer be read are reported as a
-  gap. Check those in internet banking and mark the invoices by hand.
+- **After a long pause,** days that can no longer be read are stored as a gap.
+  It starts with the last downloaded day, because that one was read only up to
+  the time of that sync. A later gap widens it.
+
+The gap stays visible on the dashboard, in Platby, in Settings and in `splatno
+bank status`, also when the automatic download found it. Check those days in
+internet banking and mark the invoices by hand, then press **Mám
+zkontrolováno** or run `splatno bank clear-gap ACCOUNT_ID FROM TO` with the days
+`bank status` shows. If a sync has changed the gap since, nothing is cleared
+(`bank_gap_changed`).
+
+### When the bank changes a movement
+
+The document says only that a movement's ID is unique, not that the movement
+never changes [A-10].
+
+- **Another day:** the stored day stays, everything else is downloaded, and the
+  sync names the movement and both days.
+- **Another amount or currency:** the whole answer is refused with
+  `bank_movement_changed`, because one of the two answers is wrong about money.
+  The error names the stored day; the error kept with the account is only the
+  code, so to see the day again, sync again. New payments are not downloaded
+  until the bank reports the old value or the movement leaves the period (up
+  to 88 days). Until then mark invoices by hand.
+- **Other text:** ignored; the first one stays.
 
 ### The 30-second rule
 
@@ -137,7 +177,7 @@ nothing was sent and there is no wait.
 
 Movements younger than 90 days need no extra authorisation. For older ones the
 bank answers 422 until you unlock the history: **Nastavení → API**, the lock
-icon at the token; the unlock lasts 10 minutes [Fio 5.2, ch. 8]. Splatno never asks
+icon; the unlock lasts 10 minutes [Fio 5.2, ch. 8]. Splatno never asks
 for older days, so you should not need it. If `bank_history_locked` appears
 anyway, unlock and sync again, and report it: assumption A-6 is then wrong.
 
@@ -159,21 +199,27 @@ anyway, unlock and sync again, and report it: assumption A-6 is then wrong.
 - The dashboard offers only `exact` matches to confirm; the others are a count
   that opens **Platby**. The result of a sync counts `exact` and `already_paid`
   together, because one click confirms both, and the rest as to be checked.
-- **Nepatří k faktuře** stops suggesting that invoice for the payment;
+- A payment pays the **whole** invoice, whatever its amount. If the amounts or
+  currencies differ, the second step says so: Splatno does not track the rest,
+  so do not confirm while you still expect it.
+- **Nepatří k této faktuře** stops suggesting that invoice for the payment;
+  **Přiřadit k jiné faktuře** (in Platby) picks another one by hand;
   **Skrýt** hides a payment that is not for an invoice, and **Vrátit** brings
   it back.
 - Leading zeros in a variable symbol are ignored.
-- If the bank reverses a payment you already confirmed, the invoice stays paid
-  and the app lists it for you to check.
+- If the bank reverses a payment you already confirmed, the invoice stays paid.
+  The dashboard and Platby say so until you press **Beru na vědomí** in Platby;
+  the invoice detail always does. A reversal is recognised only if it has the
+  same order ID (*ID pokynu*) and exactly the opposite amount [A-11].
 
 ## Automatic download
 
 The desktop app at start and `splatno run-due` sync every connected account
-with a saved token whose last request is more than an hour old. In `run-due`
-this happens after the recurring drafts and before the backup. The app does it
-last, after its start-up backup, so that a keychain prompt cannot hold up the
-backup; that backup therefore lacks the movements downloaded after it. Without a
-connected account it does and prints nothing. A failed sync makes `run-due`
+with a saved token whose last request is more than an hour old. Both do it last,
+after the backup, so that a keychain prompt cannot hold up the other work; that
+backup therefore lacks the movements downloaded after it, and the next one has
+them. Without a connected account it does and prints nothing. The dashboard says
+when the downloads of a connected account fail or its token is missing. A failed sync makes `run-due`
 exit non-zero, except `bank_too_soon`. A scheduled run needs an unlocked
 keychain; see [scheduling.md](scheduling.md#bank-sync-and-the-keychain).
 
@@ -187,17 +233,18 @@ it. After any error nothing from that request is stored.
 | --- | --- | --- | --- |
 | `bank_too_soon` | Splatno's own 30 s rule | Banka dovoluje jeden dotaz za 30 sekund. Zkuste to za chvíli. | The bank allows one request per 30 seconds. Try again in a moment. |
 | `bank_busy` | 409 [Fio 5.2, ch. 8] | Token právě použil jiný program nebo jste se ptali příliš brzy. Počkejte 30 sekund. Pro Splatno si vytvořte vlastní token. | Another program has just used the token, or you asked too soon. Wait 30 seconds. Create a separate token for Splatno. |
-| `bank_too_many_movements` | 413, over 50,000 movements [Fio 5.2, ch. 8] | Banka má za období víc než 50 000 pohybů a nevydá je najednou. | The bank has more than 50,000 movements for the period and will not send them at once. |
-| `bank_history_locked` | 422, data older than 90 days [Fio 5.2, ch. 8] | Banka chce pro pohyby starší 90 dní zvláštní povolení. V internetbankingu otevřete Nastavení, API a klikněte na zámek u tokenu; povolení platí 10 minut. Pak synchronizaci zopakujte. | The bank requires extra authorisation for movements older than 90 days. In internet banking open Nastavení, API and click the lock at the token; it lasts 10 minutes. Then sync again. |
-| `bank_token_rejected` | 500, token does not exist or is inactive [Fio 5.2, ch. 8] | Banka token nepřijala: neexistuje, vypršel nebo není aktivní. Nový token funguje až 5 minut po potvrzení. Pokud je token v pořádku, může jít o výpadek banky. | The bank did not accept the token: it does not exist, has expired or is not active. A new token works only 5 minutes after you confirm it. If the token is fine, the bank may have an outage. |
+| `bank_too_many_movements` | 413, over 50,000 movements [Fio 5.2, ch. 8] | Banka má za toto období víc než 50 000 pohybů a nevydá je najednou. Úhrady označte ručně u faktury. | The bank has more than 50,000 movements for this period and will not send them at once. Mark payments by hand at the invoice. |
+| `bank_history_locked` | 422, data older than 90 days [Fio 5.2, ch. 8] | Banka chce pro pohyby starší 90 dní zvláštní povolení. V internetbankingu otevřete Nastavení → API a klikněte na ikonu zámku; povolení platí 10 minut. Pak synchronizaci zopakujte. | The bank requires extra authorisation for movements older than 90 days. In internet banking open Nastavení → API and click the lock icon; it lasts 10 minutes. Then sync again. |
+| `bank_token_rejected` | 500, token does not exist or is inactive [Fio 5.2, ch. 8] | Banka token nepřijala: vypršel, byl zrušený nebo ještě nezačal platit. Nový token začne fungovat 5 minut po potvrzení. Pokud vypršel, vytvořte v internetbankingu Fio nový a v Nastavení klikněte na Nahradit token. Pokud platí, může jít o výpadek banky. | The bank did not accept the token: it has expired, was cancelled or is not valid yet. A new token starts working 5 minutes after you confirm it. If it has expired, create a new one in Fio internet banking and choose Nahradit token in Settings. If it is valid, the bank may have an outage. |
 | `bank_request_refused` | 404, malformed request [Fio 5.2, ch. 8] | Banka dotazu nerozuměla. Jde nejspíš o chybu Splatna; nahlaste ji. | The bank did not understand the request. This is probably a bug in Splatno; please report it. |
 | `bank_unavailable` | any other status, a redirect, DNS, TLS, timeout | Banka teď neodpovídá. Zkuste to později. | The bank is not responding. Try again later. |
 | `bank_bad_response` | status 200, but unreadable, too large or missing a mandatory field | Banka vrátila odpověď, které Splatno nerozumí. Nic se neuložilo. | The bank sent an answer Splatno does not understand. Nothing was saved. |
-| `bank_account_mismatch` | the token is for another account | Token patří k jinému účtu, než který máte v Nastavení. Nic se neuložilo. | The token belongs to a different account than the one in Settings. Nothing was saved. |
-| `bank_currency_mismatch` | the currency differs | Účet v bance má jinou měnu než účet v Nastavení. | The account at the bank has a different currency than the one in Settings. |
-| `bank_token_missing` | no token in this computer's keychain | Token na tomto počítači není uložený. Vložte ho v Nastavení. | No token is saved on this computer. Enter it in Settings. |
-| `keychain_unavailable` | the system has no working keychain | Úložiště hesel systému není dostupné. | The system keychain is not available. |
-| `keychain_locked` | the keychain is locked or refused access | Úložiště hesel systému je zamčené nebo přístup odmítlo. | The system keychain is locked or refused access. |
+| `bank_movement_changed` | a stored movement now has another amount or currency; see [below](#when-the-bank-changes-a-movement) | Banka teď u jednoho už staženého pohybu uvádí jinou částku nebo měnu, proto se nic neuložilo a nové platby se nestahují. Porovnejte pohyby v Platbách s internetbankingem; úhrady zatím označujte ručně u faktury. | The bank now reports another amount or currency for a movement already downloaded, so nothing was saved and new payments are not downloaded. Compare the movements in Platby with internet banking; until then mark payments by hand at the invoice. |
+| `bank_account_mismatch` | the token is for another account | Token patří k jinému účtu. Vytvořte token pro účet, který máte v Nastavení. Nic se neuložilo. | The token belongs to another account. Create a token for the account in Settings. Nothing was saved. |
+| `bank_currency_mismatch` | the currency differs | Účet v bance má jinou měnu než v Nastavení. Přidejte účet se správnou měnou a napojte ho. | The account at the bank has a different currency than in Settings. Add an account with the right currency and connect it. |
+| `bank_token_missing` | no token in this computer's keychain | V tomto počítači není uložený token. Vložte ho v Nastavení do pole „Token z Fio“. | No token is saved on this computer. Enter it in Settings, in the field "Token z Fio". |
+| `keychain_unavailable` | the system has no working keychain | Splatno se nedostane k úložišti hesel v počítači (Klíčenka na Macu, Správce přihlašovacích údajů ve Windows, GNOME Keyring nebo KWallet na Linuxu). Bez něj token nejde uložit ani přečíst. Zkontrolujte, že úložiště běží, a zkuste to znovu. | Splatno cannot reach the password store of this computer (Keychain on a Mac, Credential Manager on Windows, GNOME Keyring or KWallet on Linux). Without it a token can be neither saved nor read. Check that the store is running and try again. |
+| `keychain_locked` | the keychain is locked or refused access | Úložiště hesel v počítači je zamčené nebo Splatnu nepovolilo přístup. Odemkněte ho, přístup povolte a zkuste to znovu. | The password store of this computer is locked or did not give Splatno access. Unlock it, allow the access and try again. |
 
 A badly formed token is a validation issue on the field `bank.token`
 (`required` or `invalid_format`); the message never repeats the input.
@@ -210,7 +257,8 @@ Refused actions; nothing changes:
 | `bank_provider_unavailable` | Moneta was chosen | Napojení na tuto banku Splatno zatím neumí. | Splatno cannot connect to this bank yet. |
 | `bank_provider_wrong_bank` | Fio was chosen for another bank code | Fio lze vybrat jen u účtu s kódem banky 2010. | Fio can be chosen only for an account with bank code 2010. |
 | `bank_account_duplicate` | the same number and currency is connected as another account | Stejný účet už je napojený. | The same account is already connected. |
-| `bank_connection_changed` | the account was disconnected during a request or while the token was being saved | Napojení se mezitím změnilo. Nic se neuložilo. | The connection was changed in the meantime. Nothing was saved. |
+| `bank_connection_changed` | the account was disconnected, or its token replaced, during a request or while the token was being saved | Napojení se mezitím změnilo. Nic se neuložilo. | The connection was changed in the meantime. Nothing was saved. |
+| `bank_gap_changed` | the days not downloaded are no longer the ones shown | Nestažené dny se mezitím změnily. Zkontrolujte nově uvedené období a potvrďte znovu. | The days not downloaded have changed in the meantime. Check the period shown now and confirm again. |
 | `bank_match_changed` | the match is no longer the one shown | Návrh se mezitím změnil, takže se nic nepotvrdilo. Zkontrolujte ho a potvrďte znovu. | The suggestion has changed in the meantime, so nothing was confirmed. Check it and confirm again. |
 | `bank_movement_assigned` | confirming, rejecting or hiding a linked payment | Tato platba už patří k faktuře. | This payment already belongs to an invoice. |
 | `bank_movement_not_incoming` | confirming or hiding an outgoing movement | Tohle není příchozí platba. | This is not an incoming payment. |
@@ -250,7 +298,7 @@ begin (short transaction)     no transaction              finish (short transact
 - Amounts are read from the JSON number text, never through `f64`.
 - The Fio document shows dates in two forms: `2012-07-27+0200` in the field
   table and epoch milliseconds in the JSON example. The parser accepts both; a
-  number is read as midnight in Prague [our inference].
+  number is read as midnight in Prague [A-8].
 - The document does not describe the body of an error answer, so only the
   status is used.
 - One movement without an ID, date, amount or currency refuses the whole
@@ -268,11 +316,15 @@ begin (short transaction)     no transaction              finish (short transact
 | A-3 | A period without movements is status 200 with an empty or missing list. | An error code; nothing is stored. |
 | A-4 | Bookings appear at most 10 days late. | An older one is missed; mark that invoice by hand. |
 | A-5 | `periods` does not move the token's `last` cursor. | Another program with the same token could miss movements. |
-| A-6 | "Older than 90 days" counts calendar days. | `bank_history_locked`; there is one day of margin. |
+| A-6 | Midnight 88 days ago is never "older than 90 days", counted in days or in hours. | `bank_history_locked`. |
 | A-7 | `info.iban` is always sent (the XML table marks it mandatory). | The account number and bank code are compared instead. |
+| A-8 | **Check first.** A date sent as a number is midnight in Prague. | Booking days, and so "paid on", are a day off without any error. |
+| A-9 | The end day of a period is included, and a period from today to today is valid (used by the check of the connection). | Today's payments come a day later (the overlap reads them); the check asks for an empty period or fails. |
+| A-10 | A booked movement never changes its amount or currency. | `bank_movement_changed`, see [above](#when-the-bank-changes-a-movement). |
+| A-11 | A reversal always carries the *ID pokynu* of the payment. | It is not recognised; the invoice stays paid without a warning. |
 
 Before a release: save a new read-only token, verify, sync, sync again after
 31 seconds (it must add nothing), then compare the number and sum of incoming
-payments with internet banking. Do this on each system you use, because the
+payments, and the booking day of a few of them (A-8), with internet banking. Do this on each system you use, because the
 keychains were not tested either. Report only pass or fail and the error code,
 never the answer itself.

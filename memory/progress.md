@@ -185,3 +185,18 @@ Template:
 - Next: independent review of the whole branch.
 - Blockers / open questions: no real bank request and no real keychain yet;
   the test with a real read-only token is Jakub's.
+
+## 2026-12-26 - fio-bank-sync (review fixes)
+- Done: the confirmed review findings in core, CLI, desktop app and docs. New
+  for the user: days nobody downloaded stay visible until cleared, the
+  dashboard says when downloads fail or the bank reversed a payment, a
+  confirmation of a different amount says that the whole invoice becomes paid,
+  error texts have a next step, focus after refused actions, download button
+  and "assign to another invoice" in Platby.
+- State: branch claude/project-thread-5gtb3e, uncommitted on c8e007a; check
+  output in `.work/fio-bank-sync/fix1-core.md` and `fix1-desktop.md`.
+- Next: a fresh reviewer checks these fixes, then commit and PR.
+- Blockers / open questions: no real bank request and no real keychain yet;
+  with the first real token check A-8 in `docs/bank-sync.md` first (booking
+  days). Jakub's decision on the corrected test expectations (listed in
+  `decisions.md`) must be recorded in the PR.

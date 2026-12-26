@@ -266,7 +266,10 @@ fn main() -> Result<()> {
         }
         Command::Backup(args) => backup_cmd::run(&path, args)?,
         Command::Export { to } => backup_cmd::export(&path, &to)?,
-        Command::RunDue => run_due(&mut open(&path)?, today)?,
+        Command::RunDue => {
+            let mut db = open(&path)?;
+            with_bank_io(|io| run_due(&mut db, today, io))?;
+        }
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
         // The server asks the clock on every call (`crate::today`, not the
         // date above), so a session left open past midnight stays right.
@@ -322,9 +325,12 @@ fn with_bank_io<T>(f: impl FnOnce(&bank_cmd::Io<'_>) -> T) -> T {
 }
 
 /// Every scheduled step, in order. Each step runs even if an earlier one
-/// failed; the command fails if any step did. The backup runs last so it
-/// includes the drafts and bank movements that came before it.
-fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
+/// failed; the command fails if any step did. The backup comes after the
+/// drafts so it includes them. The bank comes last: the keychain may ask the
+/// user for permission and wait without a limit, and nothing else may wait
+/// with it. New movements are in the next backup; until then the bank has
+/// them too.
+fn run_due(db: &mut Database, today: NaiveDate, bank: &bank_cmd::Io<'_>) -> Result<()> {
     let mut failed = false;
 
     match recurring::run_due(db, ACTOR, today).context("recurring templates") {
@@ -334,8 +340,6 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
             failed = true;
         }
     }
-
-    failed |= with_bank_io(|io| bank_cmd::run_due_step(db, io));
 
     if let Err(error) = backup_cmd::run_due_step(db) {
         eprintln!("backup: {error:#}");
@@ -359,6 +363,8 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
             failed = true;
         }
     }
+
+    failed |= bank_cmd::run_due_step(db, bank);
 
     if failed {
         bail!("some scheduled work failed; see the messages above");
@@ -595,4 +601,94 @@ fn print_email(email: &EmailText) {
 #[allow(clippy::print_stdout)]
 fn out(line: std::fmt::Arguments<'_>) {
     println!("{line}");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use splatno_core::backup;
+    use splatno_core::bank::fio::FioRequest;
+    use splatno_core::bank::{
+        BankToken, MemorySecretStore, Reply, SecretError, SecretStore, Transport, TransportFailure,
+    };
+    use splatno_core::domain::bank_movement::BankProvider;
+    use splatno_core::domain::profile::NewBankAccount;
+    use splatno_core::money::Currency;
+
+    use super::*;
+
+    /// A keychain that notes how many backups exist when it is asked, and
+    /// then refuses.
+    struct Watching<'a> {
+        backups: &'a Path,
+        seen: RefCell<Vec<usize>>,
+    }
+
+    impl SecretStore for Watching<'_> {
+        fn get(&self, _key: &str) -> Result<Option<BankToken>, SecretError> {
+            let count = backup::list_snapshots(self.backups).expect("list").len();
+            self.seen.borrow_mut().push(count);
+            Err(SecretError::Locked)
+        }
+        fn set(&self, _key: &str, _token: &BankToken) -> Result<(), SecretError> {
+            Err(SecretError::Locked)
+        }
+        fn delete(&self, _key: &str) -> Result<(), SecretError> {
+            Err(SecretError::Locked)
+        }
+    }
+
+    struct NoBank;
+
+    impl Transport for NoBank {
+        fn get(&self, _request: &FioRequest) -> Result<Reply, TransportFailure> {
+            panic!("nothing may be sent without a token");
+        }
+    }
+
+    /// The same as `run_due_asks_the_bank_last` in `tests/bank.rs`, on every
+    /// system.
+    #[test]
+    fn the_backup_exists_before_the_keychain_is_asked() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let backups = dir.path().join("backups");
+        std::fs::create_dir(&backups).expect("backup folder");
+        let mut db = Database::open(&dir.path().join("data").join("splatno.db")).expect("open");
+        let account = NewBankAccount {
+            label: "Main".into(),
+            account_number: "1000000005".into(),
+            bank_code: "2010".into(),
+            iban: None,
+            currency: Currency::Czk,
+            is_default: true,
+        };
+        let id = service::profile::add_bank_account(&mut db, Actor::Gui, account).expect("account");
+        let memory = MemorySecretStore::new();
+        let token = "FakeToken".repeat(8);
+        service::bank::set_provider(&mut db, ACTOR, id, BankProvider::Fio, &memory).expect("Fio");
+        service::bank::save_token(&mut db, ACTOR, id, &token[..64], &memory).expect("token");
+        let mut settings = service::settings::backup_settings(&db).expect("settings");
+        settings.target_dir = Some(backups.clone());
+        service::settings::save_backup_settings(&mut db, ACTOR, settings).expect("save");
+
+        let watching = Watching {
+            backups: &backups,
+            seen: RefCell::default(),
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 11, 30).expect("date");
+        let result = run_due(
+            &mut db,
+            today,
+            &bank_cmd::Io {
+                secrets: &watching,
+                transport: &NoBank,
+                clock: &Utc::now,
+                out: &|_| {},
+                err: &|_| {},
+            },
+        );
+        assert!(result.is_err(), "a locked keychain fails the run");
+        assert_eq!(watching.seen.into_inner(), [1]);
+    }
 }

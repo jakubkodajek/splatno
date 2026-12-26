@@ -17,6 +17,7 @@ import type {
   ContactData,
   ContactForm,
   Dashboard,
+  DateGap,
   DesignSummary,
   ImportedDesign,
   Language,
@@ -32,7 +33,6 @@ import type {
   IsoDate,
   LineForm,
   ListFilter,
-  MatchKind,
   NewBankAccount,
   ObligationSettings,
   ObligationSettingsForm,
@@ -68,8 +68,12 @@ export function toCommandError(error: unknown): CommandError {
     "code" in error &&
     typeof (error as { code: unknown }).code === "string"
   ) {
-    const e = error as { code: string; issues?: unknown };
-    return { code: e.code, issues: Array.isArray(e.issues) ? e.issues : [] };
+    const e = error as { code: string; issues?: unknown; day?: unknown };
+    return {
+      code: e.code,
+      issues: Array.isArray(e.issues) ? e.issues : [],
+      ...(typeof e.day === "string" ? { day: e.day } : {}),
+    };
   }
   return { code: "internal", issues: [] };
 }
@@ -151,16 +155,21 @@ export const api = {
     call<void>("verify_bank_connection", { account_id: accountId }),
   syncBankAccount: (accountId: number) =>
     call<SyncReport>("sync_bank_account", { account_id: accountId }),
+  /** The user has checked the days of `seen` in internet banking. */
+  clearBankGap: (accountId: number, seen: DateGap) =>
+    call<void>("clear_bank_gap", { account_id: accountId, seen }),
   bankOverview: () => call<BankOverview>("bank_overview"),
   invoiceBankPayments: (id: Uuid) => call<InvoicePayments>("invoice_bank_payments", { id }),
   assignableInvoices: (movementId: number) =>
     call<InvoiceCandidate[]>("assignable_invoices", { movement_id: movementId }),
-  /** `expected` is the kind the user saw; a changed match is refused. */
-  confirmBankPayment: (movementId: number, invoiceId: Uuid, expected: MatchKind) =>
+  /** `shown` is the match as the user saw it; core refuses one that has
+   *  changed since. */
+  confirmBankPayment: (movementId: number, shown: InvoiceCandidate) =>
     call<void>("confirm_bank_payment", {
       movement_id: movementId,
-      invoice_id: invoiceId,
-      expected,
+      invoice_id: shown.invoice_id,
+      expected: shown.kind,
+      expected_reasons: [...shown.reasons],
     }),
   rejectBankMatch: (movementId: number, invoiceId: Uuid) =>
     call<void>("reject_bank_match", { movement_id: movementId, invoice_id: invoiceId }),

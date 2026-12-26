@@ -387,6 +387,10 @@ fn restore_brings_back_bank_movements_and_links() {
     bench
         .confirm(1, invoice.id, MatchKind::Exact)
         .expect("confirm");
+    bench.clock.advance(chrono::Duration::days(150));
+    bench.sync(&[]);
+    let gap = bench.connection().gap;
+    assert!(gap.is_some());
     let report = backup::create_snapshot(&bench.db, &backups, noon()).expect("backup");
     assert!(report.problems.is_empty(), "{:?}", report.problems);
 
@@ -401,7 +405,8 @@ fn restore_brings_back_bank_movements_and_links() {
         service::bank::invoice_payments(&mut restored, Actor::Gui, invoice.id).expect("payments");
     assert_eq!(payments.linked.len(), 1);
     let views = service::bank::connections(&mut restored, Actor::Gui).expect("connections");
-    assert_eq!(views[0].synced_to, Some(date(2026, 12, 15)));
+    assert_eq!(views[0].synced_to, Some(date(2027, 5, 14)));
+    assert_eq!(views[0].gap, gap);
     assert_eq!(files_containing(&backups, TOKEN), Vec::<PathBuf>::new());
     drop((bench, restored)); // close the files before the folder goes (Windows)
 }

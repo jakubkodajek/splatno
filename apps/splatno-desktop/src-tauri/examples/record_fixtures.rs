@@ -96,14 +96,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_value(bank::connections(&mut db, Actor::Gui)?)?,
     );
     let payments = bank::overview(&mut db, Actor::Gui)?;
-    for item in &payments.unmatched {
-        let id = item.movement.id;
-        if !item.reversed {
-            f.insert(
-                format!("assignable_invoices:{id}"),
-                serde_json::to_value(bank::assignable_invoices(&mut db, Actor::Gui, id)?)?,
-            );
-        }
+    let unmatched = payments.unmatched.iter().filter(|item| !item.reversed);
+    let assignable = unmatched
+        .map(|item| item.movement.id)
+        .chain(payments.suggestions.iter().map(|item| item.movement.id));
+    for id in assignable {
+        f.insert(
+            format!("assignable_invoices:{id}"),
+            serde_json::to_value(bank::assignable_invoices(&mut db, Actor::Gui, id)?)?,
+        );
     }
     f.insert("bank_overview".into(), serde_json::to_value(&payments)?);
     let contacts = queries::search_contacts(&mut db, "", 100)?;

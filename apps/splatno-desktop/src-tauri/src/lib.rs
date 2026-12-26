@@ -133,6 +133,7 @@ pub fn run() {
             commands::bank::remove_bank_token,
             commands::bank::verify_bank_connection,
             commands::bank::sync_bank_account,
+            commands::bank::clear_bank_gap,
             commands::bank::bank_overview,
             commands::bank::invoice_bank_payments,
             commands::bank::assignable_invoices,
@@ -238,7 +239,7 @@ mod tests {
             .skip(1)
             .map(|rest| rest.split('"').next().unwrap_or(rest))
             .collect();
-        assert_eq!(expected.len(), 13, "BankError codes: {expected:?}");
+        assert_eq!(expected.len(), 14, "BankError codes: {expected:?}");
         for service in [
             include_str!("../../../../crates/splatno-core/src/service/bank.rs"),
             include_str!("../../../../crates/splatno-core/src/service/bank/download.rs"),
@@ -253,6 +254,8 @@ mod tests {
         }
         assert!(expected.contains("bank_connection_changed"));
         assert!(expected.contains("bank_match_changed"));
+        assert!(expected.contains("bank_gap_changed"));
+        assert!(expected.contains("bank_movement_changed"));
 
         let catalog = include_str!("../../src/lib/i18n/cs.ts");
         let errors = between(catalog, "  errors: {", "  issueText: {");
@@ -263,6 +266,23 @@ mod tests {
             .collect();
         let missing: Vec<_> = expected.difference(&worded).collect();
         assert!(missing.is_empty(), "no wording in cs.ts: {missing:?}");
+
+        // The table in the documentation quotes the same sentences.
+        let docs = include_str!("../../../../docs/bank-sync.md");
+        for code in &expected {
+            let row = docs
+                .lines()
+                .find(|line| line.starts_with(&format!("| `{code}` |")));
+            let Some(row) = row else {
+                assert_eq!(*code, "invoice_not_payable", "not in docs/bank-sync.md");
+                continue;
+            };
+            let czech = row.split(" | ").nth(2).expect("the Czech column");
+            assert!(
+                errors.contains(&format!("\"{czech}\"")),
+                "{code}: docs/bank-sync.md and cs.ts differ"
+            );
+        }
 
         // The two issues a token can have.
         for issue in ["bank.token.required", "bank.token.invalid_format"] {

@@ -12,9 +12,9 @@ use splatno_core::Database;
 use splatno_core::bank::fio::HttpTransport;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::bank_movement::BankProvider;
-use splatno_core::domain::payment_match::MatchKind;
+use splatno_core::domain::payment_match::{CheckReason, MatchKind};
 use splatno_core::service::bank::{
-    self, BankOverview, ConnectionView, InvoiceCandidate, InvoicePayments, SyncReport,
+    self, BankOverview, ConnectionView, DateGap, InvoiceCandidate, InvoicePayments, SyncReport,
 };
 use splatno_keychain::OsKeychain;
 use tauri::{AppHandle, Manager, State};
@@ -113,6 +113,17 @@ pub async fn sync_bank_account(app: AppHandle, account_id: i64) -> CommandResult
     .await
 }
 
+/// The user has checked the days that were not downloaded. `seen` is the gap
+/// the window showed; core refuses if a sync has changed it since.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn clear_bank_gap(
+    state: State<'_, AppState>,
+    account_id: i64,
+    seen: DateGap,
+) -> CommandResult<()> {
+    state.with_db(|db| Ok(bank::clear_gap(db, Actor::Gui, account_id, seen)?))
+}
+
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn bank_overview(state: State<'_, AppState>) -> CommandResult<BankOverview> {
     state.with_db(|db| Ok(bank::overview(db, Actor::Gui)?))
@@ -136,14 +147,16 @@ pub fn assignable_invoices(
     state.with_db(|db| Ok(bank::assignable_invoices(db, Actor::Gui, movement_id)?))
 }
 
-/// Links the movement and marks an open invoice paid. `expected` is the
-/// kind of match the user saw; core refuses if it has changed since.
+/// Links the movement and marks an open invoice paid. `expected` and
+/// `expected_reasons` are the kind of match and the reasons for a closer look
+/// that the user saw; core refuses if either has changed since.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn confirm_bank_payment(
     state: State<'_, AppState>,
     movement_id: i64,
     invoice_id: Uuid,
     expected: MatchKind,
+    expected_reasons: Vec<CheckReason>,
 ) -> CommandResult<()> {
     state.with_db(|db| {
         Ok(bank::confirm_payment(
@@ -152,6 +165,7 @@ pub fn confirm_bank_payment(
             movement_id,
             invoice_id,
             expected,
+            &expected_reasons,
         )?)
     })
 }
@@ -165,7 +179,8 @@ pub fn reject_bank_match(
     state.with_db(|db| Ok(bank::reject_match(db, Actor::Gui, movement_id, invoice_id)?))
 }
 
-/// Hides movements that are not invoice payments, or brings them back.
+/// Hides movements that are not invoice payments, or brings them back. For a
+/// confirmed payment the bank reversed, it closes the notice about it.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn set_bank_movements_dismissed(
     state: State<'_, AppState>,

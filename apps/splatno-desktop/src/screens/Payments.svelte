@@ -2,14 +2,16 @@
   // Platby: incoming bank payments. Suggestions to confirm, payments no
   // rule could place (assigned by hand or hidden) and those the bank
   // reversed after they were confirmed.
+  import AccountDownload from "../components/AccountDownload.svelte";
   import AssignInvoice from "../components/AssignInvoice.svelte";
+  import BankGap from "../components/BankGap.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import MovementInfo from "../components/MovementInfo.svelte";
   import PaymentSuggestions from "../components/PaymentSuggestions.svelte";
   import { tick } from "svelte";
   import { api } from "../lib/api";
   import { date } from "../lib/format";
-  import { errorMessage, i18n } from "../lib/i18n/index.svelte";
+  import { i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
   import { router } from "../lib/router.svelte";
   import type {
@@ -32,6 +34,11 @@
   let assigning = $state<number | null>(null);
   let busy = $state(false);
   let status: HTMLParagraphElement | undefined = $state();
+  let errorBox: ErrorBox | undefined = $state();
+  /** Whether "hide all" waits for its second click. */
+  let hidingAll = $state(false);
+  let hideAllPanel: HTMLDivElement | undefined = $state();
+  let hideAllButton: HTMLButtonElement | undefined = $state();
 
   const m = $derived(i18n.m.payments);
   const connected = $derived(connections.filter((c) => c.provider === "fio"));
@@ -58,23 +65,27 @@
     error = null;
     try {
       notice = await action();
-      assigning = null;
     } catch (e) {
       error = e as CommandError;
       errorFor = movementId;
     }
+    // Also after a refusal: the open panel shows a match that may have changed.
+    assigning = null;
+    hidingAll = false;
     await load();
     busy = false;
-    if (notice) {
-      await tick();
-      status?.focus();
-    }
+    // The pressed button is gone or was disabled: put the focus on the result.
+    await tick();
+    if (error) errorBox?.focus();
+    else status?.focus();
   }
 
   const assign = (movement: MovementView, invoice: InvoiceCandidate) =>
     run(movement.id, async () => {
-      await api.confirmBankPayment(movement.id, invoice.invoice_id, invoice.kind);
-      return m.confirmed(invoice.number);
+      await api.confirmBankPayment(movement.id, invoice);
+      return invoice.status === "paid"
+        ? m.linkedTo(invoice.number)
+        : m.paid(invoice.number, date(movement.booked_on));
     });
 
   const hide = (ids: number[]) =>
@@ -88,6 +99,19 @@
       await api.setBankMovementsDismissed([id], false);
       return m.restored;
     });
+
+  /** Closes the notice about a reversed payment; nothing else changes. */
+  const acknowledge = (id: number, number: string) =>
+    run(null, async () => {
+      await api.setBankMovementsDismissed([id], true);
+      return m.reversedSeenNotice(number);
+    });
+
+  async function toggleHideAll(): Promise<void> {
+    hidingAll = !hidingAll;
+    await tick();
+    (hidingAll ? hideAllPanel : hideAllButton)?.focus();
+  }
 
   const payer = (movement: MovementView) => movement.counter_name ?? m.unknownPayer;
 </script>
@@ -120,16 +144,10 @@
       </section>
     {/if}
     {#each connected as account (account.bank_account_id)}
-      <p class="hint">
-        {account.synced_to
-          ? m.accountState(account.label, date(account.synced_to))
-          : m.accountNever(account.label)}
-        {#if account.last_error}
-          <span class="error-text">
-            {errorMessage({ code: account.last_error, issues: [] })}
-          </span>
-        {/if}
-      </p>
+      <AccountDownload {account} onchanged={load} />
+    {/each}
+    {#each connections.filter((c) => c.provider !== "fio") as account (account.bank_account_id)}
+      <BankGap connection={account} label={account.label} onchanged={load} />
     {/each}
 
     {#if data.reversed_payments.length > 0}
@@ -140,12 +158,19 @@
           {#each data.reversed_payments as item (item.movement.id)}
             <li>
               <MovementInfo movement={item.movement} />
-              <div>
+              <div class="row">
                 <button
                   class="link"
                   onclick={() => router.go({ name: "invoice", id: item.invoice_id })}
                 >
                   {m.invoice(item.number)}
+                </button>
+                <button
+                  disabled={busy}
+                  aria-label={m.actionFor(m.reversedSeen, m.invoice(item.number))}
+                  onclick={() => acknowledge(item.movement.id, item.number)}
+                >
+                  {m.reversedSeen}
                 </button>
               </div>
             </li>
@@ -159,12 +184,13 @@
         title={m.suggestions}
         suggestions={data.suggestions}
         emptyText={m.noSuggestions}
+        assignable
         onchanged={load}
       />
     {/if}
 
     <p class="positive" role="status" tabindex="-1" bind:this={status}>{notice ?? ""}</p>
-    {#if !errorInList}<ErrorBox {error} />{/if}
+    {#if !errorInList}<ErrorBox {error} bind:this={errorBox} />{/if}
 
     {#if data.connected || data.unmatched.length > 0}
       <section>
@@ -172,13 +198,35 @@
           <h2>{m.unmatched}</h2>
           {#if data.unmatched.length > 1}
             <button
+              bind:this={hideAllButton}
               disabled={busy}
-              onclick={() => hide((data?.unmatched ?? []).map((u) => u.movement.id))}
+              aria-expanded={hidingAll}
+              onclick={toggleHideAll}
             >
               {m.dismissAll}
             </button>
           {/if}
         </div>
+        {#if hidingAll && data.unmatched.length > 1}
+          {@const ids = data.unmatched.map((u) => u.movement.id)}
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <div
+            class="question"
+            role="group"
+            aria-label={m.dismissAll}
+            tabindex="-1"
+            bind:this={hideAllPanel}
+            onkeydown={(event) => {
+              if (event.key === "Escape" && !busy) toggleHideAll();
+            }}
+          >
+            <p><strong>{m.dismissAllConfirm(ids.length)}</strong> {m.dismissAllHint}</p>
+            <div class="row">
+              <button disabled={busy} onclick={() => hide(ids)}>{m.dismissAllYes}</button>
+              <button disabled={busy} onclick={toggleHideAll}>{i18n.m.common.cancel}</button>
+            </div>
+          </div>
+        {/if}
         {#if data.unmatched.length === 0}
           <p class="muted">{m.noUnmatched}</p>
         {:else}
@@ -225,7 +273,7 @@
                     oncancel={() => (assigning = null)}
                   />
                 {/if}
-                {#if errorFor === movement.id}<ErrorBox {error} />{/if}
+                {#if errorFor === movement.id}<ErrorBox {error} bind:this={errorBox} />{/if}
               </li>
             {/each}
           </ul>
@@ -284,9 +332,15 @@
   li:last-child {
     padding-bottom: 0;
   }
+  .question {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
   .row {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-3);
   }
   .positive {

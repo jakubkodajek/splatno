@@ -426,21 +426,32 @@ export const cs = {
     deletesToken: "Uložením se token smaže z úložiště hesel. Stažené pohyby zůstanou.",
     tokenSaved: "Token uložen",
     tokenMissing: "Token není uložený",
+    tokenUnreadable: "Token teď nejde přečíst",
     token: "Token z Fio",
     newToken: "Nový token z Fio",
-    tokenHelp:
-      "V internetbankingu Fio otevřete Nastavení, API a vytvořte token s právem „Sledování účtu“ (jen čtení). Použijte ho jen ve Splatnu: jiný program se stejným tokenem by blokoval dotazy. Token platí nejvýš 180 dní; zapněte automatické prodlužování. Funguje až 5 minut po potvrzení.",
+    tokenIntro: "Token je přístupový klíč, kterým Splatno čte pohyby na účtu.",
+    tokenSteps: [
+      "V internetbankingu Fio otevřete Nastavení → API a vytvořte nový token.",
+      "Zvolte právo „Sledování účtu“. Splatnu stačí čtení, právo zadávat platby mu nedávejte.",
+      "Nastavte platnost, nejvýš 180 dní. Zapněte i automatické prodlužování: platnost se obnoví při každém přihlášení do banky. Bez přihlášení token vyprší.",
+      "Token potvrďte a vložte sem. Fungovat začne 5 minut po potvrzení.",
+    ],
+    tokenOnlyHere:
+      "Token používejte jen ve Splatnu. Banka dovoluje jeden dotaz za 30 sekund a jiný program by ho blokoval.",
     tokenStorage:
       "Token se uloží jen do úložiště hesel systému, ne do databáze ani do zálohy. Splatno ho znovu nezobrazí.",
     saveToken: "Uložit token",
     savingToken: "Ukládám…",
-    tokenSavedNotice: "Token je uložený. Teď ověřte připojení.",
+    tokenSavedNotice: 
+      "Token je uložený. Pokud jste ho právě vytvořili, počkejte 5 minut a pak ověřte připojení.",
     replaceToken: "Nahradit token",
     removeToken: "Odebrat token",
     removeConfirm:
-      "Token se smaže z tohoto počítače a Splatno přestane pohyby stahovat. Stažené pohyby zůstanou. V bance platí dál, zrušíte ho v internetbankingu.",
+      "Token se smaže z tohoto počítače a Splatno přestane pohyby stahovat. Stažené pohyby zůstanou. V bance platí dál, zrušte ho přímo u banky.",
     removeYes: "Ano, odebrat",
     removed: "Token je odebraný.",
+    removeFailed:
+      "Token se nepodařilo smazat, proto napojení zůstalo beze změny. Jak token zrušit přímo v bance, vám řekne Fio.",
     verify: "Ověřit připojení",
     verifying: "Ověřuji připojení…",
     verified: "Připojení funguje a token patří k tomuto účtu.",
@@ -453,6 +464,12 @@ export const cs = {
       `Návrhy k potvrzení: ${exact}, ke kontrole: ${check}.`,
     gap: (from: string, to: string) =>
       `Pohyby od ${from} do ${to} už nejdou stáhnout. Zkontrolujte je v internetbankingu a případné úhrady označte ručně u faktury.`,
+    gapDone: "Mám zkontrolováno",
+    gapConfirm: (from: string, to: string) =>
+      `Prošli jste v internetbankingu pohyby od ${from} do ${to}? Upozornění zmizí a Splatno už tyto dny nepřipomene.`,
+    gapYes: "Ano, zkontrolováno",
+    changedDay: (ref: string, stored: string, reported: string) =>
+      `Banka přesunula pohyb ${ref} z ${stored} na ${reported}. Splatno si nechává původní den.`,
     openPayments: "Otevřít Platby",
     lastSuccess: "Poslední synchronizace",
     never: "zatím neproběhla",
@@ -465,11 +482,19 @@ export const cs = {
     notConnected: "Žádný účet není napojený na banku, nové pohyby se nestahují.",
     connect: "Nastavit napojení",
     openSettings: "Nastavení banky",
-    accountState: (label: string, to: string) => `${label}: staženo do ${to}`,
+    accountState: (label: string, at: string) => `${label}: naposledy staženo ${at}`,
     accountNever: (label: string) => `${label}: zatím nic nestaženo`,
+    download: "Stáhnout nové platby",
+    downloaded: (inserted: number) =>
+      inserted === 0 ? "Hotovo, nic nového nepřišlo." : `Hotovo. Nových pohybů: ${inserted}.`,
+    /** `label` only when more than one account is connected. */
+    notDownloading: (label: string | null) =>
+      label ? `Platby z Fio (${label}) se nestahují.` : "Platby z Fio se nestahují.",
+    lastDay: (to: string) => `Poslední stažený den: ${to}.`,
+    findOutWhy: "Zjistit proč",
     suggestions: "Návrhy k potvrzení",
     noSuggestions: "Žádná platba nečeká na potvrzení.",
-    dashboardTitle: "Přišla platba",
+    dashboardTitle: (n: number) => (n > 1 ? "Přišly platby" : "Přišla platba"),
     /** Every suggestion that is not `exact`, so not "ke kontrole": that is
      *  the sync result's word for the ones one click does not confirm. */
     more: (n: number) =>
@@ -480,6 +505,13 @@ export const cs = {
     reversed: "Vrácené platby",
     reversedNote:
       "Banka tyto potvrzené platby později vrátila. Faktura zůstává uhrazená, protože stav nejde vzít zpět. Zkontrolujte je u odběratele.",
+    reversedSeen: "Beru na vědomí",
+    reversedSeenNotice: (number: string) =>
+      `Upozornění je zavřené. U faktury ${number} zůstává poznámka, že banka platbu vrátila.`,
+    reversedHere:
+      "Banka tuto platbu později vrátila. Faktura je dál vedená jako uhrazená, ověřte to u odběratele.",
+    reversedFor: (number: string) => `Banka vrátila platbu k faktuře ${number}.`,
+    showPayments: "Zobrazit v Platbách",
     limited: (max: number) => `Zobrazuje se posledních ${max}.`,
     unknownPayer: "Neznámý plátce",
     vs: "VS",
@@ -504,7 +536,7 @@ export const cs = {
       check: "Souhlasí variabilní symbol, částka i měna, ale není to jednoznačné.",
       vs_only: "Souhlasí variabilní symbol, částka nebo měna ne.",
       amount_only: "Platba nemá použitelný variabilní symbol, souhlasí jen částka a měna.",
-      already_paid: "Fakturu jste označili ručně. Připojením se datum úhrady nezmění.",
+      already_paid: "Souhlasí variabilní symbol, částka i měna.",
       manual: "Splatno tuto dvojici samo nenavrhuje.",
     },
     reason: {
@@ -512,21 +544,43 @@ export const cs = {
       several_movements: "Stejně sedí i jiná platba.",
       before_issue: "Platba přišla před vystavením faktury.",
     },
+    /** Beside the button of a match that one click confirms. */
+    finalPaid: (when: string) =>
+      `Potvrzením se faktura označí jako uhrazená dne ${when}. Nejde to vzít zpět.`,
+    finalLinked:
+      "Fakturu jste označili ručně. Platba se k ní jen připojí, datum úhrady se nezmění. Nejde to vzít zpět.",
     confirm: "Potvrdit úhradu",
     link: "Připojit platbu",
     review: "Potvrdit…",
     confirmTitle: (number: string) => `Potvrdit platbu k faktuře ${number}?`,
     amounts: (paid: string, total: string) => `Platba ${paid}, faktura na ${total}.`,
     willBePaid: (when: string) =>
-      `Faktura bude označená jako uhrazená dne ${when}. Tohle nejde vzít zpět.`,
+      `Faktura bude označená jako uhrazená dne ${when}. Nejde to vzít zpět.`,
     willBeLinked:
-      "Faktura už je uhrazená, platba se k ní jen připojí a datum úhrady se nezmění. Tohle nejde vzít zpět.",
+      "Faktura už je uhrazená, platba se k ní jen připojí a datum úhrady se nezmění. Nejde to vzít zpět.",
+    /** The whole invoice becomes paid although the amounts differ. */
+    mismatch: {
+      currency:
+        "Měna se neshoduje. Faktura se přesto označí jako celá uhrazená a zbytek už Splatno nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
+      less:
+        "Částky se neshodují. Faktura se přesto označí jako celá uhrazená a zbytek už Splatno nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
+      more:
+        "Částky se neshodují, přišlo víc. Faktura se označí jako uhrazená a přeplatek Splatno nebude hlídat.",
+    },
     confirmYes: "Ano, potvrdit",
-    confirmed: (number: string) => `Platba je potvrzená u faktury ${number}.`,
-    reject: "Nepatří k faktuře",
-    rejected: (number: string) => `Platba se už k faktuře ${number} nebude nabízet.`,
+    confirmAnyway: "Přesto označit jako uhrazenou",
+    paid: (number: string, when: string) =>
+      `Faktura ${number} je označená jako uhrazená dne ${when}.`,
+    linkedTo: (number: string) => `Platba je připojená k faktuře ${number}.`,
+    reject: "Nepatří k této faktuře",
+    rejected: (number: string) =>
+      `Platba se už k faktuře ${number} nebude nabízet. Ručně ji přiřadíte v Platbách.`,
     dismiss: "Skrýt",
     dismissAll: "Skrýt všechny",
+    dismissAllConfirm: (n: number) =>
+      n < 5 ? `Skrýt všechny ${n} platby?` : `Skrýt všech ${n} plateb?`,
+    dismissAllHint: "Vrátit je pak můžete jen po jedné.",
+    dismissAllYes: "Ano, skrýt",
     dismissHint: "Skryjte platby, které nejsou za faktury. Vrátit je můžete kdykoli.",
     dismissedNotice: (n: number) => (n === 1 ? "Platba je skrytá." : `Skryto plateb: ${n}.`),
     restore: "Vrátit",
@@ -535,6 +589,7 @@ export const cs = {
     vsInvoice: (number: string, status: string) =>
       `Variabilní symbol patří faktuře ${number} (${status.toLocaleLowerCase("cs")}).`,
     assign: "Přiřadit k faktuře",
+    assignOther: "Přiřadit k jiné faktuře",
     assignTitle: "Vyberte fakturu",
     assignSearch: "Číslo nebo odběratel",
     noInvoices: "Není tu žádná vystavená faktura, ke které by platba šla přiřadit.",
@@ -721,25 +776,34 @@ export const cs = {
     bank_too_soon: "Banka dovoluje jeden dotaz za 30 sekund. Zkuste to za chvíli.",
     bank_busy:
       "Token právě použil jiný program nebo jste se ptali příliš brzy. Počkejte 30 sekund. Pro Splatno si vytvořte vlastní token.",
-    bank_too_many_movements: "Banka má za období víc než 50 000 pohybů a nevydá je najednou.",
+    bank_too_many_movements: 
+      "Banka má za toto období víc než 50 000 pohybů a nevydá je najednou. Úhrady označte ručně u faktury.",
     bank_history_locked:
-      "Banka chce pro pohyby starší 90 dní zvláštní povolení. V internetbankingu otevřete Nastavení, API a klikněte na zámek u tokenu; povolení platí 10 minut. Pak synchronizaci zopakujte.",
+      "Banka chce pro pohyby starší 90 dní zvláštní povolení. V internetbankingu otevřete Nastavení → API a klikněte na ikonu zámku; povolení platí 10 minut. Pak synchronizaci zopakujte.",
     bank_token_rejected:
-      "Banka token nepřijala: neexistuje, vypršel nebo není aktivní. Nový token funguje až 5 minut po potvrzení. Pokud je token v pořádku, může jít o výpadek banky.",
+      "Banka token nepřijala: vypršel, byl zrušený nebo ještě nezačal platit. Nový token začne fungovat 5 minut po potvrzení. Pokud vypršel, vytvořte v internetbankingu Fio nový a v Nastavení klikněte na Nahradit token. Pokud platí, může jít o výpadek banky.",
     bank_request_refused: "Banka dotazu nerozuměla. Jde nejspíš o chybu Splatna; nahlaste ji.",
     bank_unavailable: "Banka teď neodpovídá. Zkuste to později.",
     bank_bad_response: "Banka vrátila odpověď, které Splatno nerozumí. Nic se neuložilo.",
+    bank_movement_changed:
+      "Banka teď u jednoho už staženého pohybu uvádí jinou částku nebo měnu, proto se nic neuložilo a nové platby se nestahují. Porovnejte pohyby v Platbách s internetbankingem; úhrady zatím označujte ručně u faktury.",
     bank_account_mismatch:
-      "Token patří k jinému účtu, než který máte v Nastavení. Nic se neuložilo.",
-    bank_currency_mismatch: "Účet v bance má jinou měnu než účet v Nastavení.",
-    bank_token_missing: "Token na tomto počítači není uložený. Vložte ho v Nastavení.",
-    keychain_unavailable: "Úložiště hesel systému není dostupné.",
-    keychain_locked: "Úložiště hesel systému je zamčené nebo přístup odmítlo.",
+      "Token patří k jinému účtu. Vytvořte token pro účet, který máte v Nastavení. Nic se neuložilo.",
+    bank_currency_mismatch:
+      "Účet v bance má jinou měnu než v Nastavení. Přidejte účet se správnou měnou a napojte ho.",
+    bank_token_missing:
+      "V tomto počítači není uložený token. Vložte ho v Nastavení do pole „Token z Fio“.",
+    keychain_unavailable:
+      "Splatno se nedostane k úložišti hesel v počítači (Klíčenka na Macu, Správce přihlašovacích údajů ve Windows, GNOME Keyring nebo KWallet na Linuxu). Bez něj token nejde uložit ani přečíst. Zkontrolujte, že úložiště běží, a zkuste to znovu.",
+    keychain_locked:
+      "Úložiště hesel v počítači je zamčené nebo Splatnu nepovolilo přístup. Odemkněte ho, přístup povolte a zkuste to znovu.",
     bank_not_connected: "Účet není napojený na banku. Napojení vyberete v Nastavení.",
     bank_provider_unavailable: "Napojení na tuto banku Splatno zatím neumí.",
     bank_provider_wrong_bank: "Fio lze vybrat jen u účtu s kódem banky 2010.",
     bank_account_duplicate: "Stejný účet už je napojený.",
     bank_connection_changed: "Napojení se mezitím změnilo. Nic se neuložilo.",
+    bank_gap_changed:
+      "Nestažené dny se mezitím změnily. Zkontrolujte nově uvedené období a potvrďte znovu.",
     bank_match_changed:
       "Návrh se mezitím změnil, takže se nic nepotvrdilo. Zkontrolujte ho a potvrďte znovu.",
     bank_movement_assigned: "Tato platba už patří k faktuře.",
@@ -749,6 +813,11 @@ export const cs = {
     internal: "Neočekávaná chyba aplikace.",
     unknown: (code: string) => `Neznámá chyba (${code}).`,
   },
+  /** Used instead of `errors` when the error names a booking day. */
+  errorsWithDay: {
+    bank_movement_changed: (day: string) =>
+      `Banka teď u pohybu z ${day} uvádí jinou částku nebo měnu než dřív, proto se nic neuložilo a nové platby se nestahují. Porovnejte ho s internetbankingem; úhrady zatím označujte ručně u faktury.`,
+  } as Record<string, (day: string) => string>,
   /** Whole sentences for one field and issue code, where the generic
    *  "field: problem" wording would not say what to do. */
   issueText: {

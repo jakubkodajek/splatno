@@ -62,6 +62,7 @@ const COMMANDS: &[&str] = &[
     "remove_bank_token",
     "verify_bank_connection",
     "sync_bank_account",
+    "clear_bank_gap",
     "bank_overview",
     "invoice_bank_payments",
     "assignable_invoices",

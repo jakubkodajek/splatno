@@ -23,6 +23,16 @@
 
   const m = $derived(i18n.m.payments);
   const title = $derived(m.confirmTitle(candidate.number));
+  const alreadyPaid = $derived(candidate.status === "paid");
+  /** What does not fit. Only an invoice that becomes paid by this needs the
+   *  warning; it becomes paid as a whole, whatever amount came. */
+  const mismatch = $derived.by(() => {
+    if (alreadyPaid) return null;
+    if (movement.currency !== candidate.currency) return m.mismatch.currency;
+    if (movement.amount < candidate.total) return m.mismatch.less;
+    if (movement.amount > candidate.total) return m.mismatch.more;
+    return null;
+  });
 
   // Bring the question to keyboard and screen reader users, but not the
   // focus to the button: confirming stays a separate, deliberate step.
@@ -60,11 +70,14 @@
       money(candidate.total, candidate.currency),
     )}
   </p>
+  {#if mismatch}<p class="warning"><strong>{mismatch}</strong></p>{/if}
   <p class="warning">
-    {candidate.status === "paid" ? m.willBeLinked : m.willBePaid(date(movement.booked_on))}
+    {alreadyPaid ? m.willBeLinked : m.willBePaid(date(movement.booked_on))}
   </p>
   <div class="row">
-    <button class="primary" disabled={busy} onclick={onconfirm}>{m.confirmYes}</button>
+    <button class="primary" disabled={busy} onclick={onconfirm}>
+      {mismatch ? m.confirmAnyway : m.confirmYes}
+    </button>
     <button disabled={busy} onclick={cancel}>{i18n.m.common.cancel}</button>
   </div>
 </div>

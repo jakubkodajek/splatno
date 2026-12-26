@@ -3,8 +3,10 @@
   // token, checking the connection and downloading. The token only goes in:
   // the field is emptied once it is saved, and core never sends it back.
   import { onDestroy, tick } from "svelte";
+  import BankGap from "./BankGap.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import { api } from "../lib/api";
+  import { isKeychainError, waitSeconds } from "../lib/bank";
   import { date, timestamp } from "../lib/format";
   import { errorMessage, i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
@@ -20,9 +22,6 @@
 
   const providers: BankProvider[] = ["none", "fio", "moneta", "other"];
   const FIO_BANK_CODE = "2010";
-  /** Longer waits only come from a clock that was moved back; core ignores
-   *  them too. The rule itself (31 s) is in core. */
-  const MAX_WAIT_S = 35;
 
   /** The unsaved choice; null = as stored. */
   let choice = $state<BankProvider | null>(null);
@@ -37,6 +36,11 @@
   let now = $state(Date.now());
   let tokenInput: HTMLInputElement | undefined = $state();
   let result: HTMLDivElement | undefined = $state();
+  let errorBox: ErrorBox | undefined = $state();
+  let root: HTMLDivElement | undefined = $state();
+  let removePanel: HTMLDivElement | undefined = $state();
+  let replaceButton: HTMLButtonElement | undefined = $state();
+  let removeButton: HTMLButtonElement | undefined = $state();
 
   const timer = setInterval(() => (now = Date.now()), 1000);
   onDestroy(() => clearInterval(timer));
@@ -48,12 +52,16 @@
   const deletesToken = $derived(
     connection.token_set && connection.provider === "fio" && selected !== "fio",
   );
-  const wait = $derived.by(() => {
-    if (!connection.next_request_at) return 0;
-    const seconds = Math.ceil((new Date(connection.next_request_at).getTime() - now) / 1000);
-    return seconds > 0 && seconds <= MAX_WAIT_S ? seconds : 0;
-  });
+  const wait = $derived(waitSeconds(connection, now));
   const blocked = $derived(running !== null || wait > 0);
+  /** Saved, but the system does not hand it over: no green mark then. */
+  const unreadable = $derived(
+    connection.token_set && isKeychainError(error ? error.code : connection.last_error),
+  );
+  /** The token had to go first and could not, so nothing changed. */
+  const removeFailed = $derived(
+    (failed === "remove" || failed === "provider") && isKeychainError(error?.code),
+  );
   const tokenError = $derived(failed === "token" && error?.code === "validation_failed");
 
   function available(provider: BankProvider): boolean {
@@ -80,10 +88,14 @@
     now = Date.now();
     running = null;
     // The pressed button may be gone or was disabled. The two request
-    // buttons keep the focus themselves.
+    // buttons keep the focus themselves, unless they went with the token.
     await tick();
+    const keepsFocus =
+      (action === "verify" || action === "sync") && document.activeElement !== document.body;
+    if (keepsFocus) return;
     if (failed === "token") tokenInput?.focus();
-    else if (action !== "verify" && action !== "sync" && !failed) result?.focus();
+    else if (failed) errorBox?.focus();
+    else result?.focus();
   }
 
   const saveProvider = () =>
@@ -128,22 +140,37 @@
     });
   }
 
-  function toggleReplace(): void {
+  async function toggleReplace(): Promise<void> {
     token = "";
     replacing = !replacing;
     removing = false;
     if (failed === "token") error = null;
+    await tick();
+    (replacing ? tokenInput : replaceButton)?.focus();
   }
 
-  function toggleRemove(): void {
+  async function toggleRemove(): Promise<void> {
     token = "";
     removing = !removing;
     replacing = false;
+    await tick();
+    (removing ? removePanel : removeButton)?.focus();
+  }
+
+  async function cancelProvider(): Promise<void> {
+    choice = null;
+    await tick();
+    root?.querySelector<HTMLInputElement>("input[type=radio]:checked")?.focus();
+  }
+
+  /** Closes an open panel with Escape, like its Zrušit button. */
+  function onEscape(event: KeyboardEvent, close: () => void): void {
+    if (event.key === "Escape" && running === null) close();
   }
 </script>
 
-<div class="connection" role="group" aria-labelledby="{uid}-title">
-  <h3 id="{uid}-title">
+<div class="connection" role="group" aria-labelledby="{uid}-title" bind:this={root}>
+  <h3 id="{uid}-title" tabindex="-1">
     {connection.label}
     <span class="muted mono">
       {connection.account_number}/{connection.bank_code} · {connection.currency}
@@ -177,22 +204,28 @@
       <button class="primary" disabled={running !== null} onclick={saveProvider}>
         {deletesToken ? m.saveProviderDeletes : m.saveProvider}
       </button>
-      <button disabled={running !== null} onclick={() => (choice = null)}>
+      <button disabled={running !== null} onclick={cancelProvider}>
         {i18n.m.common.cancel}
       </button>
     </div>
   {:else if connection.provider === "fio"}
     <div class="row">
-      <span class="pill" class:positive={connection.token_set}>
+      <span class="pill" class:positive={connection.token_set && !unreadable}>
         <span class="dot" aria-hidden="true"></span>
-        {connection.token_set ? m.tokenSaved : m.tokenMissing}
+        {unreadable ? m.tokenUnreadable : connection.token_set ? m.tokenSaved : m.tokenMissing}
       </span>
       {#if connection.token_set}
-        <button disabled={running !== null} aria-expanded={replacing} onclick={toggleReplace}>
+        <button
+          bind:this={replaceButton}
+          disabled={running !== null}
+          aria-expanded={replacing}
+          onclick={toggleReplace}
+        >
           {m.replaceToken}
         </button>
         <button
           class="danger"
+          bind:this={removeButton}
           disabled={running !== null}
           aria-expanded={removing}
           onclick={toggleRemove}
@@ -203,11 +236,24 @@
     </div>
 
     {#if removing && connection.token_set}
-      <p>{m.removeConfirm}</p>
-      <div class="row">
-        <button class="danger" disabled={running !== null} onclick={removeToken}>
-          {m.removeYes}
-        </button>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="panel"
+        role="group"
+        aria-label={m.removeToken}
+        tabindex="-1"
+        bind:this={removePanel}
+        onkeydown={(event) => onEscape(event, toggleRemove)}
+      >
+        <p>{m.removeConfirm}</p>
+        <div class="row">
+          <button class="danger" disabled={running !== null} onclick={removeToken}>
+            {m.removeYes}
+          </button>
+          <button disabled={running !== null} onclick={toggleRemove}>
+            {i18n.m.common.cancel}
+          </button>
+        </div>
       </div>
     {/if}
 
@@ -218,6 +264,14 @@
           saveToken();
         }}
       >
+        <div class="hint help" id="{uid}-help">
+          <p>{m.tokenIntro}</p>
+          <ol>
+            {#each m.tokenSteps as step (step)}<li>{step}</li>{/each}
+          </ol>
+          <p>{m.tokenOnlyHere}</p>
+          <p>{m.tokenStorage}</p>
+        </div>
         <label class="field">
           {connection.token_set ? m.newToken : m.token}
           <input
@@ -229,16 +283,20 @@
             readonly={running !== null}
             aria-invalid={tokenError}
             aria-describedby="{uid}-help"
+            onkeydown={(event) => {
+              if (replacing) onEscape(event, toggleReplace);
+            }}
           />
         </label>
-        <div class="hint help" id="{uid}-help">
-          <p>{m.tokenHelp}</p>
-          <p>{m.tokenStorage}</p>
-        </div>
         <div class="row">
           <button class="primary" type="submit" disabled={running !== null || !token.trim()}>
             {running === "token" ? m.savingToken : m.saveToken}
           </button>
+          {#if replacing}
+            <button type="button" disabled={running !== null} onclick={toggleReplace}>
+              {i18n.m.common.cancel}
+            </button>
+          {/if}
         </div>
       </form>
     {/if}
@@ -246,11 +304,16 @@
     {#if connection.token_set}
       <!-- aria-disabled, not disabled: the pressed button keeps the focus. -->
       <div class="row">
+        <button
+          class:primary={!connection.verified_at && !replacing}
+          aria-disabled={blocked}
+          aria-describedby="{uid}-wait"
+          onclick={verify}
+        >
+          {m.verify}
+        </button>
         <button aria-disabled={blocked} aria-describedby="{uid}-wait" onclick={sync}>
           {m.sync}
-        </button>
-        <button aria-disabled={blocked} aria-describedby="{uid}-wait" onclick={verify}>
-          {m.verify}
         </button>
         <span class="hint" id="{uid}-wait">
           {#if running === null && wait > 0}{m.wait(wait)}{/if}
@@ -271,9 +334,11 @@
       {#if report.exact > 0 || report.to_check > 0}
         <p>{m.syncedMatches(report.exact, report.to_check)}</p>
       {/if}
-      {#if report.gap}
-        <p class="warning">{m.gap(date(report.gap.from), date(report.gap.to))}</p>
-      {/if}
+      {#each report.changed as moved (moved.bank_ref)}
+        <p class="warning">
+          {m.changedDay(moved.bank_ref, date(moved.stored_on), date(moved.reported_on))}
+        </p>
+      {/each}
     {:else if notice}
       <p class="positive-text">{notice}</p>
     {/if}
@@ -285,7 +350,9 @@
       </button>
     </div>
   {/if}
-  <ErrorBox {error} />
+  <ErrorBox {error} bind:this={errorBox} />
+  {#if removeFailed}<p class="warning">{m.removeFailed}</p>{/if}
+  <BankGap {connection} {onchanged} />
 
   {#if connection.provider === "fio" && selected === "fio"}
     {#if !error && !running && connection.last_error}
@@ -356,6 +423,15 @@
   form input {
     max-width: 480px;
   }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .help ol {
+    margin: 0;
+    padding-left: var(--space-6);
+  }
   .help {
     display: flex;
     flex-direction: column;
@@ -373,12 +449,14 @@
     flex-direction: column;
     gap: var(--space-1);
   }
-  button[aria-disabled="true"] {
+  button[aria-disabled="true"]:not(.primary) {
     color: var(--text-muted);
+  }
+  button[aria-disabled="true"] {
     cursor: default;
     opacity: 0.6;
   }
-  button[aria-disabled="true"]:hover {
+  button[aria-disabled="true"]:not(.primary):hover {
     background: var(--surface);
   }
   .pill {

@@ -22,6 +22,7 @@
 //! | write PDF or ISDOC to a file              | yes | yes | no  |
 //! | read obligations report and alerts        | yes | yes | yes |
 //! | connect a bank account, verify, sync      | yes | yes | no  |
+//! | mark days not downloaded as checked       | yes | yes | no  |
 //! | read bank movements and suggestions       | yes | yes | no  |
 //! | confirm, reject, dismiss a bank payment   | yes | no  | no  |
 //!

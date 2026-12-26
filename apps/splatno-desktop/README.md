@@ -86,7 +86,14 @@ the dashboard and the invoice detail show which invoice a payment may belong
 to ([docs/bank-sync.md](../../docs/bank-sync.md)). The commands in
 `src/commands/bank.rs` that wait for the bank or the keychain run on a second
 database connection (`AppState::with_own_db`), so the window stays usable. The
-app also downloads once at start, last of the start-up work.
+app also downloads once at start, last of the start-up work. The dashboard says
+when downloads fail, days are missing or the bank reversed a payment
+(`BankNotices.svelte`). It reads the local data again every 30 seconds, but not
+while the pointer or the focus is on the bank cards: rows must not move just
+before a click that cannot be taken back.
+
+An error that names a movement carries its booking day in `CommandError.day`
+(`src/error.rs`); every other error is only a code.
 
 The token goes from the window to the keychain and never back. Text from the
 bank is untrusted: `MovementInfo.svelte` shows it as plain text.

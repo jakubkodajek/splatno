@@ -383,6 +383,19 @@ fn stored_movements_are_immutable() {
     );
 }
 
+/// Without the trigger the foreign key would refuse this too, but only while
+/// foreign keys are switched on. The code proves which of them did.
+#[test]
+fn a_trigger_keeps_linked_movements() {
+    let (db, id) = issued_invoice();
+    insert_movement(&db, 1, 850_000).expect("movement");
+    link(&db, 1, &id).expect("link");
+    assert_refused(
+        db.conn().execute("DELETE FROM bank_movements", []),
+        "bank_movement_immutable",
+    );
+}
+
 #[test]
 fn payment_links_are_final() {
     let (db, id) = issued_invoice();
@@ -443,6 +456,48 @@ fn replacing_a_linked_movement_or_a_link_is_refused() {
     link(&db, 2, &id).expect("another movement may still be linked");
 }
 
+/// The same trick changes an unlinked movement, which may be linked later.
+#[test]
+fn an_unlinked_movement_cannot_be_replaced_with_other_content() {
+    let (db, _) = issued_invoice();
+    insert_movement(&db, 1, 500).expect("movement");
+    // The same row, then another row with the bank's ID of the first.
+    for (row_id, bank_ref) in [(1, "99"), (3, "1")] {
+        let result = db.conn().execute(
+            "INSERT OR REPLACE INTO bank_movements
+                 (id, bank_account_id, provider, bank_ref, booked_on, amount_minor,
+                  currency, downloaded_at)
+             VALUES (?1, 1, 'fio', ?2, '2026-11-20', 999, 'CZK', 'x')",
+            params![row_id, bank_ref],
+        );
+        assert_refused(result, "bank_movement_immutable");
+    }
+    let kept: (i64, String, i64) = db
+        .conn()
+        .query_row(
+            "SELECT id, bank_ref, amount_minor FROM bank_movements",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("one row");
+    assert_eq!(kept, (1, "1".to_owned(), 500));
+}
+
+/// An INTEGER PRIMARY KEY that is NULL gets the next row id, and a BEFORE
+/// trigger does not see which one.
+#[test]
+fn a_link_without_movement_id_cannot_point_to_an_outgoing_movement() {
+    let (db, id) = issued_invoice();
+    insert_movement(&db, 1, -850_000).expect("outgoing");
+    let result = db.conn().execute(
+        "INSERT INTO bank_payment_links (movement_id, invoice_id, match_kind, created_by,
+                                         created_at)
+         VALUES (NULL, ?1, 'exact', 'gui', 'x')",
+        params![id],
+    );
+    assert_refused(result, "bank_link_invalid");
+}
+
 #[test]
 fn only_incoming_payments_of_issued_invoices_can_be_linked() {
     let (mut db, id) = issued_invoice();
@@ -491,7 +546,7 @@ fn bank_rows_are_checked() {
          VALUES (1, 'fio', '1', '2026-11-21', 5, 'CZK', 'x')",
         [],
     );
-    assert_refused(twin, "UNIQUE");
+    assert_refused(twin, "bank_movement_immutable");
     let movement = |provider: &str, bank_ref: &str, day: &str, currency: &str| {
         conn.execute(
             "INSERT INTO bank_movements (bank_account_id, provider, bank_ref, booked_on,
@@ -530,6 +585,30 @@ fn bank_rows_are_checked() {
         "'fio', 'x', 'bank_busy', 'x', '2026-11-21'",
     )
     .expect("valid row");
+}
+
+/// The days no request covered are stored as a pair.
+#[test]
+fn a_gap_has_both_days_or_none() {
+    let (db, _) = issued_invoice();
+    let connection = |from: Option<&str>, to: Option<&str>| {
+        db.conn().execute(
+            "INSERT INTO bank_connections (bank_account_id, updated_at, provider, gap_from, gap_to)
+             VALUES (1, 'x', 'fio', ?1, ?2)",
+            params![from, to],
+        )
+    };
+    let (first, last) = (Some("2026-11-01"), Some("2026-11-02"));
+    for (from, to) in [(first, None), (None, last), (Some("yesterday"), last)] {
+        assert_refused(connection(from, to), "CHECK");
+    }
+    connection(first, last).expect("both days");
+    db.conn()
+        .execute(
+            "UPDATE bank_connections SET gap_from = NULL, gap_to = NULL",
+            [],
+        )
+        .expect("no gap");
 }
 
 /// A file at version 8 (before the bank sync) gains the bank tables and

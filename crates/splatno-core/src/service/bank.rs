@@ -31,6 +31,7 @@ use crate::error::{Error, Result, check};
 use crate::money::{Amount, Currency};
 use crate::service::require_not_mcp;
 
+pub use crate::domain::bank_movement::DateGap;
 pub use download::{sync, sync_due, verify};
 pub use payments::{
     assignable_invoices, confirm_payment, invoice_payments, overview, reject_match, set_dismissed,
@@ -62,6 +63,9 @@ pub struct ConnectionView {
     pub last_success_at: Option<DateTime<Utc>>,
     /// Movements up to and including this day were downloaded.
     pub synced_to: Option<NaiveDate>,
+    /// Days that can no longer be downloaded and must be checked by hand.
+    /// Stays until [`clear_gap`]; later gaps widen it.
+    pub gap: Option<DateGap>,
     /// An error code.
     pub last_error: Option<String>,
     pub last_error_at: Option<DateTime<Utc>>,
@@ -69,11 +73,14 @@ pub struct ConnectionView {
     pub next_request_at: Option<DateTime<Utc>>,
 }
 
-/// Days that no request covered, both included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct DateGap {
-    pub from: NaiveDate,
-    pub to: NaiveDate,
+/// A stored movement the bank now reports on another day. The stored row
+/// stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChangedMovement {
+    /// The bank's ID of the movement.
+    pub bank_ref: String,
+    pub stored_on: NaiveDate,
+    pub reported_on: NaiveDate,
 }
 
 /// What one sync did.
@@ -89,8 +96,11 @@ pub struct SyncReport {
     pub exact: u32,
     /// Suggestions of this account that need a closer look.
     pub to_check: u32,
-    /// Days that can no longer be downloaded and must be checked by hand.
+    /// Days this sync found that can no longer be downloaded. All of them,
+    /// earlier syncs included, are in [`ConnectionView::gap`].
     pub gap: Option<DateGap>,
+    /// Reported by every sync whose period still covers the movement.
+    pub changed: Vec<ChangedMovement>,
 }
 
 /// The outcome for one account in [`sync_due`].
@@ -174,10 +184,19 @@ pub struct BankOverview {
     pub reversed_payments: Vec<ReversedPayment>,
 }
 
+/// A confirmed payment of an invoice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkedPayment {
+    #[serde(flatten)]
+    pub movement: MovementView,
+    /// The bank took the money back later. The invoice stays paid.
+    pub reversed: bool,
+}
+
 /// The bank payments of one invoice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InvoicePayments {
-    pub linked: Vec<MovementView>,
+    pub linked: Vec<LinkedPayment>,
     pub suggestions: Vec<PaymentSuggestion>,
 }
 
@@ -234,7 +253,7 @@ pub fn save_token(
         Ok(token) => token,
         Err(issue) => return check(vec![issue]),
     };
-    let account = db.read(|tx| Ok(load_connected(tx, account_id)?.0))?;
+    let (account, connection) = db.read(|tx| load_connected(tx, account_id))?;
     let key = token_key(&account)?;
     secrets.set(&key, &token).map_err(bank_error)?;
     let saved = db.write(|tx| {
@@ -247,6 +266,11 @@ pub fn save_token(
         // that no setting shows.
         secrets.delete(&key).map_err(bank_error)?;
         return Err(Error::Conflict("bank_connection_changed"));
+    }
+    if saved.is_err() && connection.token_saved_at.is_none() {
+        // Settings say there is no token, so there must be none. Best effort:
+        // the first error is the one to report.
+        let _ = secrets.delete(&key);
     }
     saved
 }
@@ -264,6 +288,31 @@ pub fn remove_token(
     db.write(|tx| {
         db::bank::set_token_saved(tx, account_id, None)?;
         audit(tx, actor, account_id, "remove_token", &json!({}))
+    })
+}
+
+/// Forgets the days that were not downloaded, after the user has checked them
+/// in internet banking. `seen` is the gap the user was shown; if a sync has
+/// changed it since, nothing happens (`bank_gap_changed`). Without a gap there
+/// is nothing to do.
+pub fn clear_gap(db: &mut Database, actor: Actor, account_id: i64, seen: DateGap) -> Result<()> {
+    require_not_mcp(actor, "clear_bank_gap")?;
+    db.write(|tx| {
+        load_account(tx, account_id)?;
+        let Some(gap) = db::bank::connection(tx, account_id)?.and_then(|c| c.gap) else {
+            return Ok(());
+        };
+        if gap != seen {
+            return Err(Error::Conflict("bank_gap_changed"));
+        }
+        db::bank::set_gap(tx, account_id, None)?;
+        audit(
+            tx,
+            actor,
+            account_id,
+            "clear_gap",
+            &json!({ "from": gap.from, "to": gap.to }),
+        )
     })
 }
 
@@ -307,6 +356,7 @@ fn connection_view(
         verified_at: None,
         last_success_at: None,
         synced_to: None,
+        gap: None,
         last_error: None,
         last_error_at: None,
         next_request_at: None,
@@ -317,6 +367,7 @@ fn connection_view(
         view.verified_at = connection.verified_at;
         view.last_success_at = connection.last_success_at;
         view.synced_to = connection.synced_to;
+        view.gap = connection.gap;
         view.last_error = connection.last_error;
         view.last_error_at = connection.last_error_at;
         view.next_request_at = connection

@@ -10,8 +10,8 @@ use uuid::Uuid;
 use super::sql;
 use crate::domain::actor::Actor;
 use crate::domain::bank_movement::{
-    BankConnection, BankMovement, BankProvider, MatchRejection, MovementRecord, NewMovement,
-    PaymentLink,
+    BankConnection, BankMovement, BankProvider, DateGap, MatchRejection, MovementRecord,
+    NewMovement, PaymentLink,
 };
 use crate::domain::payment_match::{MatchInvoice, MatchKind};
 use crate::error::Result;
@@ -78,6 +78,22 @@ pub fn set_last_request(conn: &Connection, account_id: i64, at: DateTime<Utc>) -
     Ok(())
 }
 
+/// Moves a reservation to `at`. Returns `false`, changing nothing, if another
+/// process has reserved a request since `reserved`.
+pub fn renew_request(
+    conn: &Connection,
+    account_id: i64,
+    reserved: DateTime<Utc>,
+    at: DateTime<Utc>,
+) -> Result<bool> {
+    let renewed = conn.execute(
+        "UPDATE bank_connections SET last_request_at = ?3, updated_at = ?4
+         WHERE bank_account_id = ?1 AND last_request_at = ?2",
+        params![account_id, reserved, at, sql::now()],
+    )?;
+    Ok(renewed == 1)
+}
+
 /// Puts back the time of the last request if `reserved` was never used,
 /// unless another process has reserved a request since.
 pub fn release_request(
@@ -94,30 +110,54 @@ pub fn release_request(
     Ok(())
 }
 
-/// The bank accepted the token for this account.
-pub fn record_verified(conn: &Connection, account_id: i64, at: DateTime<Utc>) -> Result<()> {
+/// The bank accepted the token for this account. `keep_error` leaves the last
+/// error in place, because it is not about the token.
+pub fn record_verified(
+    conn: &Connection,
+    account_id: i64,
+    at: DateTime<Utc>,
+    keep_error: bool,
+) -> Result<()> {
     conn.execute(
         "UPDATE bank_connections
-         SET verified_at = ?2, last_error = NULL, last_error_at = NULL, updated_at = ?3
+         SET verified_at = ?2,
+             last_error = CASE WHEN ?3 THEN last_error END,
+             last_error_at = CASE WHEN ?3 THEN last_error_at END,
+             updated_at = ?4
          WHERE bank_account_id = ?1",
-        params![account_id, at, sql::now()],
+        params![account_id, at, keep_error, sql::now()],
     )?;
     Ok(())
 }
 
-/// The movements up to `synced_to` are stored. The cursor never moves back.
+/// The movements up to `synced_to` are stored, except those of the days in
+/// `gap`. Both replace the stored values.
 pub fn record_synced(
     conn: &Connection,
     account_id: i64,
     at: DateTime<Utc>,
     synced_to: NaiveDate,
+    gap: Option<DateGap>,
 ) -> Result<()> {
-    record_verified(conn, account_id, at)?;
+    record_verified(conn, account_id, at, false)?;
     conn.execute(
-        "UPDATE bank_connections
-         SET last_success_at = ?2, synced_to = max(coalesce(synced_to, ?3), ?3)
+        "UPDATE bank_connections SET last_success_at = ?2, synced_to = ?3
          WHERE bank_account_id = ?1",
         params![account_id, at, synced_to],
+    )?;
+    set_gap(conn, account_id, gap)
+}
+
+pub fn set_gap(conn: &Connection, account_id: i64, gap: Option<DateGap>) -> Result<()> {
+    conn.execute(
+        "UPDATE bank_connections SET gap_from = ?2, gap_to = ?3, updated_at = ?4
+         WHERE bank_account_id = ?1",
+        params![
+            account_id,
+            gap.map(|gap| gap.from),
+            gap.map(|gap| gap.to),
+            sql::now()
+        ],
     )?;
     Ok(())
 }
@@ -138,6 +178,7 @@ pub fn record_error(
 }
 
 fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<BankConnection> {
+    let gap: (Option<NaiveDate>, Option<NaiveDate>) = (row.get("gap_from")?, row.get("gap_to")?);
     Ok(BankConnection {
         bank_account_id: row.get("bank_account_id")?,
         provider: sql::parse(row, "provider")?,
@@ -146,6 +187,10 @@ fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<BankConnection> {
         last_request_at: row.get("last_request_at")?,
         last_success_at: row.get("last_success_at")?,
         synced_to: row.get("synced_to")?,
+        gap: match gap {
+            (Some(from), Some(to)) => Some(DateGap { from, to }),
+            _ => None,
+        },
         last_error: row.get("last_error")?,
         last_error_at: row.get("last_error_at")?,
         updated_at: row.get("updated_at")?,

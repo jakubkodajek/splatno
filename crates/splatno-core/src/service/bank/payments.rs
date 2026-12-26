@@ -12,14 +12,14 @@ use uuid::Uuid;
 
 use super::download::count;
 use super::{
-    BankOverview, InvoiceCandidate, InvoiceHint, InvoicePayments, MovementView, PaymentSuggestion,
-    ReversedPayment, UnmatchedMovement,
+    BankOverview, InvoiceCandidate, InvoiceHint, InvoicePayments, LinkedPayment, MovementView,
+    PaymentSuggestion, ReversedPayment, UnmatchedMovement,
 };
 use crate::db::bank::MatchData;
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
 use crate::domain::bank_movement::{BankMovement, BankProvider};
-use crate::domain::payment_match::{Candidate, MatchInvoice, MatchKind, Matcher};
+use crate::domain::payment_match::{Candidate, CheckReason, MatchInvoice, MatchKind, Matcher};
 use crate::error::{Error, Result};
 use crate::money::Amount;
 use crate::service::{invoices, require_gui, require_not_mcp};
@@ -43,7 +43,11 @@ pub fn overview(db: &mut Database, actor: Actor) -> Result<BankOverview> {
     for movement in &data.movements {
         let reversed = matcher.is_reversed(movement.id);
         if let Some(invoice_id) = data.paid_by.get(&movement.id) {
-            if reversed && let Some(invoice) = find_invoice(&data, *invoice_id) {
+            // Dismissed here means that the user has seen the notice.
+            if reversed
+                && !movement.dismissed
+                && let Some(invoice) = find_invoice(&data, *invoice_id)
+            {
                 overview.reversed_payments.push(ReversedPayment {
                     invoice_id: invoice.id,
                     number: invoice.number.clone(),
@@ -94,7 +98,10 @@ pub fn invoice_payments(
     };
     for movement in &data.movements {
         if data.paid_by.get(&movement.id) == Some(&invoice_id) {
-            payments.linked.push(view(movement));
+            payments.linked.push(LinkedPayment {
+                movement: view(movement),
+                reversed: matcher.is_reversed(movement.id),
+            });
         }
         let mut candidates = matcher.candidates(movement);
         candidates.retain(|candidate| candidate.invoice.id == invoice_id);
@@ -106,7 +113,7 @@ pub fn invoice_payments(
 }
 
 /// Every open or paid invoice, for assigning a movement by hand; best match
-/// first, then by due date.
+/// first, then open ones by due date, then paid ones from the newest.
 pub fn assignable_invoices(
     db: &mut Database,
     actor: Actor,
@@ -117,7 +124,7 @@ pub fn assignable_invoices(
     let matcher = matcher(&data);
     let movement = find_movement(&data, movement_id)?;
     let suggested = matcher.candidates(movement);
-    let mut listed: Vec<InvoiceCandidate> = data
+    let mut listed: Vec<Candidate<'_>> = data
         .invoices
         .iter()
         .filter(|invoice| invoice.is_open() || invoice.is_paid())
@@ -132,25 +139,34 @@ pub fn assignable_invoices(
                     reasons: Vec::new(),
                 })
         })
-        .map(candidate_view)
         .collect();
     listed.sort_by(|a, b| {
-        // `MatchKind` is declared best first.
-        (a.kind as u8, a.due_date, &a.number).cmp(&(b.kind as u8, b.due_date, &b.number))
+        let (left, right) = (a.invoice, b.invoice);
+        // `MatchKind` is declared best first; `false` sorts before `true`.
+        (a.kind as u8, left.is_paid())
+            .cmp(&(b.kind as u8, right.is_paid()))
+            .then_with(|| {
+                if left.is_paid() {
+                    (right.issue_date, &right.number).cmp(&(left.issue_date, &left.number))
+                } else {
+                    (left.due_date, &left.number).cmp(&(right.due_date, &right.number))
+                }
+            })
     });
-    Ok(listed)
+    Ok(listed.into_iter().map(candidate_view).collect())
 }
 
 /// Links a movement to an invoice and, if the invoice is open, marks it paid
-/// on the booking day. `expected` is the kind the user saw; if it changed
-/// since, nothing happens (`bank_match_changed`). A confirmed payment cannot
-/// be taken back.
+/// on the booking day. `expected` and `expected_reasons` are the kind and the
+/// reasons the user saw; if either changed since, nothing happens
+/// (`bank_match_changed`). A confirmed payment cannot be taken back.
 pub fn confirm_payment(
     db: &mut Database,
     actor: Actor,
     movement_id: i64,
     invoice_id: Uuid,
     expected: MatchKind,
+    expected_reasons: &[CheckReason],
 ) -> Result<()> {
     require_gui(actor, "confirm_bank_payment")?;
     db.write(|tx| {
@@ -175,12 +191,14 @@ pub fn confirm_payment(
         let invoice = find_invoice(&data, invoice_id)
             .filter(|invoice| invoice.is_open() || invoice.is_paid())
             .ok_or(Error::Conflict("invoice_not_payable"))?;
-        let kind = matcher
+        let (kind, reasons) = matcher
             .candidates(movement)
-            .iter()
+            .into_iter()
             .find(|candidate| candidate.invoice.id == invoice_id)
-            .map_or(MatchKind::Manual, |candidate| candidate.kind);
-        if kind != expected {
+            .map_or((MatchKind::Manual, Vec::new()), |candidate| {
+                (candidate.kind, candidate.reasons)
+            });
+        if kind != expected || reasons != expected_reasons {
             return Err(Error::Conflict("bank_match_changed"));
         }
 
@@ -238,7 +256,9 @@ pub fn reject_match(
 }
 
 /// Marks movements as "not an invoice payment", or brings them back. All or
-/// none: an unknown one changes nothing.
+/// none: an unknown one changes nothing. A confirmed payment can be dismissed
+/// only once the bank has reversed it; that closes the notice in the overview
+/// and changes neither the link nor the invoice.
 pub fn set_dismissed(
     db: &mut Database,
     actor: Actor,
@@ -249,13 +269,14 @@ pub fn set_dismissed(
     let ids: BTreeSet<i64> = movement_ids.iter().copied().collect();
     db.write(|tx| {
         let data = db::bank::match_data(tx)?;
+        let matcher = matcher(&data);
         let now = db::sql_now();
         for id in ids {
             let movement = find_movement(&data, id)?;
             if movement.data.amount <= Amount::ZERO {
                 return Err(Error::Conflict("bank_movement_not_incoming"));
             }
-            if data.linked.contains(&id) {
+            if data.linked.contains(&id) && !matcher.is_reversed(id) {
                 return Err(Error::Conflict("bank_movement_assigned"));
             }
             if movement.dismissed == dismissed {

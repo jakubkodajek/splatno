@@ -676,6 +676,9 @@
             <h2>{i18n.m.payments.linked}</h2>
             {#each payments.linked as movement (movement.id)}
               <MovementInfo {movement} />
+              {#if movement.reversed}
+                <p class="warning">{i18n.m.payments.reversedHere}</p>
+              {/if}
             {/each}
           </section>
         {/if}

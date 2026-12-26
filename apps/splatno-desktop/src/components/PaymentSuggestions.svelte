@@ -4,6 +4,7 @@
   // fits; an unambiguous one is confirmed with one click, any other opens
   // PaymentConfirm first. A confirmation cannot be taken back.
   import { tick, type Snippet } from "svelte";
+  import AssignInvoice from "./AssignInvoice.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import MovementInfo from "./MovementInfo.svelte";
   import PaymentConfirm from "./PaymentConfirm.svelte";
@@ -26,6 +27,7 @@
     onchanged,
     emptyText,
     currentInvoice,
+    assignable = false,
     footer,
   }: {
     title: string;
@@ -36,17 +38,23 @@
     emptyText?: string;
     /** The invoice whose detail this is: no link to it. */
     currentInvoice?: Uuid;
+    /** Offer to pick another invoice by hand (Platby only). */
+    assignable?: boolean;
     footer?: Snippet;
   } = $props();
 
   let busy = $state(false);
   /** The pair whose confirmation is open, as `pairKey`. */
   let confirming = $state<string | null>(null);
+  /** The payment being assigned by hand to another invoice. */
+  let assigning = $state<number | null>(null);
   let error = $state<CommandError | null>(null);
+  let errorBox: ErrorBox | undefined = $state();
   let errorFor = $state<number | null>(null);
   let notice = $state<string | null>(null);
   let status: HTMLParagraphElement | undefined = $state();
 
+  const uid = $props.id();
   const m = $derived(i18n.m.payments);
   const visible = $derived(
     suggestions.length > 0 ||
@@ -73,20 +81,23 @@
       error = e as CommandError;
       errorFor = movementId;
     }
+    // Also after a refusal: the open panel shows a match that may have changed.
     confirming = null;
+    assigning = null;
     await onchanged();
     busy = false;
-    // The pressed button is gone with its row: put the focus on the result.
-    if (notice) {
-      await tick();
-      status?.focus();
-    }
+    // The pressed button is gone or was disabled: put the focus on the result.
+    await tick();
+    if (error) errorBox?.focus();
+    else status?.focus();
   }
 
   const confirm = (movement: MovementView, candidate: InvoiceCandidate) =>
     run(movement.id, async () => {
-      await api.confirmBankPayment(movement.id, candidate.invoice_id, candidate.kind);
-      return m.confirmed(candidate.number);
+      await api.confirmBankPayment(movement.id, candidate);
+      return candidate.status === "paid"
+        ? m.linkedTo(candidate.number)
+        : m.paid(candidate.number, date(movement.booked_on));
     });
 
   const reject = (movement: MovementView, candidate: InvoiceCandidate) =>
@@ -109,6 +120,7 @@
     // The second half of a double click could hit the row that moved up.
     if (event.detail > 1) return;
     const key = pairKey(movement, candidate);
+    assigning = null;
     if (oneClick(candidate.kind)) confirm(movement, candidate);
     else confirming = confirming === key ? null : key;
   }
@@ -122,7 +134,7 @@
   <section class="card">
     <h2>{title}</h2>
     <p class="status" role="status" tabindex="-1" bind:this={status}>{notice ?? ""}</p>
-    {#if !errorInList}<ErrorBox {error} />{/if}
+    {#if !errorInList}<ErrorBox {error} bind:this={errorBox} />{/if}
     {#if suggestions.length === 0 && emptyText}
       <p class="muted">{emptyText}</p>
     {/if}
@@ -159,12 +171,20 @@
                     {m.kindHint[candidate.kind]}
                     {#each candidate.reasons as reason (reason)}{" "}{m.reason[reason]}{/each}
                   </p>
+                  {#if oneClick(candidate.kind)}
+                    <p class="small" id="{uid}-{key}">
+                      {candidate.kind === "exact"
+                        ? m.finalPaid(date(movement.booked_on))
+                        : m.finalLinked}
+                    </p>
+                  {/if}
                 </div>
                 <div class="actions">
                   <button
                     class:primary={candidate.kind === "exact"}
                     disabled={busy}
                     aria-expanded={oneClick(candidate.kind) ? undefined : confirming === key}
+                    aria-describedby={oneClick(candidate.kind) ? `${uid}-${key}` : undefined}
                     aria-label={m.actionFor(
                       candidate.kind === "exact"
                         ? m.confirm
@@ -200,8 +220,22 @@
                 />
               {/if}
             {/each}
-            {#if errorFor === movement.id}<ErrorBox {error} />{/if}
-            <div>
+            {#if errorFor === movement.id}<ErrorBox {error} bind:this={errorBox} />{/if}
+            <div class="actions">
+              {#if assignable}
+                <button
+                  class="link small"
+                  disabled={busy}
+                  aria-expanded={assigning === movement.id}
+                  aria-label={m.actionFor(m.assignOther, movement.counter_name ?? m.unknownPayer)}
+                  onclick={() => {
+                    confirming = null;
+                    assigning = assigning === movement.id ? null : movement.id;
+                  }}
+                >
+                  {m.assignOther}
+                </button>
+              {/if}
               <button
                 class="link small"
                 disabled={busy}
@@ -212,6 +246,14 @@
                 {m.dismiss}
               </button>
             </div>
+            {#if assigning === movement.id}
+              <AssignInvoice
+                {movement}
+                {busy}
+                onconfirm={(invoice) => confirm(movement, invoice)}
+                oncancel={() => (assigning = null)}
+              />
+            {/if}
           </li>
         {/each}
       </ul>
@@ -269,7 +311,10 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2);
+    gap: var(--space-2) var(--space-4);
+  }
+  .small {
+    font-size: var(--size-caption);
   }
   .nowrap {
     white-space: nowrap;

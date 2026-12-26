@@ -8,9 +8,9 @@
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 
-/// Years [`prague_date`] accepts. Anything else is a wrong unit (seconds
-/// instead of milliseconds) or damaged data, not a booking day.
-const YEARS: std::ops::RangeInclusive<i32> = 2000..=2100;
+/// Years a booking day may have. Anything else is a wrong unit (seconds
+/// instead of milliseconds) or damaged data.
+pub(crate) const YEARS: std::ops::RangeInclusive<i32> = 2000..=2100;
 
 /// The day in Prague at `at`.
 pub fn prague_day(at: DateTime<Utc>) -> NaiveDate {

@@ -20,7 +20,9 @@ use splatno_core::domain::contact::Contact;
 use splatno_core::domain::invoice::{DraftInput, Invoice};
 use splatno_core::domain::payment_match::MatchKind;
 use splatno_core::domain::profile::NewBankAccount;
-use splatno_core::service::bank::{self, BankOverview, ConnectionView, SyncReport};
+use splatno_core::service::bank::{
+    self, BankOverview, ConnectionView, InvoiceCandidate, SyncReport,
+};
 use splatno_core::{Database, Result, db, service};
 use uuid::Uuid;
 
@@ -169,6 +171,30 @@ impl SecretStore for UntouchableSecretStore {
 
     fn delete(&self, _key: &str) -> std::result::Result<(), SecretError> {
         panic!("a keychain entry was deleted");
+    }
+}
+
+/// A keychain that takes its time over a read, as one that asks the user for
+/// permission does. `during` runs after the entry was read and before the
+/// caller gets it.
+pub struct SlowSecretStore<'a> {
+    pub inner: &'a dyn SecretStore,
+    pub during: &'a dyn Fn(),
+}
+
+impl SecretStore for SlowSecretStore<'_> {
+    fn get(&self, key: &str) -> std::result::Result<Option<BankToken>, SecretError> {
+        let token = self.inner.get(key);
+        (self.during)();
+        token
+    }
+
+    fn set(&self, key: &str, token: &BankToken) -> std::result::Result<(), SecretError> {
+        self.inner.set(key, token)
+    }
+
+    fn delete(&self, key: &str) -> std::result::Result<(), SecretError> {
+        self.inner.delete(key)
     }
 }
 
@@ -372,9 +398,40 @@ impl Bench {
             .expect("the movement is stored")
     }
 
+    /// Confirms as someone who sees the reasons shown now.
     pub fn confirm(&mut self, bank_ref: u64, invoice: Uuid, expected: MatchKind) -> Result<()> {
         let movement = self.movement(bank_ref);
-        bank::confirm_payment(&mut self.db, Actor::Gui, movement, invoice, expected)
+        let overview = self.overview();
+        let reasons = overview
+            .suggestions
+            .iter()
+            .filter(|suggestion| suggestion.movement.id == movement)
+            .flat_map(|suggestion| &suggestion.candidates)
+            .find(|candidate| candidate.invoice_id == invoice)
+            .map(|candidate| candidate.reasons.clone())
+            .unwrap_or_default();
+        bank::confirm_payment(
+            &mut self.db,
+            Actor::Gui,
+            movement,
+            invoice,
+            expected,
+            &reasons,
+        )
+    }
+
+    /// Confirms a candidate as a screen showed it: everything the user saw goes
+    /// back to core, so that core can compare it with the present.
+    pub fn confirm_seen(&mut self, bank_ref: u64, seen: &InvoiceCandidate) -> Result<()> {
+        let movement = self.movement(bank_ref);
+        bank::confirm_payment(
+            &mut self.db,
+            Actor::Gui,
+            movement,
+            seen.invoice_id,
+            seen.kind,
+            &seen.reasons,
+        )
     }
 
     /// Issues an invoice over `total` on `issue_date`, due in 14 days.

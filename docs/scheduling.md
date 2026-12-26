@@ -1,21 +1,22 @@
 # Scheduling `splatno run-due`
 
 `splatno run-due` runs whatever is due and exits: first it creates drafts
-from recurring templates, then it downloads new movements of connected bank
-accounts (at most once an hour per account, see [bank-sync.md](bank-sync.md)),
-then the daily backup (once per UTC day, only if a backup folder is set), so
-the backup includes the new drafts and movements. Last it lists
+from recurring templates, then the daily backup (once per UTC day, only if a
+backup folder is set), so the backup includes the new drafts. Then it lists
 invoices that are overdue or due today or tomorrow (`payments: ...` lines)
 and the tax and insurance deadlines of the next 7 days from the obligations
 watchdog (`obligations: <kind> for <period> due <date> [amount]` lines, where
 `<kind>` is a code such as `social_advance`, `health_advance` or
 `tax_return_electronic`). Deadlines are listed only after the obligation
 settings have been saved (Settings → Odvody a daně), and the flat-tax
-registration deadline only in the flat-tax regime; listing never fails the run. Running it more often than needed is
+registration deadline only in the flat-tax regime; listing never fails the run.
+Last it downloads new movements of connected bank accounts (at most once an hour
+per account, see [bank-sync.md](bank-sync.md)): the keychain may ask for
+permission and wait without a limit, and nothing else should wait with it. The
+next backup includes those movements. Running it more often than needed is
 harmless, so schedule it once or twice a day. The desktop app does the same work
 on start, which catches up after days the computer was off, and shows the
-overdue and soon-due invoices as a system notification. There the bank download
-comes last, after the backup, so a keychain prompt cannot hold the rest up.
+overdue and soon-due invoices as a system notification.
 
 Use the absolute path of the binary in every scheduler: none of them uses
 your shell's `PATH`. The examples use `/usr/local/bin/splatno`,
@@ -37,7 +38,7 @@ the other steps still run, and the run exits non-zero.
 - **Linux:** use the systemd user timer below. A cron job usually has no
   desktop session, so it cannot reach the Secret Service. If the keyring is
   locked, the system shows its unlock prompt and `run-due` waits until you
-  answer it: there is no time limit, and the backup comes only after it.
+  answer it: there is no time limit. The backup is done by then.
 - **macOS:** the CLI is a different program from the app, so macOS may ask for
   access on the first scheduled run and again after an update. A refused or
   impossible prompt is `keychain_locked`.
@@ -55,7 +56,7 @@ on again (systemd.timer(5),
 
 ```ini
 [Unit]
-Description=Splatno scheduled work (backups)
+Description=Splatno scheduled work (drafts, backup, bank)
 
 [Service]
 Type=oneshot

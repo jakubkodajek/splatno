@@ -354,7 +354,14 @@ fn seed_bank(
         for candidate in &suggestion.candidates {
             if candidate.invoice_id == linked.id {
                 let movement_id = suggestion.movement.id;
-                service::bank::confirm_payment(db, gui, movement_id, linked.id, candidate.kind)?;
+                service::bank::confirm_payment(
+                    db,
+                    gui,
+                    movement_id,
+                    linked.id,
+                    candidate.kind,
+                    &candidate.reasons,
+                )?;
             }
         }
     }

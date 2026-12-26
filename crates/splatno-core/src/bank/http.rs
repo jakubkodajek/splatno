@@ -5,6 +5,7 @@
 //! trace level through the `log` crate; Splatno installs no logger, and one
 //! added later must filter out `ureq`.
 
+use std::io::Read;
 use std::time::Duration;
 
 use ureq::Agent;
@@ -15,9 +16,11 @@ use super::{Reply, Transport, TransportFailure};
 
 /// For the whole request, connecting and reading the body included.
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// Largest body read, about 30 000 movements in the documented shape. Our own
-/// limit, so that a wrong answer cannot fill the memory.
-const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
+/// Largest body read, counted after decompression. The bank sends at most
+/// 50 000 movements (ch. 8), which take about 37 MiB in the documented shape;
+/// the reserve is for fuller rows. Our own limit, so that a wrong answer
+/// cannot fill the memory.
+const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Calls the bank over HTTPS. Blocking; call it off the UI thread and never
 /// inside a transaction.
@@ -63,15 +66,24 @@ fn send(agent: &Agent, url: &str, max_body: u64) -> Result<Reply, TransportFailu
             body: Vec::new(),
         });
     }
-    let body = response
+    // `ureq`'s limit counts the bytes on the wire, which gzip can blow up a
+    // thousand times, so `take` limits the decoded ones. One byte more than
+    // allowed tells "too large" from "exactly the limit".
+    let mut body = Vec::new();
+    response
         .into_body()
         .into_with_config()
-        .limit(max_body)
-        .read_to_vec()
-        .map_err(|error| match error {
+        .limit(max_body + 1)
+        .reader()
+        .take(max_body + 1)
+        .read_to_end(&mut body)
+        .map_err(|error| match ureq::Error::from(error) {
             ureq::Error::BodyExceedsLimit(_) => TransportFailure::TooLarge,
             _ => TransportFailure::Unavailable,
         })?;
+    if body.len() as u64 > max_body {
+        return Err(TransportFailure::TooLarge);
+    }
     Ok(Reply { status, body })
 }
 
@@ -87,7 +99,8 @@ mod tests {
     const TOKEN: &str = "FakeTokenFakeTokenFakeTokenFakeTokenFakeTokenFakeTokenFakeTokenF";
 
     /// Answers one request with `answer` and returns the request head.
-    fn serve_once(answer: String) -> (String, JoinHandle<String>) {
+    fn serve_once(answer: impl Into<Vec<u8>>) -> (String, JoinHandle<String>) {
+        let answer = answer.into();
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
         let address = listener.local_addr().expect("address");
         let server = thread::spawn(move || {
@@ -100,7 +113,7 @@ mod tests {
                 }
             }
             // The client may hang up early (body over the limit).
-            let _ = stream.write_all(answer.as_bytes());
+            let _ = stream.write_all(&answer);
             head
         });
         (format!("http://{address}/periods/{TOKEN}/x"), server)
@@ -206,6 +219,45 @@ mod tests {
             Err(TransportFailure::TooLarge)
         );
         server.join().expect("server");
+    }
+
+    /// 10 000 times `x`, compressed to 45 bytes.
+    const SMALL_GZIP: [u8; 45] = [
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 237, 193, 1, 13, 0, 0, 0, 194, 160, 218, 143, 111, 14,
+        55, 160, 0, 0, 0, 0, 0, 0, 0, 0, 0, 224, 223, 0, 163, 164, 85, 13, 16, 39, 0, 0,
+    ];
+
+    /// The memory is filled by the decoded body, so that is what counts.
+    #[test]
+    fn a_small_gzip_body_over_the_limit_is_too_large() {
+        let get = |max_body| {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n",
+                SMALL_GZIP.len()
+            );
+            let (url, server) = serve_once([head.as_bytes(), &SMALL_GZIP].concat());
+            let result = send(&local_agent(), &url, max_body).map(|reply| reply.body.len());
+            server.join().expect("server");
+            result
+        };
+        assert_eq!(get(10_000), Ok(10_000), "exactly the limit is allowed");
+        assert_eq!(get(9_999), Err(TransportFailure::TooLarge));
+        assert_eq!(get(100), Err(TransportFailure::TooLarge));
+    }
+
+    /// The bank sends at most 50 000 movements (API Bankovnictví v1.9, ch. 8).
+    /// The row is the document's example (5.3.1.6); fuller rows are longer,
+    /// hence the reserve above it.
+    #[test]
+    fn the_limit_fits_50_000_movements() {
+        let row = r#"{"column22":{"value":1148734530,"name":"ID pohybu","id":22},"column0":{"value":1340661600000,"name":"Datum","id":0},"column1":{"value":1.00,"name":"Objem","id":1},"column14":{"value":"CZK","name":"Měna","id":14},"column2":{"value":"2900233333","name":"Protiúčet","id":2},"column10":{"value":"Pavel, Novák","name":"Název protiúčtu","id":10},"column3":{"value":"2010","name":"Kód banky","id":3},"column12":{"value":"Fio banka, a.s.","name":"Název banky","id":12},"column4":{"value":"0558","name":"KS","id":4},"column5":null,"column6":null,"column7":null,"column16":null,"column8":{"value":"Příjem převodem uvnitř banky","name":"Typ","id":8},"column9":null,"column18":null,"column25":null,"column26":null,"column17":{"value":2105685816,"name":"ID pokynu","id":17}}"#;
+        let documented = 50_000 * (row.len() as u64 + 1);
+        assert!(
+            documented < MAX_BODY_BYTES,
+            "{documented} bytes do not fit into {MAX_BODY_BYTES}"
+        );
+        assert_eq!(MAX_BODY_BYTES, 64 * 1024 * 1024);
     }
 
     #[test]

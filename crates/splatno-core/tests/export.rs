@@ -113,6 +113,10 @@ fn exports_bank_movements_and_links() {
     let second = bench.movement(2);
     service::bank::reject_match(&mut bench.db, Actor::Gui, second, invoice.id).expect("reject");
 
+    // Until 14 May 2027; the oldest day to ask for is 15 February.
+    bench.clock.advance(chrono::Duration::days(150));
+    bench.sync(&[]);
+
     let parent = tempfile::tempdir().expect("tempdir");
     let report =
         export::export_all(&mut bench.db, Actor::Cli, parent.path(), noon()).expect("export");
@@ -132,6 +136,10 @@ fn exports_bank_movements_and_links() {
     assert_eq!(json["bank_movements"][0]["bank_ref"], "1");
     assert_eq!(json["bank_movements"][0]["amount"], 850_000);
     assert_eq!(json["bank_connections"][0]["provider"], "fio");
+    assert_eq!(
+        json["bank_connections"][0]["gap"],
+        serde_json::json!({ "from": "2026-12-15", "to": "2027-02-14" })
+    );
 
     let csv = std::fs::read_to_string(report.path.join("bank_movements.csv")).expect("csv");
     assert_eq!(csv.lines().count(), 4, "{csv}");

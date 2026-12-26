@@ -8,14 +8,14 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
 use super::{BankError, BankToken, Reply, Statement, TransportFailure};
 use crate::domain::bank_movement::{BankProvider, NewMovement};
-use crate::domain::prague_time::prague_date;
+use crate::domain::prague_time::{YEARS, prague_date};
 use crate::domain::text;
 use crate::money::Amount;
 
@@ -66,10 +66,13 @@ impl fmt::Debug for FioRequest {
     }
 }
 
-/// Longest symbol kept. The document allows 10 digits (4 for the constant
-/// symbol); the reserve is ours, and so are the limits below.
+/// Longest symbol kept; a longer one is dropped. The document allows 10 digits (4 for the constant
+/// symbol); the reserve is ours.
 const MAX_SYMBOL_CHARS: usize = 20;
-/// Longest account number, bank code or IBAN kept.
+/// Longest counter-account number and name kept, as documented (columns 2
+/// and 10).
+const MAX_COUNTERPARTY_CHARS: usize = 255;
+/// Longest bank code, own account number or IBAN kept. Our own limit.
 const MAX_ACCOUNT_CHARS: usize = 64;
 /// Longest number text read as an amount.
 const MAX_NUMBER_CHARS: usize = 40;
@@ -226,12 +229,12 @@ fn read_movement(row: &Transaction) -> Option<NewMovement> {
         booked_on: date(value(&row.date))?,
         amount: amount(value(&row.amount))?,
         currency: currency(value(&row.currency))?,
-        variable_symbol: optional_text(value(&row.variable_symbol), MAX_SYMBOL_CHARS)?,
-        constant_symbol: optional_text(value(&row.constant_symbol), MAX_SYMBOL_CHARS)?,
-        specific_symbol: optional_text(value(&row.specific_symbol), MAX_SYMBOL_CHARS)?,
-        counter_account: optional_text(value(&row.counter_account), MAX_ACCOUNT_CHARS)?,
+        variable_symbol: symbol(value(&row.variable_symbol))?,
+        constant_symbol: symbol(value(&row.constant_symbol))?,
+        specific_symbol: symbol(value(&row.specific_symbol))?,
+        counter_account: optional_text(value(&row.counter_account), MAX_COUNTERPARTY_CHARS)?,
         counter_bank_code: optional_text(value(&row.counter_bank_code), MAX_ACCOUNT_CHARS)?,
-        counter_name: optional_text(value(&row.counter_name), text::MAX_NAME_CHARS)?,
+        counter_name: optional_text(value(&row.counter_name), MAX_COUNTERPARTY_CHARS)?,
         message: optional_text(value(&row.message), text::MAX_SHORT_CHARS)?,
         user_note: optional_text(value(&row.user_note), text::MAX_SHORT_CHARS)?,
         payer_reference: optional_text(value(&row.payer_reference), text::MAX_SHORT_CHARS)?,
@@ -250,6 +253,31 @@ fn string(raw: &RawValue) -> Option<String> {
     serde_json::from_str(raw.get()).ok()
 }
 
+/// A JSON string in which each half of a surrogate pair without the other
+/// half (`"\ud83d"`, a cut emoji) became U+FFFD. `serde_json` refuses such a
+/// string as text but hands it over as bytes.
+struct LossyText(String);
+
+impl<'de> Deserialize<'de> for LossyText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = LossyText;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string")
+            }
+
+            fn visit_bytes<E>(self, bytes: &[u8]) -> Result<LossyText, E> {
+                Ok(LossyText(String::from_utf8_lossy(bytes).into_owned()))
+            }
+        }
+
+        deserializer.deserialize_bytes(Visitor)
+    }
+}
+
 /// The text of a JSON number, or `None` if the value is something else.
 fn number(raw: &RawValue) -> Option<&str> {
     let text = raw.get();
@@ -259,15 +287,24 @@ fn number(raw: &RawValue) -> Option<&str> {
 
 /// Cleaned text. The outer `None` means unreadable, the inner one empty.
 /// Numbers are accepted: the document's tables call symbols numeric.
+/// A damaged character does not make the text unreadable: the payment matters
+/// more than its message.
 fn optional_text(raw: &Raw, max_chars: usize) -> Option<Option<String>> {
     let Some(raw) = raw else {
         return Some(None);
     };
     let value = match number(raw) {
         Some(number) => number.to_owned(),
-        None => string(raw)?,
+        None => serde_json::from_str::<LossyText>(raw.get()).ok()?.0,
     };
     Some(text::sanitize(&value, max_chars))
+}
+
+/// A payment symbol. One over the limit counts as empty: cutting it could
+/// make it the symbol of another invoice. `None` as in [`optional_text`].
+fn symbol(raw: &Raw) -> Option<Option<String>> {
+    let symbol = optional_text(raw, usize::MAX)?;
+    Some(symbol.filter(|symbol| symbol.chars().count() <= MAX_SYMBOL_CHARS))
 }
 
 /// An ID as plain digits, from a number or a string. The document gives
@@ -328,7 +365,8 @@ fn date(raw: &Raw) -> Option<NaiveDate> {
 }
 
 /// `YYYY-MM-DD`, optionally with an offset (`Z`, `+0200`, `+02:00`). The date
-/// is the bank's local day already, so the offset must not shift it.
+/// is the bank's local day already, so the offset must not shift it. The years
+/// are limited as in [`prague_date`].
 fn local_date(text: &str) -> Option<NaiveDate> {
     let (day, offset) = text.split_at_checked(10)?;
     let shape_ok = day.bytes().enumerate().all(|(index, b)| match index {
@@ -348,7 +386,9 @@ fn local_date(text: &str) -> Option<NaiveDate> {
     if !shape_ok || !offset_ok {
         return None;
     }
-    NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()
+    NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .ok()
+        .filter(|day| YEARS.contains(&day.year()))
 }
 
 #[cfg(test)]
@@ -697,6 +737,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_string_date_has_the_same_year_limits_as_an_epoch_date() {
+        assert_eq!(booked_on("\"2000-01-01+0100\""), Ok(date(2000, 1, 1)));
+        assert_eq!(booked_on("\"2100-12-31+0100\""), Ok(date(2100, 12, 31)));
+        for json in [
+            "\"1999-12-31+0100\"",
+            "\"2101-01-01+0100\"",
+            "\"0001-01-01\"",
+            "\"9999-12-31\"",
+        ] {
+            assert_eq!(booked_on(json), Err(BankError::BadResponse), "{json}");
+        }
+    }
+
     // --- AC-8: tolerance --------------------------------------------------------
 
     const OPTIONAL: [&str; 11] = [
@@ -894,6 +948,78 @@ mod tests {
         );
     }
 
+    /// `"\ud83d"` is half of an emoji that a system on the way cut in two.
+    /// The payment matters more than its message.
+    #[test]
+    fn half_an_emoji_in_a_message_does_not_block_the_account() {
+        for column in ["column16", "column7", "column27", "column10", "column8"] {
+            let movement = read_one(&[(column, Some(r#""Diky \ud83d""#))])
+                .unwrap_or_else(|error| panic!("{column}: {error}"));
+            let text = match column {
+                "column16" => movement.message,
+                "column7" => movement.user_note,
+                "column27" => movement.payer_reference,
+                "column10" => movement.counter_name,
+                _ => Some(movement.kind_text),
+            }
+            .expect("the readable part");
+            assert!(text.starts_with("Diky"), "{column}: {text:?}");
+        }
+        // A whole emoji is kept as it is.
+        let whole = read_one(&[("column16", Some(r#""Diky \ud83d\ude00""#))]).expect("movement");
+        assert_eq!(whole.message.as_deref(), Some("Diky \u{1f600}"));
+        // What a movement cannot do without is still read strictly.
+        for (column, value) in [
+            ("column22", r#""1\ud83d""#),
+            ("column0", r#""2026-12-10\ud83d""#),
+            ("column14", r#""CZK\ud83d""#),
+        ] {
+            assert_eq!(
+                read_one(&[(column, Some(value))]),
+                Err(BankError::BadResponse),
+                "{column}"
+            );
+        }
+    }
+
+    /// Half of a symbol is another symbol, so one over the limit is none.
+    #[test]
+    fn a_symbol_over_the_limit_is_dropped_whole() {
+        let digits = |count: usize| format!("\"{}\"", "7".repeat(count));
+        let symbols = |json: &str| {
+            let movement = read_one(&[
+                ("column5", Some(json)),
+                ("column4", Some(json)),
+                ("column6", Some(json)),
+            ])
+            .expect("the movement itself is readable");
+            [
+                movement.variable_symbol,
+                movement.constant_symbol,
+                movement.specific_symbol,
+            ]
+        };
+        let longest = Some("7".repeat(20));
+        assert_eq!(symbols(&digits(20)), [(); 3].map(|()| longest.clone()));
+        for count in [21, 22, 600] {
+            assert_eq!(symbols(&digits(count)), [None, None, None], "{count}");
+        }
+    }
+
+    /// The document allows 255 characters in columns 2 and 10.
+    #[test]
+    fn account_and_name_keep_the_documented_255_characters() {
+        for (sent, kept) in [(255, 255), (256, 255), (600, 255)] {
+            let long = format!("\"{}\"", "ž".repeat(sent));
+            let movement =
+                read_one(&[("column2", Some(&long)), ("column10", Some(&long))]).expect("movement");
+            for value in [movement.counter_account, movement.counter_name] {
+                let chars = value.expect("text").chars().count();
+                assert_eq!(chars, kept, "{sent} characters sent");
+            }
+        }
+    }
+
     #[test]
     fn bank_text_is_cut_to_its_limit_in_characters() {
         let long = format!("\"{}\"", "ž".repeat(600));
@@ -909,16 +1035,21 @@ mod tests {
         ])
         .expect("movement");
         for (value, limit) in [
-            (&movement.variable_symbol, 20),
-            (&movement.constant_symbol, 20),
-            (&movement.specific_symbol, 20),
-            (&movement.counter_account, 64),
-            (&movement.counter_name, 200),
+            (&movement.counter_account, 255),
+            (&movement.counter_name, 255),
             (&movement.message, 500),
             (&movement.user_note, 500),
             (&movement.payer_reference, 500),
         ] {
             assert_eq!(value.as_deref(), Some("ž".repeat(limit).as_str()));
+        }
+        // A symbol is never cut, see `a_symbol_over_the_limit_is_dropped_whole`.
+        for symbol in [
+            &movement.variable_symbol,
+            &movement.constant_symbol,
+            &movement.specific_symbol,
+        ] {
+            assert_eq!(symbol, &None);
         }
     }
 }

@@ -32,6 +32,10 @@ export const i18n = {
 /** The sentence for an error code from core. */
 export function errorMessage(error: CommandError): string {
   const errors = i18n.m.errors as Record<string, unknown>;
+  const withDay = error.day ? i18n.m.errorsWithDay[error.code] : undefined;
+  if (error.day && withDay) {
+    return withDay(new Intl.DateTimeFormat(i18n.intlTag).format(new Date(`${error.day}T00:00`)));
+  }
   const text = errors[error.code];
   return typeof text === "string" ? text : i18n.m.errors.unknown(error.code);
 }

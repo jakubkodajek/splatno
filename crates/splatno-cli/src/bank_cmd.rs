@@ -3,30 +3,34 @@
 //! ```text
 //! splatno bank status
 //! splatno bank set-provider ACCOUNT_ID none|fio|other
-//! splatno bank set-token ACCOUNT_ID < token.txt
+//! splatno bank set-token ACCOUNT_ID    (the token comes from stdin)
 //! splatno bank remove-token ACCOUNT_ID
 //! splatno bank verify ACCOUNT_ID
 //! splatno bank sync [ACCOUNT_ID]
+//! splatno bank clear-gap ACCOUNT_ID FROM TO
 //! ```
 //!
 //! The token is read from stdin only: arguments and environment variables
 //! show up in the shell history and in process lists. It is never printed.
-//! Output holds counts and dates, no names or amounts, because a scheduler
-//! keeps it in its log.
+//! Output holds counts, dates and the bank's movement IDs, no names or
+//! amounts, because a scheduler keeps it in its log.
 //!
 //! Confirming payments is missing on purpose; core allows it only in the
 //! desktop app.
 
+use std::ffi::OsStr;
 use std::fmt::Arguments;
 use std::io::{BufRead, Read};
 
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::{DateTime, Local, Utc};
-use clap::{Subcommand, ValueEnum};
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use clap::builder::TypedValueParser;
+use clap::error::ErrorKind;
+use clap::{Arg, Command, Subcommand, ValueEnum};
 use splatno_core::bank::{BankError, SecretStore, Transport};
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::bank_movement::BankProvider;
-use splatno_core::service::bank::{self, Clock, ConnectionView, SyncReport};
+use splatno_core::service::bank::{self, Clock, ConnectionView, DateGap, SyncReport};
 use splatno_core::{Database, Error};
 
 const ACTOR: Actor = Actor::Cli;
@@ -49,8 +53,10 @@ pub enum BankCommand {
     /// Save the bank's API token in the system keychain. The token is read
     /// from stdin (one line); there is no argument for it, because arguments
     /// end up in the shell history.
+    #[command(arg = misplaced_token())]
     SetToken {
         /// Account id, see `splatno bank status`.
+        #[arg(value_parser = OnlyAccountId, allow_hyphen_values = true)]
         account_id: i64,
     },
     /// Delete the saved token from the system keychain.
@@ -70,6 +76,75 @@ pub enum BankCommand {
         /// Account id; without it, every account connected to a bank.
         account_id: Option<i64>,
     },
+    /// Forget the days that were not downloaded, after you have checked them
+    /// in internet banking. FROM and TO are the days `splatno bank status`
+    /// shows; if they changed since, nothing happens.
+    ClearGap {
+        /// Account id, see `splatno bank status`.
+        account_id: i64,
+        /// First day, YYYY-MM-DD.
+        from: NaiveDate,
+        /// Last day, YYYY-MM-DD.
+        to: NaiveDate,
+    },
+}
+
+/// Reads the only argument of `set-token`. clap repeats a value it refuses,
+/// and here that could be the token, so the refusal is a fixed text.
+#[derive(Debug, Clone, Copy)]
+struct OnlyAccountId;
+
+impl TypedValueParser for OnlyAccountId {
+    type Value = i64;
+
+    fn parse_ref(
+        &self,
+        cmd: &Command,
+        _arg: Option<&Arg>,
+        value: &OsStr,
+    ) -> Result<i64, clap::Error> {
+        value
+            .to_str()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| misplaced(cmd))
+    }
+}
+
+/// Takes whatever follows ACCOUNT_ID, only to refuse it without repeating it.
+fn misplaced_token() -> Arg {
+    #[derive(Debug, Clone, Copy)]
+    struct Refuse;
+
+    impl TypedValueParser for Refuse {
+        type Value = String;
+
+        fn parse_ref(
+            &self,
+            cmd: &Command,
+            _arg: Option<&Arg>,
+            _value: &OsStr,
+        ) -> Result<String, clap::Error> {
+            Err(misplaced(cmd))
+        }
+    }
+
+    Arg::new("misplaced_token")
+        .index(2)
+        .num_args(1..)
+        .required(false)
+        .allow_hyphen_values(true)
+        .hide(true)
+        .value_parser(Refuse)
+}
+
+fn misplaced(cmd: &Command) -> clap::Error {
+    clap::Error::raw(
+        ErrorKind::InvalidValue,
+        "set-token takes only ACCOUNT_ID, a number from `splatno bank status`, and reads the \
+         token from stdin. If the token was in the command, it is in the shell history now: \
+         cancel it at the bank and create a new one\n",
+    )
+    .with_cmd(cmd)
 }
 
 /// The providers that can be chosen. Moneta is known to core but not
@@ -167,6 +242,18 @@ pub fn run(
             Ok(())
         }
         BankCommand::Sync { account_id: None } => sync_all(db, io),
+        BankCommand::ClearGap {
+            account_id,
+            from,
+            to,
+        } => {
+            bank::clear_gap(db, ACTOR, account_id, DateGap { from, to })
+                .map_err(|error| failure("cannot clear the gap of", account_id, &error))?;
+            (io.out)(format_args!(
+                "account {account_id}: no days left to check by hand"
+            ));
+            Ok(())
+        }
     }
 }
 
@@ -254,10 +341,20 @@ fn status(db: &mut Database, io: &Io<'_>) -> Result<()> {
         if let Some(day) = view.synced_to {
             line += &format!("\tmovements to: {day}");
         }
+        if let Some(gap) = view.gap {
+            line += &format!("\tnot downloaded: {} to {}", gap.from, gap.to);
+        }
         if let (Some(code), Some(at)) = (&view.last_error, view.last_error_at) {
             line += &format!("\tlast error: {code} ({})", local(at));
         }
         (io.out)(format_args!("{line}"));
+        if let Some(gap) = view.gap {
+            (io.err)(format_args!(
+                "check the days not downloaded in internet banking, then run \
+                 `splatno bank clear-gap {} {} {}`",
+                view.bank_account_id, gap.from, gap.to
+            ));
+        }
     }
     Ok(())
 }
@@ -274,6 +371,12 @@ fn print_report(who: &str, report: &SyncReport, io: &Io<'_>) {
             gap.from, gap.to
         ));
     }
+    for movement in &report.changed {
+        (io.out)(format_args!(
+            "{who}: the bank moved movement {} from {} to {}; Splatno keeps the first day",
+            movement.bank_ref, movement.stored_on, movement.reported_on
+        ));
+    }
 }
 
 /// Reads one line. Whether it is a token is decided in core; the text itself
@@ -281,8 +384,8 @@ fn print_report(who: &str, report: &SyncReport, io: &Io<'_>) {
 fn read_token(input: TokenInput<'_>, io: &Io<'_>) -> Result<String> {
     if input.is_terminal {
         (io.err)(format_args!(
-            "warning: the token will be visible as you type; to avoid that, use \
-             `splatno bank set-token ACCOUNT_ID < FILE` and delete the file"
+            "warning: the token will be visible as you type; to avoid that, enter it in the \
+             desktop app or pipe it here from a password manager"
         ));
         (io.err)(format_args!("paste the token and press Enter:"));
     }
@@ -566,6 +669,20 @@ mod tests {
         assert!(printed.err.contains("visible"), "{}", printed.err);
     }
 
+    /// A file with the token stays in backups and in the editor's history.
+    #[test]
+    fn the_terminal_warning_does_not_suggest_a_file() {
+        let mut bench = Bench::connected();
+        let printed = bench.set_token(1, &format!("{TOKEN}\n"), true);
+        printed.result.expect("set token");
+        assert!(printed.err.contains("visible"), "{}", printed.err);
+        assert!(
+            !printed.err.to_lowercase().contains("file"),
+            "{}",
+            printed.err
+        );
+    }
+
     #[test]
     fn unreadable_input_is_refused_without_repeating_it() {
         let mut bench = Bench::connected();
@@ -615,7 +732,7 @@ mod tests {
         printed.result.expect("sync");
         assert_eq!(
             printed.out,
-            "account 1: 2026-09-17 to 2026-12-15, movements received: 1, new: 1, \
+            "account 1: 2026-09-18 to 2026-12-15, movements received: 1, new: 1, \
              payments matching an invoice: 0, to check: 0\n"
         );
         let status = bench.run(BankCommand::Status).out;
@@ -645,6 +762,81 @@ mod tests {
             "{}",
             printed.out
         );
+    }
+
+    /// `run-due` prints the gap into a log nobody may read, so the status
+    /// keeps naming the days, also after the next sync.
+    #[test]
+    fn the_status_names_the_days_nobody_downloaded() {
+        let mut bench = Bench::connected();
+        bench.reply(200, main_answer());
+        bench.sync(Some(1)).result.expect("sync");
+        // Until 3 July 2027; the oldest day to ask for is 6 April.
+        bench.now += Duration::days(200);
+        bench.reply(200, main_answer());
+        assert!(!bench.run_due().result);
+        bench.now += Duration::hours(2);
+        bench.reply(200, main_answer());
+        assert!(!bench.run_due().result);
+        let status = bench.run(BankCommand::Status).out;
+        for day in ["2026-12-15", "2027-04-05"] {
+            assert!(status.contains(day), "{day} missing in {status}");
+        }
+    }
+
+    #[test]
+    fn clear_gap_takes_the_days_the_status_shows() {
+        let mut bench = Bench::connected();
+        bench.reply(200, main_answer());
+        bench.sync(Some(1)).result.expect("sync");
+        bench.now += Duration::days(200);
+        bench.reply(200, main_answer());
+        bench.sync(Some(1)).result.expect("sync");
+        let status = bench.run(BankCommand::Status);
+        let command = "splatno bank clear-gap 1 2026-12-15 2027-04-05";
+        assert!(status.err.contains(command), "{}", status.err);
+
+        let day = |text: &str| text.parse::<NaiveDate>().expect("day");
+        let clear = |from: &str, to: &str| BankCommand::ClearGap {
+            account_id: 1,
+            from: day(from),
+            to: day(to),
+        };
+        let text = message(bench.run(clear("2026-12-15", "2027-04-04")).result);
+        assert!(text.contains("bank_gap_changed"), "{text}");
+        assert!(bench.run(BankCommand::Status).out.contains("2027-04-05"));
+
+        let printed = bench.run(clear("2026-12-15", "2027-04-05"));
+        printed.result.expect("clear");
+        let status = bench.run(BankCommand::Status);
+        assert!(!status.out.contains("not downloaded"), "{}", status.out);
+        assert_eq!(status.err, "");
+    }
+
+    #[test]
+    fn sync_names_a_movement_the_bank_moved_to_another_day() {
+        let mut bench = Bench::connected();
+        bench.reply(200, main_answer());
+        bench.sync(Some(1)).result.expect("sync");
+        bench.now += Duration::minutes(1);
+        bench.reply(200, main_answer().replace("2026-12-10", "2026-12-11"));
+        let printed = bench.sync(Some(1));
+        printed.result.expect("another day is no failure");
+        assert!(
+            printed.out.contains(
+                "account 1: the bank moved movement 26000000001 from 2026-12-10 to 2026-12-11"
+            ),
+            "{}",
+            printed.out
+        );
+
+        // Other money is one, and names the stored day.
+        bench.now += Duration::minutes(1);
+        bench.reply(200, main_answer().replace("1234.50", "1234.51"));
+        let text = message(bench.sync(Some(1)).result);
+        assert!(text.contains("bank_movement_changed"), "{text}");
+        assert!(text.contains("2026-12-10"), "{text}");
+        assert!(!text.contains("1234"), "{text}");
     }
 
     #[test]

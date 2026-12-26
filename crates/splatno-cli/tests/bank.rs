@@ -131,6 +131,34 @@ fn set_token_takes_no_token_argument() {
     }
 }
 
+/// The user pastes the token where it does not belong. It is in the shell
+/// history already; it must not get into a log as well.
+fn assert_refused_without_the_token(args: &[&str]) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = dir.path().join("splatno.db");
+    demo_db(&db);
+    let output = splatno(&db, args, "");
+    // 2 is clap's exit code for wrong usage.
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    let text = stderr(&output);
+    assert!(!text.contains("FakeToken"), "{text}");
+    assert!(!text.is_empty(), "the refusal needs an explanation");
+}
+
+#[test]
+fn a_token_argument_is_refused_without_repeating_it() {
+    let option = format!("--token={TOKEN}");
+    assert_refused_without_the_token(&["bank", "set-token", "1", "--token", TOKEN]);
+    assert_refused_without_the_token(&["bank", "set-token", "1", &option]);
+    assert_refused_without_the_token(&["bank", "set-token", "1", TOKEN]);
+}
+
+#[test]
+fn a_token_in_place_of_the_account_id_is_not_repeated() {
+    assert_refused_without_the_token(&["bank", "set-token", TOKEN]);
+}
+
 /// AC-17, AC-18: a rejected token is not repeated anywhere.
 #[test]
 fn malformed_token_from_stdin_is_refused_without_repeating_it() {
@@ -222,6 +250,62 @@ fn run_due_without_a_connection_prints_as_before() {
          obligations: nothing due in the next 7 days\n"
     );
     assert!(!stderr(&output).contains("bank"), "{output:?}");
+}
+
+/// The keychain may ask the user for permission and wait without a limit, so
+/// everything else of a scheduled run, above all the backup, comes before it.
+/// Linux only: elsewhere the binary would open the real keychain.
+#[cfg(target_os = "linux")]
+#[test]
+fn run_due_asks_the_bank_last() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    // The backup folder must not be inside the database's folder.
+    let db = dir.path().join("data").join("splatno.db");
+    let backups = dir.path().join("backups");
+    std::fs::create_dir(&backups).expect("backup folder");
+    demo_db(&db);
+    {
+        let secrets = splatno_core::bank::MemorySecretStore::new();
+        let mut open = Database::open(&db).expect("open");
+        let fio = BankProvider::Fio;
+        service::bank::set_provider(&mut open, Actor::Cli, 1, fio, &secrets).expect("Fio");
+        service::bank::save_token(&mut open, Actor::Cli, 1, TOKEN, &secrets).expect("token");
+    }
+    let folder = backups.to_str().expect("utf-8");
+    let set = splatno(&db, &["backup", "--set-dir", folder], "");
+    assert!(set.status.success(), "{set:?}");
+
+    // Both streams into one file, so the order of the lines is known.
+    let log = dir.path().join("log.txt");
+    let file = std::fs::File::create(&log).expect("log");
+    let no_bus = dir.path().join("no-such-bus");
+    let status = Command::new(env!("CARGO_BIN_EXE_splatno"))
+        .env("SPLATNO_TEST_TODAY", "2026-11-30")
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", no_bus.display()),
+        )
+        .arg("--db")
+        .arg(&db)
+        .arg("run-due")
+        .stdin(Stdio::null())
+        .stdout(file.try_clone().expect("same file"))
+        .stderr(file)
+        .status()
+        .expect("run splatno");
+    assert!(!status.success(), "there is no keychain here");
+    let log = std::fs::read_to_string(&log).expect("read log");
+    let steps: Vec<&str> = log
+        .lines()
+        .filter_map(|line| line.split_once(':').map(|(step, _)| step))
+        .filter(|step| ["recurring", "backup", "payments", "obligations", "bank"].contains(step))
+        .collect();
+    assert_eq!(
+        steps,
+        ["recurring", "backup", "payments", "obligations", "bank"],
+        "{log}"
+    );
+    assert!(log.contains("keychain_unavailable"), "{log}");
 }
 
 /// AC-28: Fio is chosen but the token was never entered: nothing to do, and

@@ -440,6 +440,9 @@ export interface Issue {
 export interface CommandError {
   code: string;
   issues: Issue[];
+  /** The booking day the error is about; only for `bank_movement_changed`,
+   *  and not for the stored error of an account, which is just a code. */
+  day?: IsoDate;
 }
 
 /** An AI app Splatno can add its MCP server to (splatno_mcp::assistants). */
@@ -666,11 +669,19 @@ export interface ConnectionView {
   last_success_at: Timestamp | null;
   /** Movements up to and including this day were downloaded. */
   synced_to: IsoDate | null;
+  /** Days nobody downloaded; stays until the user says they were checked. */
+  gap: DateGap | null;
   /** An error code. */
   last_error: string | null;
   last_error_at: Timestamp | null;
   /** When the bank may be asked again; null = now. */
   next_request_at: Timestamp | null;
+}
+
+/** Both days included. */
+export interface DateGap {
+  from: IsoDate;
+  to: IsoDate;
 }
 
 export interface SyncReport {
@@ -680,8 +691,11 @@ export interface SyncReport {
   inserted: number;
   exact: number;
   to_check: number;
-  /** Days that can no longer be downloaded, both included. */
-  gap: { from: IsoDate; to: IsoDate } | null;
+  /** Days this sync found that can no longer be downloaded. All of them are
+   *  in `ConnectionView.gap`. */
+  gap: DateGap | null;
+  /** Stored movements the bank now reports on another day. */
+  changed: { bank_ref: string; stored_on: IsoDate; reported_on: IsoDate }[];
 }
 
 export interface MovementView {
@@ -734,7 +748,10 @@ export interface BankOverview {
   reversed_payments: { invoice_id: Uuid; number: string; movement: MovementView }[];
 }
 
+/** A confirmed payment; `reversed` = the bank took the money back later. */
+export type LinkedPayment = MovementView & { reversed: boolean };
+
 export interface InvoicePayments {
-  linked: MovementView[];
+  linked: LinkedPayment[];
   suggestions: PaymentSuggestion[];
 }

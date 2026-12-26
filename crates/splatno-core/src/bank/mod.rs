@@ -3,7 +3,7 @@
 //!
 //! The token is part of the request URL, so nothing here may put a URL, a
 //! library's error text or the bank's answer into an error or a log. The
-//! error types have no payload to make that impossible.
+//! error types hold no text to make that impossible.
 
 pub mod fio;
 #[cfg(feature = "fio-client")]
@@ -12,6 +12,8 @@ mod http;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
+
+use chrono::NaiveDate;
 
 use crate::domain::bank::czech_iban;
 use crate::domain::bank_movement::NewMovement;
@@ -148,8 +150,9 @@ pub enum TransportFailure {
     TooLarge,
 }
 
-/// Why a request to the bank did not succeed. No payload, see the module
-/// documentation. The front ends word [`BankError::code`].
+/// Why a request to the bank did not succeed. Never holds text, see the
+/// module documentation; at most a day. The front ends word
+/// [`BankError::code`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum BankError {
     /// Our own rule: one request per 30 seconds.
@@ -176,6 +179,10 @@ pub enum BankError {
     /// The answer is unreadable, too large or lacks a mandatory field.
     #[error("the bank sent an unexpected answer")]
     BadResponse,
+    /// A movement stored under this booking day now has another amount or
+    /// currency. One of the two answers is wrong about money.
+    #[error("the bank now reports another amount or currency for a movement of {booked_on}")]
+    MovementChanged { booked_on: NaiveDate },
     #[error("the token belongs to another account")]
     AccountMismatch,
     #[error("the account at the bank has another currency")]
@@ -200,6 +207,7 @@ impl BankError {
             BankError::RequestRefused => "bank_request_refused",
             BankError::Unavailable => "bank_unavailable",
             BankError::BadResponse => "bank_bad_response",
+            BankError::MovementChanged { .. } => "bank_movement_changed",
             BankError::AccountMismatch => "bank_account_mismatch",
             BankError::CurrencyMismatch => "bank_currency_mismatch",
             BankError::TokenMissing => "bank_token_missing",
@@ -385,6 +393,12 @@ mod tests {
             (BankError::RequestRefused, "bank_request_refused"),
             (BankError::Unavailable, "bank_unavailable"),
             (BankError::BadResponse, "bank_bad_response"),
+            (
+                BankError::MovementChanged {
+                    booked_on: NaiveDate::default(),
+                },
+                "bank_movement_changed",
+            ),
             (BankError::AccountMismatch, "bank_account_mismatch"),
             (BankError::CurrencyMismatch, "bank_currency_mismatch"),
             (BankError::TokenMissing, "bank_token_missing"),

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BankNotices from "../components/BankNotices.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import Meter from "../components/Meter.svelte";
   import PaymentSuggestions from "../components/PaymentSuggestions.svelte";
@@ -7,7 +8,13 @@
   import { i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
   import { router } from "../lib/router.svelte";
-  import type { BankOverview, CommandError, Dashboard, PaymentAlerts } from "../lib/types";
+  import type {
+    BankOverview,
+    CommandError,
+    ConnectionView,
+    Dashboard,
+    PaymentAlerts,
+  } from "../lib/types";
 
   let data = $state<Dashboard | null>(null);
   let alerts = $state<PaymentAlerts | null>(null);
@@ -17,6 +24,8 @@
    *  no way to tell the window, so the local data is read again. */
   const BANK_RELOAD_MS = 30_000;
   let bank = $state<BankOverview | null>(null);
+  let connections = $state<ConnectionView[]>([]);
+  let bankArea: HTMLDivElement | undefined = $state();
 
   const exact = $derived(
     (bank?.suggestions ?? []).filter((s) => s.candidates.some((c) => c.kind === "exact")),
@@ -25,17 +34,29 @@
 
   async function loadBank(): Promise<void> {
     try {
-      bank = await api.bankOverview();
+      [bank, connections] = await Promise.all([api.bankOverview(), api.bankConnections()]);
     } catch {
       // An extra on this screen: Platby shows the error.
       bank = null;
+      connections = [];
     }
+  }
+
+  /** The timer must not move the rows just before a click that cannot be
+   *  taken back. It tries again next time. */
+  function reloadBankUnlessInUse(): void {
+    if (!bankArea?.matches(":hover, :focus-within")) loadBank();
+  }
+
+  async function onBankChanged(): Promise<void> {
+    await loadBank();
+    refresh.bump();
   }
 
   $effect(() => {
     void refresh.tick;
     loadBank();
-    const timer = setInterval(loadBank, BANK_RELOAD_MS);
+    const timer = setInterval(reloadBankUnlessInUse, BANK_RELOAD_MS);
     return () => clearInterval(timer);
   });
 
@@ -115,17 +136,21 @@
       </div>
     {/if}
 
-    {#if bank?.connected}
-      <PaymentSuggestions
-        title={i18n.m.payments.dashboardTitle}
-        suggestions={exact}
-        onchanged={async () => {
-          await loadBank();
-          refresh.bump();
-        }}
-        footer={toCheck > 0 ? morePayments : undefined}
+    <div class="bank" bind:this={bankArea}>
+      <BankNotices
+        {connections}
+        reversed={bank?.reversed_payments ?? []}
+        onchanged={onBankChanged}
       />
-    {/if}
+      {#if bank?.connected}
+        <PaymentSuggestions
+          title={i18n.m.payments.dashboardTitle(exact.length)}
+          suggestions={exact}
+          onchanged={onBankChanged}
+          footer={toCheck > 0 ? morePayments : undefined}
+        />
+      {/if}
+    </div>
 
     {#if data.send_deadlines.length > 0}
       <section class="card">
@@ -285,6 +310,11 @@
   .stat.alert .stat-value,
   .stat.alert .stat-sub {
     color: var(--negative);
+  }
+  /* Only a hook for the pointer and focus check; the cards keep their places
+     in the screen's column. */
+  .bank {
+    display: contents;
   }
   .figure {
     font-size: var(--size-figure);

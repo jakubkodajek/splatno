@@ -5,8 +5,9 @@
 //! 1. [`begin`], one transaction: checks the waiting time and reserves the
 //!    request. It is committed before anything is sent, so two processes
 //!    (desktop app and scheduler) cannot both ask.
-//! 2. [`ask`], no transaction: reads the token from the keychain, sends the
-//!    request, reads the answer and checks whose account it is.
+//! 2. [`ask`]: reads the token from the keychain, renews the reservation (a
+//!    short transaction, because the keychain may have waited for the user),
+//!    sends the request, reads the answer and checks whose account it is.
 //! 3. [`finish`], one transaction: stores the result or the error code.
 
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
@@ -14,26 +15,31 @@ use rusqlite::Connection;
 use serde_json::json;
 
 use super::{
-    AccountRun, Clock, DateGap, MIN_INTERVAL, SyncReport, audit, load_connected, payments,
-    requested_within, token_key,
+    AccountRun, ChangedMovement, Clock, DateGap, MIN_INTERVAL, SyncReport, audit, load_connected,
+    payments, requested_within, token_key,
 };
 use crate::bank::fio::{self, FioRequest};
-use crate::bank::{BankError, SecretStore, Statement, Transport};
+use crate::bank::{BankError, BankToken, SecretStore, Statement, Transport};
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
-use crate::domain::bank_movement::BankProvider;
+use crate::domain::bank_movement::{BankConnection, BankProvider};
 use crate::domain::prague_time::prague_day;
 use crate::domain::profile::BankAccount;
 use crate::error::{Error, Result};
 use crate::service::require_not_mcp;
 
-/// How far back a request reaches at most. Fio needs an extra authorisation
-/// for data older than 90 days (422); asking for 89 leaves even midnight of
-/// the first day inside the limit.
-const HISTORY: Days = Days::new(89);
+/// How far back a request reaches at most: 89 calendar days with today. Fio
+/// needs an extra authorisation for data older than 90 days (422) and does not
+/// say whether it counts days or hours. At the end of a day, midnight 89 days
+/// ago is almost 90 x 24 hours back, and more than that after the clocks
+/// change in autumn, so 88 is the most that passes either way.
+const HISTORY: Days = Days::new(88);
 /// Days read again on every sync, for bookings that appear late or
 /// backdated. Our own reserve; the document does not say how late they come.
 const OVERLAP: Days = Days::new(10);
+/// A cursor further ahead of today than this comes from a clock that was
+/// wrong. The overlap covers a smaller difference. Our own choice.
+const MAX_AHEAD: Days = Days::new(2);
 /// [`sync_due`] asks at most this often. Our own choice.
 const DUE_INTERVAL: Duration = Duration::hours(1);
 
@@ -49,12 +55,23 @@ pub fn verify(
 ) -> Result<()> {
     require_not_mcp(actor, "verify_bank_connection")?;
     let ticket = begin(db, actor, account_id, Purpose::Verify, clock())?;
-    let outcome = ask(&ticket, secrets, transport);
-    finish(db, actor, &ticket, outcome, clock(), |tx, _, now| {
-        db::bank::record_verified(tx, account_id, now)?;
-        audit(tx, actor, account_id, "bank_verify", &json!({}))?;
-        Ok(Ok(()))
-    })
+    let outcome = ask(db, &ticket, secrets, transport, clock)?;
+    finish(
+        db,
+        actor,
+        &ticket,
+        outcome,
+        clock(),
+        |tx, stored, _, now| {
+            let keep_error = stored
+                .last_error
+                .as_deref()
+                .is_some_and(is_about_the_download);
+            db::bank::record_verified(tx, account_id, now, keep_error)?;
+            audit(tx, actor, account_id, "bank_verify", &json!({}))?;
+            Ok(Ok(()))
+        },
+    )
 }
 
 /// Downloads new movements of one account. The request runs between two
@@ -69,10 +86,27 @@ pub fn sync(
 ) -> Result<SyncReport> {
     require_not_mcp(actor, "sync_bank_account")?;
     let ticket = begin(db, actor, account_id, Purpose::Sync, clock())?;
-    let outcome = ask(&ticket, secrets, transport);
-    finish(db, actor, &ticket, outcome, clock(), |tx, answer, now| {
-        store(tx, actor, &ticket, &answer, now)
-    })
+    let outcome = ask(db, &ticket, secrets, transport, clock)?;
+    finish(
+        db,
+        actor,
+        &ticket,
+        outcome,
+        clock(),
+        |tx, stored, answer, now| store(tx, actor, &ticket, stored, &answer, now),
+    )
+}
+
+/// Whether an error code says that movements are missing. A working token does
+/// not bring them, so only a successful sync clears such an error.
+fn is_about_the_download(code: &str) -> bool {
+    matches!(
+        code,
+        "bank_bad_response"
+            | "bank_too_many_movements"
+            | "bank_history_locked"
+            | "bank_movement_changed"
+    )
 }
 
 /// Syncs every connected account with a token whose last request is older
@@ -125,6 +159,8 @@ struct Ticket {
     from: NaiveDate,
     to: NaiveDate,
     gap: Option<DateGap>,
+    /// Which token the request is made with; `None` if none is saved.
+    token_saved_at: Option<DateTime<Utc>>,
     reserved_at: DateTime<Utc>,
     previous_request: Option<DateTime<Utc>>,
 }
@@ -170,6 +206,7 @@ fn begin(
             from,
             to: today,
             gap,
+            token_saved_at: connection.token_saved_at,
             reserved_at: now,
             previous_request: connection.last_request_at,
         })
@@ -179,36 +216,62 @@ fn begin(
 /// The first day to ask for, and the days that can no longer be asked for.
 fn window(synced_to: Option<NaiveDate>, today: NaiveDate) -> (NaiveDate, Option<DateGap>) {
     let oldest = today - HISTORY;
-    let Some(synced_to) = synced_to else {
+    let Some(synced_to) = known_cursor(synced_to, today) else {
         return (oldest, None);
     };
-    // Not after today, in case the clock was moved back.
-    let from = (synced_to - OVERLAP).max(oldest).min(today);
-    let first_missing = synced_to + Days::new(1);
-    let gap = (first_missing < oldest).then(|| DateGap {
-        from: first_missing,
+    let from = (synced_to - OVERLAP).max(oldest);
+    // The last downloaded day was read only up to the time of that sync, so
+    // it belongs to the gap.
+    let gap = (synced_to < oldest).then(|| DateGap {
+        from: synced_to,
         to: oldest - Days::new(1),
     });
     (from, gap)
 }
 
+/// The cursor, unless it lies in the future: then the clock was wrong when it
+/// was set, and it says nothing about what was downloaded.
+fn known_cursor(synced_to: Option<NaiveDate>, today: NaiveDate) -> Option<NaiveDate> {
+    synced_to.filter(|day| *day <= today + MAX_AHEAD)
+}
+
+/// The outer error ends the request without a trace: nothing was sent and the
+/// reservation is no longer ours.
 fn ask(
+    db: &mut Database,
     ticket: &Ticket,
     secrets: &dyn SecretStore,
     transport: &dyn Transport,
-) -> Result<Statement, Failure> {
-    let key =
-        token_key(&ticket.account).map_err(|_| Failure::NotSent(BankError::AccountMismatch))?;
-    let token = secrets
-        .get(&key)
-        .map_err(|error| Failure::NotSent(error.into()))?
-        .ok_or(Failure::NotSent(BankError::TokenMissing))?;
+    clock: Clock<'_>,
+) -> Result<Result<Statement, Failure>> {
+    let token = match read_token(ticket, secrets) {
+        Ok(token) => token,
+        Err(error) => return Ok(Err(Failure::NotSent(error))),
+    };
+    // The keychain may have waited for the user, and another program may have
+    // asked the bank meanwhile. The 30 seconds count from now.
+    let now = clock();
+    let ours =
+        db.write(|tx| db::bank::renew_request(tx, ticket.account.id, ticket.reserved_at, now))?;
+    if !ours {
+        return Err(BankError::TooSoon.into());
+    }
     let request = FioRequest::new(token, ticket.from, ticket.to);
-    let statement = fio::read_reply(transport.get(&request)).map_err(Failure::Refused)?;
-    statement
-        .belongs_to(&ticket.account)
-        .map_err(Failure::Refused)?;
-    Ok(statement)
+    let answer = fio::read_reply(transport.get(&request)).and_then(|statement| {
+        statement.belongs_to(&ticket.account)?;
+        Ok(statement)
+    });
+    Ok(answer.map_err(Failure::Refused))
+}
+
+fn read_token(ticket: &Ticket, secrets: &dyn SecretStore) -> Result<BankToken, BankError> {
+    // The keychain may hold a token that this database knows nothing of (an
+    // older backup was restored). What Settings do not show is not used.
+    if ticket.token_saved_at.is_none() {
+        return Err(BankError::TokenMissing);
+    }
+    let key = token_key(&ticket.account).map_err(|_| BankError::AccountMismatch)?;
+    secrets.get(&key)?.ok_or(BankError::TokenMissing)
 }
 
 /// Records the outcome. `accept` stores a good answer; if it finds that the
@@ -220,7 +283,12 @@ fn finish<T>(
     ticket: &Ticket,
     outcome: Result<Statement, Failure>,
     now: DateTime<Utc>,
-    accept: impl FnOnce(&Connection, Statement, DateTime<Utc>) -> Result<Result<T, BankError>>,
+    accept: impl FnOnce(
+        &Connection,
+        &BankConnection,
+        Statement,
+        DateTime<Utc>,
+    ) -> Result<Result<T, BankError>>,
 ) -> Result<T> {
     let id = ticket.account.id;
     // The inner result is the caller's; the transaction commits either way,
@@ -233,15 +301,17 @@ fn finish<T>(
             }
             Ok(_) | Err(Failure::Refused(_)) => db::bank::set_last_request(tx, id, now)?,
         }
-        // The user may have disconnected the account during the request.
-        if let Err(error) = load_connected(tx, id) {
-            return match error {
-                Error::Conflict(_) => Ok(Err(Error::Conflict("bank_connection_changed"))),
-                other => Err(other),
-            };
-        }
+        // The user may have disconnected the account during the request, or
+        // saved another token, for which this outcome says nothing.
+        let stored = match load_connected(tx, id) {
+            Ok((_, stored)) if stored.token_saved_at == ticket.token_saved_at => stored,
+            Ok(_) | Err(Error::Conflict(_)) => {
+                return Ok(Err(Error::Conflict("bank_connection_changed")));
+            }
+            Err(other) => return Err(other),
+        };
         let result = match outcome {
-            Ok(statement) => accept(tx, statement, now)?,
+            Ok(statement) => accept(tx, &stored, statement, now)?,
             Err(Failure::NotSent(error) | Failure::Refused(error)) => Err(error),
         };
         if let Err(error) = result {
@@ -268,24 +338,49 @@ fn store(
     tx: &Connection,
     actor: Actor,
     ticket: &Ticket,
+    connection: &BankConnection,
     answer: &Statement,
     now: DateTime<Utc>,
 ) -> Result<Result<SyncReport, BankError>> {
     let id = ticket.account.id;
     // Compare everything before the first insert: an ID that now has another
-    // day, amount or currency means the answer cannot be trusted at all.
+    // amount or currency means the answer cannot be trusted at all. Another
+    // day is only reported, or one correction would stop every sync until the
+    // movement leaves the period.
     let mut new = Vec::new();
+    let mut changed = Vec::new();
     for movement in &answer.movements {
         match db::bank::stored_twin(tx, id, movement)? {
             None => new.push(movement),
-            Some(stored) if stored.data.same_money(movement) => {}
-            Some(_) => return Ok(Err(BankError::BadResponse)),
+            Some(stored) if !stored.data.same_amount(movement) => {
+                return Ok(Err(BankError::MovementChanged {
+                    booked_on: stored.data.booked_on,
+                }));
+            }
+            Some(stored) if stored.data.booked_on != movement.booked_on => {
+                changed.push(ChangedMovement {
+                    bank_ref: movement.bank_ref.clone(),
+                    stored_on: stored.data.booked_on,
+                    reported_on: movement.booked_on,
+                });
+            }
+            Some(_) => {}
         }
     }
     for movement in &new {
         db::bank::insert_movement(tx, id, movement, now)?;
     }
-    db::bank::record_synced(tx, id, now, ticket.to)?;
+    // Never back, except from a day that has not come yet.
+    let synced_to =
+        known_cursor(connection.synced_to, ticket.to).map_or(ticket.to, |day| day.max(ticket.to));
+    // Days this answer covers are not missing. That happens only to a gap
+    // stored while the clock was wrong; a real one ends before the period.
+    let old_gap = connection.gap.and_then(|gap| gap.before(ticket.from));
+    let gap = match (old_gap, ticket.gap) {
+        (Some(old), Some(new)) => Some(old.widened(new)),
+        (old, new) => old.or(new),
+    };
+    db::bank::record_synced(tx, id, now, synced_to, gap)?;
     let (received, inserted) = (count(answer.movements.len()), count(new.len()));
     audit(
         tx,
@@ -308,6 +403,7 @@ fn store(
         exact,
         to_check,
         gap: ticket.gap,
+        changed,
     }))
 }
 
@@ -326,8 +422,50 @@ mod tests {
     #[test]
     fn the_window_never_starts_after_today() {
         let today = date(2026, 12, 15);
-        // The clock was a year ahead at the last sync.
-        assert_eq!(window(Some(date(2027, 12, 15)), today), (today, None));
-        assert_eq!(window(None, today), (date(2026, 9, 17), None));
+        let oldest = date(2026, 9, 18);
+        assert_eq!(window(None, today), (oldest, None));
+        // The clock was a year ahead at the last sync, so that day says
+        // nothing about what was downloaded.
+        assert_eq!(window(Some(date(2027, 12, 15)), today), (oldest, None));
+    }
+
+    /// Two days cover a clock corrected by a little; the overlap reads them
+    /// again. From the third day on the cursor counts as unknown.
+    #[test]
+    fn a_cursor_more_than_two_days_ahead_is_unknown() {
+        let today = date(2026, 12, 15);
+        let from = |synced_to| window(Some(synced_to), today).0;
+        assert_eq!(from(date(2026, 12, 16)), date(2026, 12, 6));
+        assert_eq!(from(date(2026, 12, 17)), date(2026, 12, 7));
+        assert_eq!(from(date(2026, 12, 18)), date(2026, 9, 18));
+    }
+
+    /// Fio refuses data "older than 90 days" and does not say whether it
+    /// counts days or hours, so the first midnight asked for must pass both
+    /// ways, also at the last minute of a day and across a clock change.
+    #[test]
+    fn the_window_is_never_older_than_90_times_24_hours() {
+        // Midnight in Prague is 22:00 or 23:00 UTC of the day before.
+        let midnight = |day: NaiveDate| {
+            let start = day.and_time(chrono::NaiveTime::MIN).and_utc();
+            [2, 1]
+                .map(|hours| start - Duration::hours(hours))
+                .into_iter()
+                .find(|at| prague_day(*at) == day)
+                .expect("a midnight")
+        };
+        let mut today = date(2026, 1, 1);
+        while today <= date(2027, 12, 31) {
+            let (oldest, _) = window(None, today);
+            let now = midnight(today + Days::new(1)) - Duration::minutes(1);
+            assert_eq!(prague_day(now), today);
+            let age = now - midnight(oldest);
+            assert!(
+                age <= Duration::hours(90 * 24),
+                "{today}: {} hours back",
+                age.num_hours()
+            );
+            today = today + Days::new(1);
+        }
     }
 }

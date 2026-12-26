@@ -355,6 +355,18 @@ fn a_symbol_of_a_settled_invoice_is_a_hint_not_a_guess() {
     );
 }
 
+/// The bank's limit is 10 digits. Cutting a longer text could turn it into
+/// the symbol of another invoice, which one click would then mark paid.
+#[test]
+fn a_symbol_longer_than_the_limit_is_not_cut_into_another_one() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("8500.00", issued_on());
+    // The first 20 characters are the invoice's symbol with leading zeros.
+    let too_long = format!("{:0>20}99", vs(&invoice));
+    bench.sync(&[paid(1).vs(&too_long)]);
+    assert_eq!(only_kind(&mut bench, 1), Some(MatchKind::AmountOnly));
+}
+
 // --- AC-23: what never matches --------------------------------------------------------------------
 
 #[test]
@@ -560,7 +572,7 @@ fn confirming_pays_on_the_booking_day_and_changes_nothing_else() {
     let movement = bench.movement(1);
     let payments = bank::invoice_payments(&mut bench.db, Actor::Gui, invoice.id).expect("payments");
     assert_eq!(payments.linked.len(), 1);
-    assert_eq!(payments.linked[0].id, movement);
+    assert_eq!(payments.linked[0].movement.id, movement);
     assert!(payments.suggestions.is_empty());
 }
 
@@ -626,8 +638,14 @@ fn impossible_confirmations_have_their_codes() {
     );
     bench.sync(&[paid(1).vs(&vs(&invoice)), paid(2)]);
 
-    let unknown_movement =
-        bank::confirm_payment(&mut bench.db, Actor::Gui, 999, invoice.id, MatchKind::Exact);
+    let unknown_movement = bank::confirm_payment(
+        &mut bench.db,
+        Actor::Gui,
+        999,
+        invoice.id,
+        MatchKind::Exact,
+        &[],
+    );
     assert_eq!(conflict(unknown_movement), "not_found");
     assert_eq!(
         conflict(bench.confirm(1, Uuid::nil(), MatchKind::Exact)),
@@ -682,6 +700,35 @@ fn a_kind_that_changed_since_it_was_shown_is_refused() {
     assert_eq!(bench.invoice(invoice.id).paid_at, Some(date(2026, 12, 9)));
 }
 
+/// A second payment arrived since the user looked: still "check", but for
+/// another reason, and confirming cannot be taken back.
+#[test]
+fn new_reasons_since_it_was_shown_are_refused() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("8500.00", date(2026, 12, 12));
+    let payment = |id| paid(id).vs(&vs(&invoice));
+    let shown = |bench: &mut Bench| {
+        let movement = bench.movement(1);
+        let overview = bench.overview();
+        let suggestion = suggestion(&overview, movement).expect("suggestion");
+        suggestion.candidates[0].clone()
+    };
+    bench.sync(&[payment(1)]);
+    let seen = shown(&mut bench);
+    assert_eq!(seen.reasons, [CheckReason::BeforeIssue]);
+
+    bench.sync(&[payment(1), payment(2)]);
+    let now = shown(&mut bench);
+    assert_eq!((seen.kind, now.kind), (MatchKind::Check, MatchKind::Check));
+    assert_ne!(seen.reasons, now.reasons);
+    let result = bench.confirm_seen(1, &seen);
+    assert_eq!(bench.count("bank_payment_links"), 0, "a link is final");
+    assert_eq!(conflict(result), "bank_match_changed");
+    assert_eq!(bench.invoice(invoice.id).status, InvoiceStatus::Issued);
+    // Having seen the new reasons, the user may confirm.
+    bench.confirm_seen(1, &now).expect("nothing changed since");
+}
+
 #[test]
 fn of_two_simultaneous_confirmations_one_wins() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -698,7 +745,7 @@ fn of_two_simultaneous_confirmations_one_wins() {
             thread::spawn(move || {
                 let mut db = Database::open(&path).expect("open in thread");
                 start.wait();
-                bank::confirm_payment(&mut db, Actor::Gui, movement, id, MatchKind::Exact)
+                bank::confirm_payment(&mut db, Actor::Gui, movement, id, MatchKind::Exact, &[])
                     .map_err(|error| error.code())
             })
         })
@@ -833,7 +880,7 @@ fn only_the_desktop_app_confirms_rejects_or_dismisses() {
     for actor in [Actor::Cli, Actor::Mcp] {
         let db = &mut bench.db;
         for result in [
-            bank::confirm_payment(db, actor, movement, invoice.id, MatchKind::Exact),
+            bank::confirm_payment(db, actor, movement, invoice.id, MatchKind::Exact, &[]),
             bank::reject_match(db, actor, movement, invoice.id),
             bank::set_dismissed(db, actor, &[movement], true),
         ] {
@@ -890,13 +937,86 @@ fn assignable_invoices_are_the_open_and_paid_ones_best_first() {
         listed,
         [
             (exact.id, MatchKind::Exact),
-            (paid_by_hand.id, MatchKind::Manual),
             (early.id, MatchKind::Manual),
             (late.id, MatchKind::Manual),
+            (paid_by_hand.id, MatchKind::Manual),
         ]
     );
     let missing = bank::assignable_invoices(&mut bench.db, Actor::Gui, 999);
     assert_eq!(missing.expect_err("no such movement").code(), "not_found");
+}
+
+/// Assigning by hand is mostly for an invoice that waits for money. Old paid
+/// ones must not stand before it.
+#[test]
+fn open_invoices_are_offered_first() {
+    let mut bench = Bench::connected();
+    let old = bench.issue("100.00", date(2026, 1, 5));
+    let newer = bench.issue("200.00", date(2026, 6, 1));
+    let late = bench.issue_due_in("300.00", issued_on(), 30);
+    let early = bench.issue_due_in("400.00", issued_on(), 5);
+    for (invoice, day) in [(&old, date(2026, 1, 20)), (&newer, date(2026, 6, 10))] {
+        service::invoices::mark_paid(&mut bench.db, Actor::Gui, invoice.id, day).expect("paid");
+    }
+    bench.sync(&[row(1, "2026-12-10", "5.00")]);
+    let movement = bench.movement(1);
+    let listed: Vec<Uuid> = bank::assignable_invoices(&mut bench.db, Actor::Gui, movement)
+        .expect("assignable")
+        .into_iter()
+        .map(|candidate| candidate.invoice_id)
+        .collect();
+    // Open ones by due date, then paid ones from the newest.
+    assert_eq!(listed, [early.id, late.id, newer.id, old.id]);
+}
+
+/// The invoice stays paid after a reversal, so its detail must say that the
+/// money went back.
+#[test]
+fn a_reversed_payment_is_marked_on_its_invoice() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("8500.00", issued_on());
+    let payment = paid(1).vs(&vs(&invoice)).order(500);
+    bench.sync(std::slice::from_ref(&payment));
+    bench
+        .confirm(1, invoice.id, MatchKind::Exact)
+        .expect("confirm");
+    // As the screen gets it.
+    let reversed = |bench: &mut Bench| {
+        let payments =
+            bank::invoice_payments(&mut bench.db, Actor::Gui, invoice.id).expect("payments");
+        let json = serde_json::to_value(payments).expect("json");
+        assert_eq!(json["linked"].as_array().map(Vec::len), Some(1));
+        json["linked"][0]["reversed"].clone()
+    };
+    let before = reversed(&mut bench);
+    bench.sync(&[payment, row(2, "2026-12-14", "-8500.00").order(500)]);
+    let after = reversed(&mut bench);
+    assert_eq!((before, after), (false.into(), true.into()));
+}
+
+/// The notice about a reversed payment can be closed. The link, the invoice
+/// and the mark in its detail stay; a payment that was not reversed cannot be
+/// hidden.
+#[test]
+fn the_notice_about_a_reversed_payment_can_be_closed() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("8500.00", issued_on());
+    let payment = paid(1).vs(&vs(&invoice)).order(500);
+    bench.sync(std::slice::from_ref(&payment));
+    bench
+        .confirm(1, invoice.id, MatchKind::Exact)
+        .expect("confirm");
+    let id = bench.movement(1);
+    let refused = bank::set_dismissed(&mut bench.db, Actor::Gui, &[id], true).expect_err("linked");
+    assert_eq!(refused.code(), "bank_movement_assigned");
+
+    bench.sync(&[payment, row(2, "2026-12-14", "-8500.00").order(500)]);
+    assert_eq!(bench.overview().reversed_payments.len(), 1);
+    bank::set_dismissed(&mut bench.db, Actor::Gui, &[id], true).expect("close the notice");
+    let overview = bench.overview();
+    assert!(overview.reversed_payments.is_empty() && overview.dismissed.is_empty());
+    let payments = bank::invoice_payments(&mut bench.db, Actor::Gui, invoice.id).expect("payments");
+    assert!(payments.linked.len() == 1 && payments.linked[0].reversed);
 }
 
 #[test]
