@@ -254,8 +254,8 @@ fn string(raw: &RawValue) -> Option<String> {
 }
 
 /// A JSON string in which each half of a surrogate pair without the other
-/// half (`"\ud83d"`, a cut emoji) became U+FFFD. `serde_json` refuses such a
-/// string as text but hands it over as bytes.
+/// half (`"\ud83d"`, a cut emoji) became U+FFFD, three of them, one per byte.
+/// `serde_json` refuses such a string as text but hands it over as bytes.
 struct LossyText(String);
 
 impl<'de> Deserialize<'de> for LossyText {

@@ -62,6 +62,9 @@ pub struct MatchInvoice {
     pub total: Amount,
     pub currency: Currency,
     pub issue_date: Option<NaiveDate>,
+    /// The day the payment is expected
+    /// ([`crate::domain::invoice::Invoice::payment_due`]), not always the
+    /// printed one.
     pub due_date: Option<NaiveDate>,
     /// A bank movement is linked to it.
     pub linked: bool,
@@ -112,9 +115,10 @@ pub fn comparable_symbol(raw: Option<&str>) -> Option<&str> {
 ///
 /// A reversal (storno) has its own ID, the same payment order and the
 /// opposite amount (Fio API v1.9). Movements of one account, order and
-/// currency with opposite amounts are paired one to one, in booking order. A
-/// transfer and its fee share the order too, but their amounts are not
-/// opposite.
+/// currency with opposite amounts are paired one to one, in the order they
+/// were stored: a movement that arrives later, whatever its booking day, never
+/// changes an earlier pair, on which the user may have acted. A transfer and
+/// its fee share the order too, but their amounts are not opposite.
 fn find_reversed(movements: &[BankMovement]) -> HashSet<i64> {
     type Key<'a> = (i64, &'a str, &'a str, u64);
     let mut groups: HashMap<Key<'_>, (Vec<&BankMovement>, Vec<&BankMovement>)> = HashMap::new();
@@ -138,8 +142,8 @@ fn find_reversed(movements: &[BankMovement]) -> HashSet<i64> {
     }
     let mut reversed = HashSet::new();
     for (mut incoming, mut outgoing) in groups.into_values() {
-        incoming.sort_by_key(|m| (m.data.booked_on, m.id));
-        outgoing.sort_by_key(|m| (m.data.booked_on, m.id));
+        incoming.sort_by_key(|m| m.id);
+        outgoing.sort_by_key(|m| m.id);
         for (one, other) in incoming.iter().zip(&outgoing) {
             reversed.extend([one.id, other.id]);
         }

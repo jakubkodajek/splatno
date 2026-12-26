@@ -121,9 +121,13 @@ pub struct BankConnection {
     pub synced_to: Option<NaiveDate>,
     /// Days that can no longer be downloaded, until the user has checked them.
     pub gap: Option<DateGap>,
-    /// An error code.
+    /// The code of a failed request, until the bank accepts the token again.
     pub last_error: Option<String>,
     pub last_error_at: Option<DateTime<Utc>>,
+    /// The code of a download whose movements could not be stored, until a
+    /// download succeeds. Older than `last_error` if both are set.
+    pub download_error: Option<String>,
+    pub download_error_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
 }
 

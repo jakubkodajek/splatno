@@ -3,6 +3,7 @@
   // downloads stopped, days are missing, or the bank took a payment back.
   // Without this, "no payment" and "not downloading" look the same.
   import BankGap from "./BankGap.svelte";
+  import { onlyPassing } from "../lib/bank";
   import { date } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
   import { router } from "../lib/router.svelte";
@@ -27,11 +28,13 @@
 
 {#if stopped.length > 0 || gaps.length > 0 || reversed.length > 0}
   <section class="card" aria-labelledby="bank-notices">
-    <h2 id="bank-notices" tabindex="-1">{i18n.m.bank.title}</h2>
+    <h2 id="bank-notices" tabindex="-1">{m.noticesTitle}</h2>
     {#each stopped as account (account.bank_account_id)}
       <div class="notice">
         <p class="warning">
-          {m.notDownloading(label(account))}
+          {onlyPassing(account)
+            ? m.lastDownloadFailed(label(account))
+            : m.notDownloading(label(account))}
           {#if account.synced_to}{m.lastDay(date(account.synced_to))}{/if}
         </p>
         <button onclick={() => router.go({ name: "settings", section: "bank" })}>

@@ -449,13 +449,14 @@ export const cs = {
     removeConfirm:
       "Token se smaže z tohoto počítače a Splatno přestane pohyby stahovat. Stažené pohyby zůstanou. V bance platí dál, zrušte ho přímo u banky.",
     removeYes: "Ano, odebrat",
-    removed: "Token je odebraný.",
+    removed:
+      "Token je odebraný. Pokud už platby stahovat nechcete, zvolte Bez napojení, jinak na to bude Přehled upozorňovat.",
     removeFailed:
       "Token se nepodařilo smazat, proto napojení zůstalo beze změny. Jak token zrušit přímo v bance, vám řekne Fio.",
     verify: "Ověřit připojení",
     verifying: "Ověřuji připojení…",
     verified: "Připojení funguje a token patří k tomuto účtu.",
-    sync: "Synchronizovat",
+    sync: "Stáhnout nové platby",
     syncing: "Stahuji pohyby z banky…",
     wait: (seconds: number) => `Banka dovoluje jeden dotaz za 30 sekund. Další za ${seconds} s.`,
     synced: (from: string, to: string, received: number, inserted: number) =>
@@ -463,19 +464,21 @@ export const cs = {
     syncedMatches: (exact: number, check: number) =>
       `Návrhy k potvrzení: ${exact}, ke kontrole: ${check}.`,
     gap: (from: string, to: string) =>
-      `Pohyby od ${from} do ${to} už nejdou stáhnout. Zkontrolujte je v internetbankingu a případné úhrady označte ručně u faktury.`,
+      `Splatno nemá pohyby od ${from} do ${to}: dlouho se nestahovaly a takhle staré už stáhnout neumí. Projděte tyto dny v internetbankingu a přišlé úhrady označte ručně u faktury.`,
+    /** In front of `gap`, when it is not clear which account is meant. */
+    gapAccount: (label: string) => `Účet ${label}.`,
     gapDone: "Mám zkontrolováno",
     gapConfirm: (from: string, to: string) =>
-      `Prošli jste v internetbankingu pohyby od ${from} do ${to}? Upozornění zmizí a Splatno už tyto dny nepřipomene.`,
+      `Prošli jste v internetbankingu příchozí platby od ${from} do ${to} a označili uhrazené faktury? Upozornění zmizí a Splatno už tyto dny nepřipomene.`,
     gapYes: "Ano, zkontrolováno",
     changedDay: (ref: string, stored: string, reported: string) =>
       `Banka přesunula pohyb ${ref} z ${stored} na ${reported}. Splatno si nechává původní den.`,
     openPayments: "Otevřít Platby",
-    lastSuccess: "Poslední synchronizace",
-    never: "zatím neproběhla",
+    lastSuccess: "Naposledy staženo",
+    never: "zatím nikdy",
     syncedTo: "Staženo do",
     verifiedAt: "Naposledy ověřeno",
-    lastError: (at: string) => `Poslední dotaz ${at} skončil chybou:`,
+    failedAt: (at: string) => `Dotaz ${at} skončil chybou:`,
   },
   payments: {
     title: "Platby",
@@ -490,6 +493,12 @@ export const cs = {
     /** `label` only when more than one account is connected. */
     notDownloading: (label: string | null) =>
       label ? `Platby z Fio (${label}) se nestahují.` : "Platby z Fio se nestahují.",
+    /** An outage or a locked keychain, not a lasting problem. */
+    lastDownloadFailed: (label: string | null) =>
+      label
+        ? `Poslední stažení plateb z Fio (${label}) se nepovedlo.`
+        : "Poslední stažení plateb z Fio se nepovedlo.",
+    noticesTitle: "Upozornění z banky",
     lastDay: (to: string) => `Poslední stažený den: ${to}.`,
     findOutWhy: "Zjistit proč",
     suggestions: "Návrhy k potvrzení",
@@ -561,11 +570,13 @@ export const cs = {
     /** The whole invoice becomes paid although the amounts differ. */
     mismatch: {
       currency:
-        "Měna se neshoduje. Faktura se přesto označí jako celá uhrazená a zbytek už Splatno nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
+        "Měna se neshoduje. Faktura se přesto označí jako celá uhrazená a Splatno rozdíl nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
       less:
         "Částky se neshodují. Faktura se přesto označí jako celá uhrazená a zbytek už Splatno nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
       more:
         "Částky se neshodují, přišlo víc. Faktura se označí jako uhrazená a přeplatek Splatno nebude hlídat.",
+      /** The invoice is paid already; the payment is only linked. */
+      linked: "Částka nebo měna se neshoduje. Zkontrolujte, že platba k této faktuře patří.",
     },
     confirmYes: "Ano, potvrdit",
     confirmAnyway: "Přesto označit jako uhrazenou",
@@ -779,14 +790,14 @@ export const cs = {
     bank_too_many_movements: 
       "Banka má za toto období víc než 50 000 pohybů a nevydá je najednou. Úhrady označte ručně u faktury.",
     bank_history_locked:
-      "Banka chce pro pohyby starší 90 dní zvláštní povolení. V internetbankingu otevřete Nastavení → API a klikněte na ikonu zámku; povolení platí 10 minut. Pak synchronizaci zopakujte.",
+      "Banka chce pro pohyby starší 90 dní zvláštní povolení. V internetbankingu otevřete Nastavení → API a klikněte na ikonu zámku; povolení platí 10 minut. Pak stažení zopakujte.",
     bank_token_rejected:
       "Banka token nepřijala: vypršel, byl zrušený nebo ještě nezačal platit. Nový token začne fungovat 5 minut po potvrzení. Pokud vypršel, vytvořte v internetbankingu Fio nový a v Nastavení klikněte na Nahradit token. Pokud platí, může jít o výpadek banky.",
     bank_request_refused: "Banka dotazu nerozuměla. Jde nejspíš o chybu Splatna; nahlaste ji.",
     bank_unavailable: "Banka teď neodpovídá. Zkuste to později.",
     bank_bad_response: "Banka vrátila odpověď, které Splatno nerozumí. Nic se neuložilo.",
     bank_movement_changed:
-      "Banka teď u jednoho už staženého pohybu uvádí jinou částku nebo měnu, proto se nic neuložilo a nové platby se nestahují. Porovnejte pohyby v Platbách s internetbankingem; úhrady zatím označujte ručně u faktury.",
+      "Banka teď u jednoho už staženého pohybu uvádí jinou částku nebo měnu, proto se nic neuložilo a nové platby se nestahují. Spusťte stažení znovu a Splatno ukáže den toho pohybu. Úhrady zatím označujte ručně u faktury.",
     bank_account_mismatch:
       "Token patří k jinému účtu. Vytvořte token pro účet, který máte v Nastavení. Nic se neuložilo.",
     bank_currency_mismatch:
@@ -816,7 +827,7 @@ export const cs = {
   /** Used instead of `errors` when the error names a booking day. */
   errorsWithDay: {
     bank_movement_changed: (day: string) =>
-      `Banka teď u pohybu z ${day} uvádí jinou částku nebo měnu než dřív, proto se nic neuložilo a nové platby se nestahují. Porovnejte ho s internetbankingem; úhrady zatím označujte ručně u faktury.`,
+      `Banka teď u pohybu z ${day} uvádí jinou částku nebo měnu než dřív, proto se nic neuložilo a nové platby se nestahují. Zkontrolujte ho v internetbankingu, případně se zeptejte banky. Stahování se obnoví, až banka uvede původní údaj nebo pohyb zestárne, nejpozději asi za 3 měsíce. Do té doby označujte úhrady ručně u faktury.`,
   } as Record<string, (day: string) => string>,
   /** Whole sentences for one field and issue code, where the generic
    *  "field: problem" wording would not say what to do. */

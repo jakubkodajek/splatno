@@ -21,10 +21,16 @@ CREATE TABLE bank_connections (
                       gap_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     gap_to          TEXT CHECK (gap_to IS NULL OR
                       gap_to GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
-    last_error      TEXT,   -- an error code, never a message
-    last_error_at   TEXT,
+    -- Error codes, never messages. last_error is over once the bank accepts
+    -- the token again; download_error (the movements could not be stored) only
+    -- once a download succeeds. If both are set, last_error is the newer one.
+    last_error        TEXT,
+    last_error_at     TEXT,
+    download_error    TEXT,
+    download_error_at TEXT,
     updated_at      TEXT NOT NULL,
     CHECK ((last_error IS NULL) = (last_error_at IS NULL)),
+    CHECK ((download_error IS NULL) = (download_error_at IS NULL)),
     CHECK ((gap_from IS NULL) = (gap_to IS NULL)),
     CHECK (gap_from IS NULL OR gap_from <= gap_to),
     CHECK (provider IN ('fio', 'moneta') OR token_saved_at IS NULL)

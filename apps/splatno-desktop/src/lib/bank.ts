@@ -18,3 +18,23 @@ export function waitSeconds(connection: ConnectionView, now: number): number {
 export function isKeychainError(code: string | null | undefined): boolean {
   return code === "keychain_unavailable" || code === "keychain_locked";
 }
+
+/** Failures that pass by themselves; the next download may well work. */
+const PASSING = ["bank_unavailable", "bank_busy", "keychain_locked"];
+
+/** The stored failures that are not over, newest first. `shown` is the code
+ *  of an error the screen shows already. */
+export function openErrors(
+  connection: ConnectionView,
+  shown?: string,
+): { code: string; at: string | null }[] {
+  return [
+    { code: connection.last_error, at: connection.last_error_at },
+    { code: connection.earlier_error, at: connection.earlier_error_at },
+  ].flatMap(({ code, at }) => (code !== null && code !== shown ? [{ code, at }] : []));
+}
+
+/** Whether nothing but a passing failure stands in the way of downloads. */
+export function onlyPassing(connection: ConnectionView): boolean {
+  return connection.token_set && openErrors(connection).every(({ code }) => PASSING.includes(code));
+}

@@ -66,6 +66,12 @@ stored as a gap until the user has checked them. If the bank reports a stored
 movement on another day, we keep our row and report it; with another amount or
 currency we refuse the whole answer (`bank_movement_changed`).
 
+Our cursor depends on the computer's clock. One that lies in the future is
+replaced, as soon as a request notices it, by the day of the newest stored
+movement, the only date that comes from the bank. `docs/bank-sync.md` says which
+cases stay unnoticed. A failed download and a failed access to the bank are
+stored separately, because a working token does not end the first.
+
 Amounts are read from the JSON number text (`serde_json` feature `raw_value`), not
 through `f64`. We rejected `arbitrary_precision`, because it changes
 `serde_json::Value` in every crate of the build.

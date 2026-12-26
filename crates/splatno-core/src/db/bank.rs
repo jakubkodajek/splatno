@@ -7,6 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
+use super::overview::PAYMENT_DUE;
 use super::sql;
 use crate::domain::actor::Actor;
 use crate::domain::bank_movement::{
@@ -46,14 +47,16 @@ pub fn set_provider(conn: &Connection, account_id: i64, provider: BankProvider) 
          VALUES (?1, ?2, ?3)
          ON CONFLICT (bank_account_id) DO UPDATE
          SET provider = excluded.provider, token_saved_at = NULL, verified_at = NULL,
-             last_error = NULL, last_error_at = NULL, updated_at = excluded.updated_at",
+             last_error = NULL, last_error_at = NULL, download_error = NULL,
+             download_error_at = NULL, updated_at = excluded.updated_at",
         params![account_id, provider.as_str(), sql::now()],
     )?;
     Ok(())
 }
 
 /// Records that a token was saved, or removed (`None`). Whether the old one
-/// worked says nothing about the new one, so that is forgotten.
+/// worked says nothing about the new one, so that is forgotten; a failed
+/// download is not about the token and stays.
 pub fn set_token_saved(
     conn: &Connection,
     account_id: i64,
@@ -110,22 +113,14 @@ pub fn release_request(
     Ok(())
 }
 
-/// The bank accepted the token for this account. `keep_error` leaves the last
-/// error in place, because it is not about the token.
-pub fn record_verified(
-    conn: &Connection,
-    account_id: i64,
-    at: DateTime<Utc>,
-    keep_error: bool,
-) -> Result<()> {
+/// The bank accepted the token for this account. That brings no movements, so
+/// a failed download stays.
+pub fn record_verified(conn: &Connection, account_id: i64, at: DateTime<Utc>) -> Result<()> {
     conn.execute(
         "UPDATE bank_connections
-         SET verified_at = ?2,
-             last_error = CASE WHEN ?3 THEN last_error END,
-             last_error_at = CASE WHEN ?3 THEN last_error_at END,
-             updated_at = ?4
+         SET verified_at = ?2, last_error = NULL, last_error_at = NULL, updated_at = ?3
          WHERE bank_account_id = ?1",
-        params![account_id, at, keep_error, sql::now()],
+        params![account_id, at, sql::now()],
     )?;
     Ok(())
 }
@@ -139,13 +134,25 @@ pub fn record_synced(
     synced_to: NaiveDate,
     gap: Option<DateGap>,
 ) -> Result<()> {
-    record_verified(conn, account_id, at, false)?;
+    record_verified(conn, account_id, at)?;
     conn.execute(
-        "UPDATE bank_connections SET last_success_at = ?2, synced_to = ?3
+        "UPDATE bank_connections
+         SET last_success_at = ?2, synced_to = ?3, download_error = NULL,
+             download_error_at = NULL
          WHERE bank_account_id = ?1",
         params![account_id, at, synced_to],
     )?;
     set_gap(conn, account_id, gap)
+}
+
+/// Moves the cursor without a download, because the stored one is wrong.
+pub fn set_synced_to(conn: &Connection, account_id: i64, synced_to: NaiveDate) -> Result<()> {
+    conn.execute(
+        "UPDATE bank_connections SET synced_to = ?2, updated_at = ?3
+         WHERE bank_account_id = ?1",
+        params![account_id, synced_to, sql::now()],
+    )?;
+    Ok(())
 }
 
 pub fn set_gap(conn: &Connection, account_id: i64, gap: Option<DateGap>) -> Result<()> {
@@ -162,7 +169,7 @@ pub fn set_gap(conn: &Connection, account_id: i64, gap: Option<DateGap>) -> Resu
     Ok(())
 }
 
-/// `code` is an error code, never a message.
+/// A request failed. `code` is an error code, never a message.
 pub fn record_error(
     conn: &Connection,
     account_id: i64,
@@ -171,6 +178,24 @@ pub fn record_error(
 ) -> Result<()> {
     conn.execute(
         "UPDATE bank_connections SET last_error = ?2, last_error_at = ?3, updated_at = ?4
+         WHERE bank_account_id = ?1",
+        params![account_id, code, at, sql::now()],
+    )?;
+    Ok(())
+}
+
+/// The bank was asked for movements and they could not be stored. This is newer
+/// than any other failure, so it takes its place.
+pub fn record_download_error(
+    conn: &Connection,
+    account_id: i64,
+    code: &str,
+    at: DateTime<Utc>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE bank_connections
+         SET download_error = ?2, download_error_at = ?3, last_error = NULL,
+             last_error_at = NULL, updated_at = ?4
          WHERE bank_account_id = ?1",
         params![account_id, code, at, sql::now()],
     )?;
@@ -193,6 +218,8 @@ fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<BankConnection> {
         },
         last_error: row.get("last_error")?,
         last_error_at: row.get("last_error_at")?,
+        download_error: row.get("download_error")?,
+        download_error_at: row.get("download_error_at")?,
         updated_at: row.get("updated_at")?,
     })
 }
@@ -253,6 +280,15 @@ pub fn insert_movement(
         downloaded_at,
     ])?;
     Ok(())
+}
+
+/// The day of the account's newest stored movement.
+pub fn newest_booking(conn: &Connection, account_id: i64) -> Result<Option<NaiveDate>> {
+    Ok(conn.query_row(
+        "SELECT max(booked_on) FROM bank_movements WHERE bank_account_id = ?1",
+        params![account_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Every stored movement, newest first.
@@ -411,14 +447,15 @@ pub fn match_data(conn: &Connection) -> Result<MatchData> {
 }
 
 fn match_invoices(conn: &Connection) -> Result<Vec<MatchInvoice>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, kind, number, json_extract(customer_snapshot, '$.name') AS customer_name,
-                status, variable_symbol, total_minor, currency, issue_date, due_date,
+                status, variable_symbol, total_minor, currency, issue_date,
+                {PAYMENT_DUE} AS payment_due,
                 EXISTS (SELECT 1 FROM bank_payment_links
                         WHERE bank_payment_links.invoice_id = invoices.id) AS linked
          FROM invoices WHERE status <> 'draft'
-         ORDER BY kind = 'credit_note', number",
-    )?;
+         ORDER BY kind = 'credit_note', number"
+    ))?;
     let rows = stmt.query_map([], |row| {
         Ok(MatchInvoice {
             id: sql::uuid(row, "id")?,
@@ -432,7 +469,7 @@ fn match_invoices(conn: &Connection) -> Result<Vec<MatchInvoice>> {
             total: Amount::from_minor(row.get("total_minor")?),
             currency: sql::parse(row, "currency")?,
             issue_date: row.get("issue_date")?,
-            due_date: row.get("due_date")?,
+            due_date: row.get("payment_due")?,
             linked: row.get("linked")?,
         })
     })?;

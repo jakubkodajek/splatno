@@ -200,3 +200,18 @@ Template:
   with the first real token check A-8 in `docs/bank-sync.md` first (booking
   days). Jakub's decision on the corrected test expectations (listed in
   `decisions.md`) must be recorded in the PR.
+
+## 2026-12-26 - fio-bank-sync (review round 2 fixes)
+- Done: all minor findings of the second review. Failed downloads and failed
+  access are stored apart (`download_error` in migration 0009, not on main), a
+  cursor from a wrong clock is corrected when a request notices it, a token
+  taken away during the keychain prompt is not sent, a failed replacement puts
+  the old token back, reversals keep their pair, no `splatno bank` command
+  repeats a pasted token, one due date per invoice on the dashboard, clearer
+  Czech texts ("stáhnout" everywhere).
+- State: branch claude/project-thread-5gtb3e, uncommitted on 19bf2e8; check
+  output in `.work/fio-bank-sync/fix2.md`.
+- Next: a fresh reviewer checks this diff, then commit and PR.
+- Blockers / open questions: unchanged: no real bank request and no real
+  keychain yet; what a wrong clock can still hide is listed in
+  `docs/bank-sync.md`.

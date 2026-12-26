@@ -66,9 +66,12 @@ pub struct ConnectionView {
     /// Days that can no longer be downloaded and must be checked by hand.
     /// Stays until [`clear_gap`]; later gaps widen it.
     pub gap: Option<DateGap>,
-    /// An error code.
+    /// The code of the newest failure that is not over yet.
     pub last_error: Option<String>,
     pub last_error_at: Option<DateTime<Utc>>,
+    /// The code of a download that failed before `last_error` and has not succeeded since.
+    pub earlier_error: Option<String>,
+    pub earlier_error_at: Option<DateTime<Utc>>,
     /// When the bank may be asked again; `None` means now.
     pub next_request_at: Option<DateTime<Utc>>,
 }
@@ -240,7 +243,8 @@ pub fn set_provider(
     })
 }
 
-/// Stores the token in the keychain. The account must use provider `fio`.
+/// Stores the token in the keychain. The account must use provider `fio`. If
+/// the database cannot record it, the keychain gets back what it held.
 pub fn save_token(
     db: &mut Database,
     actor: Actor,
@@ -255,6 +259,12 @@ pub fn save_token(
     };
     let (account, connection) = db.read(|tx| load_connected(tx, account_id))?;
     let key = token_key(&account)?;
+    // Without a saved token in Settings, an entry is a leftover not worth
+    // putting back.
+    let previous = match connection.token_saved_at {
+        Some(_) => secrets.get(&key).map_err(bank_error)?,
+        None => None,
+    };
     secrets.set(&key, &token).map_err(bank_error)?;
     let saved = db.write(|tx| {
         load_connected(tx, account_id)?;
@@ -267,10 +277,14 @@ pub fn save_token(
         secrets.delete(&key).map_err(bank_error)?;
         return Err(Error::Conflict("bank_connection_changed"));
     }
-    if saved.is_err() && connection.token_saved_at.is_none() {
-        // Settings say there is no token, so there must be none. Best effort:
-        // the first error is the one to report.
-        let _ = secrets.delete(&key);
+    if saved.is_err() {
+        // Settings still describe the previous token, or none. If it cannot be
+        // put back, a missing token is better than a new one shown as verified.
+        // Best effort: the first error is the one to report.
+        let restored = previous.is_some_and(|old| secrets.set(&key, &old).is_ok());
+        if !restored {
+            let _ = secrets.delete(&key);
+        }
     }
     saved
 }
@@ -359,6 +373,8 @@ fn connection_view(
         gap: None,
         last_error: None,
         last_error_at: None,
+        earlier_error: None,
+        earlier_error_at: None,
         next_request_at: None,
     };
     if let Some(connection) = connection {
@@ -368,8 +384,15 @@ fn connection_view(
         view.last_success_at = connection.last_success_at;
         view.synced_to = connection.synced_to;
         view.gap = connection.gap;
-        view.last_error = connection.last_error;
-        view.last_error_at = connection.last_error_at;
+        let download = (connection.download_error, connection.download_error_at);
+        let last = (connection.last_error, connection.last_error_at);
+        let (newest, earlier) = if last.0.is_some() {
+            (last, download)
+        } else {
+            (download, last)
+        };
+        (view.last_error, view.last_error_at) = newest;
+        (view.earlier_error, view.earlier_error_at) = earlier;
         view.next_request_at = connection
             .last_request_at
             .filter(|last| requested_within(Some(*last), now, MIN_INTERVAL))

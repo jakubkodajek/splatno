@@ -159,6 +159,75 @@ fn a_token_in_place_of_the_account_id_is_not_repeated() {
     assert_refused_without_the_token(&["bank", "set-token", TOKEN]);
 }
 
+/// Every command of `bank` may get a pasted token, not only `set-token`.
+#[test]
+fn no_bank_command_repeats_a_misplaced_token() {
+    for command in [
+        "status",
+        "set-provider",
+        "set-token",
+        "remove-token",
+        "verify",
+        "sync",
+        "clear-gap",
+    ] {
+        let option = format!("--token={TOKEN}");
+        assert_refused_without_the_token(&["bank", command, TOKEN]);
+        assert_refused_without_the_token(&["bank", command, "1", TOKEN]);
+        assert_refused_without_the_token(&["bank", command, "1", "2", TOKEN]);
+        assert_refused_without_the_token(&["bank", command, "--token", TOKEN]);
+        assert_refused_without_the_token(&["bank", command, "1", &option]);
+        assert_refused_without_the_token(&["bank", command, &format!("-t{TOKEN}")]);
+        assert_refused_without_the_token(&["bank", &format!("{command}={TOKEN}")]);
+        assert_refused_without_the_token(&["bank", &format!("{command}{TOKEN}")]);
+    }
+    assert_refused_without_the_token(&["bank", "clear-gap", "1", "2026-09-01", TOKEN]);
+    assert_refused_without_the_token(&["bank", "set-provider", "1", "fio", TOKEN]);
+}
+
+#[test]
+fn an_unknown_bank_command_is_not_repeated() {
+    assert_refused_without_the_token(&["bank", TOKEN]);
+    assert_refused_without_the_token(&["bank", "token", TOKEN]);
+    assert_refused_without_the_token(&["bank", &format!("--{TOKEN}")]);
+    assert_refused_without_the_token(&["bank", &format!("--token={TOKEN}")]);
+    assert_refused_without_the_token(&[&format!("bank={TOKEN}")]);
+    assert_refused_without_the_token(&["bank", "help", TOKEN]);
+}
+
+/// A token in another option before `bank` is still a token.
+#[test]
+fn an_option_before_bank_does_not_change_the_refusal() {
+    assert_refused_without_the_token(&["--db", "x.db", "bank", TOKEN]);
+    assert_refused_without_the_token(&["--db=x.db", "bank", "verify", TOKEN]);
+    assert_refused_without_the_token(&["--token", TOKEN, "bank", "verify", "1"]);
+}
+
+/// Hiding the value must not hide what is wrong with the command.
+#[test]
+fn a_refused_bank_command_says_how_to_call_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = dir.path().join("splatno.db");
+    let text = stderr(&splatno(&db, &["bank", "verify", "1", TOKEN], ""));
+    assert!(text.contains("splatno bank verify"), "{text}");
+    assert!(text.contains("shell history"), "{text}");
+    let text = stderr(&splatno(&db, &["bank", "set-provider", "1", "kb"], ""));
+    for provider in ["none", "fio", "other"] {
+        assert!(text.contains(provider), "{provider} missing in {text}");
+    }
+    // Nothing to hide when something is only missing.
+    let text = stderr(&splatno(&db, &["bank"], ""));
+    assert!(text.contains("clear-gap"), "no list of commands: {text}");
+    let text = stderr(&splatno(&db, &["bank", "verify"], ""));
+    assert!(
+        text.contains("<ACCOUNT_ID>") && !text.contains("history"),
+        "{text}"
+    );
+    // Other commands keep their usual messages.
+    let text = stderr(&splatno(&db, &["design", "delete", "bank"], ""));
+    assert!(text.contains("'bank'"), "{text}");
+}
+
 /// AC-17, AC-18: a rejected token is not repeated anywhere.
 #[test]
 fn malformed_token_from_stdin_is_refused_without_repeating_it() {

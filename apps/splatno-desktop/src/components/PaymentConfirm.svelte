@@ -24,10 +24,14 @@
   const m = $derived(i18n.m.payments);
   const title = $derived(m.confirmTitle(candidate.number));
   const alreadyPaid = $derived(candidate.status === "paid");
-  /** What does not fit. Only an invoice that becomes paid by this needs the
-   *  warning; it becomes paid as a whole, whatever amount came. */
+  /** What does not fit. An open invoice becomes paid as a whole, whatever
+   *  amount came; a paid one only gets a payment that may not be its own. */
   const mismatch = $derived.by(() => {
-    if (alreadyPaid) return null;
+    if (alreadyPaid) {
+      const fits =
+        movement.currency === candidate.currency && movement.amount === candidate.total;
+      return fits ? null : m.mismatch.linked;
+    }
     if (movement.currency !== candidate.currency) return m.mismatch.currency;
     if (movement.amount < candidate.total) return m.mismatch.less;
     if (movement.amount > candidate.total) return m.mismatch.more;
@@ -76,7 +80,7 @@
   </p>
   <div class="row">
     <button class="primary" disabled={busy} onclick={onconfirm}>
-      {mismatch ? m.confirmAnyway : m.confirmYes}
+      {mismatch && !alreadyPaid ? m.confirmAnyway : m.confirmYes}
     </button>
     <button disabled={busy} onclick={cancel}>{i18n.m.common.cancel}</button>
   </div>

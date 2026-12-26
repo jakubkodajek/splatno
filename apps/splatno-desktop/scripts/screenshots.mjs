@@ -129,14 +129,21 @@ if (await bankSection.count()) {
     await bankShot(name);
   };
   const failedAt = fixtures.bank_connections[0]?.last_success_at;
-  await bankState("7e-nastaveni-banka-chyba", { last_error: "bank_token_rejected", last_error_at: failedAt });
+  // Refused for a week, so the last download is not today's.
+  const { last_success_at, synced_to } = fixtures.bank_connections[0];
+  const weekBefore = (time) => new Date(new Date(time).getTime() - 7 * 86_400_000).toISOString();
+  await bankState("7e-nastaveni-banka-chyba", {
+    last_error: "bank_token_rejected", last_error_at: failedAt,
+    last_success_at: weekBefore(last_success_at), verified_at: weekBefore(last_success_at),
+    synced_to: weekBefore(synced_to).slice(0, 10),
+  });
   // The dashboard says so too, and names days nobody downloaded.
   await nav(/Přehled/);
   await page.waitForTimeout(300);
   await toTop();
   await shot("1b-prehled-chyba-stahovani");
   const gap = { from: "2026-08-14", to: "2026-09-28" };
-  await bankState("7g-nastaveni-banka-mezera", { last_error: null, last_error_at: null, gap });
+  await bankState("7g-nastaveni-banka-mezera", { last_error: null, last_error_at: null, last_success_at, verified_at: last_success_at, synced_to, gap });
   await nav(/Přehled/);
   await page.waitForTimeout(300);
   await toTop();
@@ -164,7 +171,8 @@ if (await bankSection.count()) {
     await shot("3e-faktura-vracena-platba");
   }
   await bankState("7f-nastaveni-banka-bez-tokenu", {
-    token_set: false, verified_at: null, last_success_at: null, synced_to: null, gap: null, last_error: null, last_error_at: null,
+    token_set: false, verified_at: null, last_success_at: null, synced_to: null, gap: null,
+    last_error: null, last_error_at: null, earlier_error: null, earlier_error_at: null,
   });
 }
 const tagsSection = page.locator("#tags");

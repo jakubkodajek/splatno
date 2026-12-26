@@ -5,7 +5,7 @@
   import BankGap from "./BankGap.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import { api } from "../lib/api";
-  import { waitSeconds } from "../lib/bank";
+  import { openErrors, waitSeconds } from "../lib/bank";
   import { date, timestamp } from "../lib/format";
   import { errorMessage, i18n } from "../lib/i18n/index.svelte";
   import type { CommandError, ConnectionView, SyncReport } from "../lib/types";
@@ -83,8 +83,10 @@
     {/if}
   </div>
   <ErrorBox {error} bind:this={errorBox} />
-  {#if !error && !running && account.last_error}
-    <p class="error-text">{errorMessage({ code: account.last_error, issues: [] })}</p>
+  {#if !running}
+    {#each openErrors(account, error?.code) as { code } (code)}
+      <p class="error-text">{errorMessage({ code, issues: [] })}</p>
+    {/each}
   {/if}
   <BankGap connection={account} label={account.label} {onchanged} />
 </div>

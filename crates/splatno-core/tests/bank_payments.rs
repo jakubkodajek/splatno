@@ -1019,6 +1019,79 @@ fn the_notice_about_a_reversed_payment_can_be_closed() {
     assert!(payments.linked.len() == 1 && payments.linked[0].reversed);
 }
 
+/// A reversal keeps belonging to the payment it was recognised with. A payment
+/// of the same order that arrives later, even one booked earlier, does not
+/// take it over, so a closed notice cannot hide the next reversal.
+#[test]
+fn a_closed_notice_does_not_hide_a_later_reversal() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("8500.00", issued_on());
+    let symbol = vs(&invoice);
+    let first = row(2, "2026-12-10", "8500.00").vs(&symbol).order(500);
+    let back = row(3, "2026-12-11", "-8500.00").order(500);
+    bench.sync(std::slice::from_ref(&first));
+    bench
+        .confirm(2, invoice.id, MatchKind::Exact)
+        .expect("confirm");
+    bench.sync(&[first.clone(), back.clone()]);
+    let id = bench.movement(2);
+    bank::set_dismissed(&mut bench.db, Actor::Gui, &[id], true).expect("close the notice");
+
+    let late = row(1, "2026-12-09", "8500.00").vs(&symbol).order(500);
+    bench.sync(&[late.clone(), first.clone(), back.clone()]);
+    bench
+        .confirm(1, invoice.id, MatchKind::Manual)
+        .expect("the late payment is not the reversed one");
+    assert!(bench.overview().reversed_payments.is_empty());
+
+    let back_again = row(4, "2026-12-14", "-8500.00").order(500);
+    bench.sync(&[late, first, back, back_again]);
+    let notices = bench.overview().reversed_payments;
+    assert_eq!(notices.len(), 1, "the second reversal needs its own notice");
+    assert_eq!(notices[0].movement.id, bench.movement(1));
+}
+
+/// One invoice has one due date on the dashboard. For a customer who counts
+/// from delivery that is not the printed one.
+#[test]
+fn a_suggestion_shows_the_day_the_payment_is_due() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("8500.00", issued_on());
+    bench
+        .db
+        .conn()
+        .execute(
+            "UPDATE contacts SET due_from_delivery = 1 WHERE id = ?1",
+            [bench.customer.id],
+        )
+        .expect("customer rule");
+    let late = bench.issue("900.00", issued_on());
+    let delivered = service::invoices::mark_delivered(
+        &mut bench.db,
+        Actor::Gui,
+        late.id,
+        date(2026, 12, 8),
+        date(2026, 12, 8),
+    )
+    .expect("delivered");
+    assert_ne!(delivered.payment_due(), delivered.due_date);
+    bench.sync(&[row(1, "2026-12-10", "900.00").vs(&vs(&late))]);
+
+    let due = |list: &[InvoiceCandidate], id: Uuid| {
+        list.iter()
+            .find(|candidate| candidate.invoice_id == id)
+            .expect("listed")
+            .due_date
+    };
+    let suggested = bench.overview().suggestions.remove(0).candidates;
+    assert_eq!(due(&suggested, late.id), delivered.payment_due());
+    let movement = bench.movement(1);
+    let listed =
+        bank::assignable_invoices(&mut bench.db, Actor::Gui, movement).expect("assignable");
+    assert_eq!(due(&listed, late.id), delivered.payment_due());
+    assert_eq!(due(&listed, invoice.id), invoice.due_date);
+}
+
 #[test]
 fn unmatched_movements_are_newest_first_and_at_most_200() {
     let mut bench = Bench::connected();

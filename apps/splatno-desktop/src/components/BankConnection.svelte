@@ -6,7 +6,7 @@
   import BankGap from "./BankGap.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import { api } from "../lib/api";
-  import { isKeychainError, waitSeconds } from "../lib/bank";
+  import { isKeychainError, openErrors, waitSeconds } from "../lib/bank";
   import { date, timestamp } from "../lib/format";
   import { errorMessage, i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
@@ -355,13 +355,13 @@
   <BankGap {connection} {onchanged} />
 
   {#if connection.provider === "fio" && selected === "fio"}
-    {#if !error && !running && connection.last_error}
-      <div>
-        <p class="hint">{m.lastError(timestamp(connection.last_error_at))}</p>
-        <p class="error-text">
-          {errorMessage({ code: connection.last_error, issues: [] })}
-        </p>
-      </div>
+    {#if !running}
+      {#each openErrors(connection, error?.code) as { code, at } (code)}
+        <div>
+          <p class="hint">{m.failedAt(timestamp(at))}</p>
+          <p class="error-text">{errorMessage({ code, issues: [] })}</p>
+        </div>
+      {/each}
     {/if}
     <dl>
       <dt>{m.lastSuccess}</dt>

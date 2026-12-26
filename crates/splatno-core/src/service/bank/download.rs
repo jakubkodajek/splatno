@@ -5,9 +5,9 @@
 //! 1. [`begin`], one transaction: checks the waiting time and reserves the
 //!    request. It is committed before anything is sent, so two processes
 //!    (desktop app and scheduler) cannot both ask.
-//! 2. [`ask`]: reads the token from the keychain, renews the reservation (a
-//!    short transaction, because the keychain may have waited for the user),
-//!    sends the request, reads the answer and checks whose account it is.
+//! 2. [`ask`]: reads the token from the keychain, checks that it is still the
+//!    connection's and renews the reservation (a short transaction, because the
+//!    keychain may have waited for the user), sends the request, reads the answer and checks whose account it is.
 //! 3. [`finish`], one transaction: stores the result or the error code.
 
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
@@ -38,7 +38,8 @@ const HISTORY: Days = Days::new(88);
 /// backdated. Our own reserve; the document does not say how late they come.
 const OVERLAP: Days = Days::new(10);
 /// A cursor further ahead of today than this comes from a clock that was
-/// wrong. The overlap covers a smaller difference. Our own choice.
+/// wrong (see [`correct_cursor`]). The overlap covers a smaller difference.
+/// Our own choice.
 const MAX_AHEAD: Days = Days::new(2);
 /// [`sync_due`] asks at most this often. Our own choice.
 const DUE_INTERVAL: Duration = Duration::hours(1);
@@ -56,22 +57,11 @@ pub fn verify(
     require_not_mcp(actor, "verify_bank_connection")?;
     let ticket = begin(db, actor, account_id, Purpose::Verify, clock())?;
     let outcome = ask(db, &ticket, secrets, transport, clock)?;
-    finish(
-        db,
-        actor,
-        &ticket,
-        outcome,
-        clock(),
-        |tx, stored, _, now| {
-            let keep_error = stored
-                .last_error
-                .as_deref()
-                .is_some_and(is_about_the_download);
-            db::bank::record_verified(tx, account_id, now, keep_error)?;
-            audit(tx, actor, account_id, "bank_verify", &json!({}))?;
-            Ok(Ok(()))
-        },
-    )
+    finish(db, actor, &ticket, outcome, clock(), |tx, _, _, now| {
+        db::bank::record_verified(tx, account_id, now)?;
+        audit(tx, actor, account_id, "bank_verify", &json!({}))?;
+        Ok(Ok(()))
+    })
 }
 
 /// Downloads new movements of one account. The request runs between two
@@ -97,16 +87,26 @@ pub fn sync(
     )
 }
 
-/// Whether an error code says that movements are missing. A working token does
-/// not bring them, so only a successful sync clears such an error.
-fn is_about_the_download(code: &str) -> bool {
-    matches!(
-        code,
-        "bank_bad_response"
-            | "bank_too_many_movements"
-            | "bank_history_locked"
-            | "bank_movement_changed"
-    )
+/// Whether a failed sync is about the movements asked for. A working token does
+/// not bring them, so only a successful sync clears such an error. The others
+/// are about reaching the bank, which a successful check disproves.
+fn is_about_the_download(error: BankError) -> bool {
+    match error {
+        BankError::BadResponse
+        | BankError::TooManyMovements
+        | BankError::HistoryLocked
+        | BankError::RequestRefused
+        | BankError::MovementChanged { .. } => true,
+        BankError::TooSoon
+        | BankError::Busy
+        | BankError::TokenRejected
+        | BankError::Unavailable
+        | BankError::AccountMismatch
+        | BankError::CurrencyMismatch
+        | BankError::TokenMissing
+        | BankError::KeychainUnavailable
+        | BankError::KeychainLocked => false,
+    }
 }
 
 /// Syncs every connected account with a token whose last request is older
@@ -155,6 +155,7 @@ enum Purpose {
 /// A reserved request.
 #[derive(Debug)]
 struct Ticket {
+    purpose: Purpose,
     account: BankAccount,
     from: NaiveDate,
     to: NaiveDate,
@@ -186,10 +187,15 @@ fn begin(
             return Err(BankError::TooSoon.into());
         }
         let today = prague_day(now);
+        let synced_to = correct_cursor(tx, actor, &connection, today)?;
         let (name, from, gap) = match purpose {
             Purpose::Verify => ("verify", today, None),
             Purpose::Sync => {
-                let (from, gap) = window(connection.synced_to, today);
+                let (from, gap) = window(synced_to, today);
+                // The clock was ahead at the last success, or it is behind
+                // now. Either way the cursor proves little: read everything.
+                let doubtful = connection.last_success_at.is_some_and(|at| at > now);
+                let from = if doubtful { today - HISTORY } else { from };
                 ("sync", from, gap)
             }
         };
@@ -202,6 +208,7 @@ fn begin(
             &json!({ "purpose": name, "from": from, "to": today }),
         )?;
         Ok(Ticket {
+            purpose,
             account,
             from,
             to: today,
@@ -211,6 +218,39 @@ fn begin(
             previous_request: connection.last_request_at,
         })
     })
+}
+
+/// Replaces a cursor that lies in the future: the clock was wrong when it was
+/// set. That is stored at once and not after the next success, because once
+/// that day has come, the cursor would look right and the days before it would
+/// be skipped. The bank's own dates do not depend on our clock, so the day of
+/// the newest movement was certainly downloaded. Without a movement nothing is
+/// known, and the longest period is as much as can be asked for.
+fn correct_cursor(
+    tx: &Connection,
+    actor: Actor,
+    connection: &BankConnection,
+    today: NaiveDate,
+) -> Result<Option<NaiveDate>> {
+    let Some(stored) = connection.synced_to else {
+        return Ok(None);
+    };
+    if known_cursor(Some(stored), today).is_some() {
+        return Ok(Some(stored));
+    }
+    let id = connection.bank_account_id;
+    let corrected = db::bank::newest_booking(tx, id)?.unwrap_or(today - HISTORY);
+    if corrected != stored {
+        db::bank::set_synced_to(tx, id, corrected)?;
+        audit(
+            tx,
+            actor,
+            id,
+            "reset_cursor",
+            &json!({ "from": stored, "to": corrected }),
+        )?;
+    }
+    Ok(Some(corrected))
 }
 
 /// The first day to ask for, and the days that can no longer be asked for.
@@ -235,8 +275,8 @@ fn known_cursor(synced_to: Option<NaiveDate>, today: NaiveDate) -> Option<NaiveD
     synced_to.filter(|day| *day <= today + MAX_AHEAD)
 }
 
-/// The outer error ends the request without a trace: nothing was sent and the
-/// reservation is no longer ours.
+/// The outer error ends the request without a trace: nothing was sent, and the
+/// reservation is no longer ours or was given back.
 fn ask(
     db: &mut Database,
     ticket: &Ticket,
@@ -250,18 +290,38 @@ fn ask(
     };
     // The keychain may have waited for the user, and another program may have
     // asked the bank meanwhile. The 30 seconds count from now.
+    // The user may also have removed or replaced the token: then the one just
+    // read must not be sent any more.
     let now = clock();
-    let ours =
-        db.write(|tx| db::bank::renew_request(tx, ticket.account.id, ticket.reserved_at, now))?;
-    if !ours {
-        return Err(BankError::TooSoon.into());
-    }
+    let id = ticket.account.id;
+    db.write(|tx| {
+        if still_connected(tx, ticket)?.is_none() {
+            db::bank::release_request(tx, id, ticket.reserved_at, ticket.previous_request)?;
+            return Ok(Err(Error::Conflict("bank_connection_changed")));
+        }
+        Ok(
+            if db::bank::renew_request(tx, id, ticket.reserved_at, now)? {
+                Ok(())
+            } else {
+                Err(BankError::TooSoon.into())
+            },
+        )
+    })??;
     let request = FioRequest::new(token, ticket.from, ticket.to);
     let answer = fio::read_reply(transport.get(&request)).and_then(|statement| {
         statement.belongs_to(&ticket.account)?;
         Ok(statement)
     });
     Ok(answer.map_err(Failure::Refused))
+}
+
+/// The connection, if it still has the provider and the token of the ticket.
+fn still_connected(tx: &Connection, ticket: &Ticket) -> Result<Option<BankConnection>> {
+    match load_connected(tx, ticket.account.id) {
+        Ok((_, stored)) if stored.token_saved_at == ticket.token_saved_at => Ok(Some(stored)),
+        Ok(_) | Err(Error::Conflict(_)) => Ok(None),
+        Err(other) => Err(other),
+    }
 }
 
 fn read_token(ticket: &Ticket, secrets: &dyn SecretStore) -> Result<BankToken, BankError> {
@@ -303,12 +363,8 @@ fn finish<T>(
         }
         // The user may have disconnected the account during the request, or
         // saved another token, for which this outcome says nothing.
-        let stored = match load_connected(tx, id) {
-            Ok((_, stored)) if stored.token_saved_at == ticket.token_saved_at => stored,
-            Ok(_) | Err(Error::Conflict(_)) => {
-                return Ok(Err(Error::Conflict("bank_connection_changed")));
-            }
-            Err(other) => return Err(other),
+        let Some(stored) = still_connected(tx, ticket)? else {
+            return Ok(Err(Error::Conflict("bank_connection_changed")));
         };
         let result = match outcome {
             Ok(statement) => accept(tx, &stored, statement, now)?,
@@ -320,7 +376,11 @@ fn finish<T>(
                 // empty, so stop showing the token as saved.
                 db::bank::set_token_saved(tx, id, None)?;
             }
-            db::bank::record_error(tx, id, error.code(), now)?;
+            if matches!(ticket.purpose, Purpose::Sync) && is_about_the_download(error) {
+                db::bank::record_download_error(tx, id, error.code(), now)?;
+            } else {
+                db::bank::record_error(tx, id, error.code(), now)?;
+            }
             audit(
                 tx,
                 actor,
@@ -370,12 +430,22 @@ fn store(
     for movement in &new {
         db::bank::insert_movement(tx, id, movement, now)?;
     }
-    // Never back, except from a day that has not come yet.
+    // Never back, except from a day that has not come yet: then the clock may
+    // be behind now, and a later sync finds the days in between missing.
     let synced_to =
         known_cursor(connection.synced_to, ticket.to).map_or(ticket.to, |day| day.max(ticket.to));
     // Days this answer covers are not missing. That happens only to a gap
     // stored while the clock was wrong; a real one ends before the period.
-    let old_gap = connection.gap.and_then(|gap| gap.before(ticket.from));
+    // One that starts after the period was not covered. One that reaches from
+    // the period into the future loses its end, which has not come yet, or, if
+    // the clock is behind, is found again from the cursor set above.
+    let old_gap = connection.gap.and_then(|gap| {
+        if gap.from > ticket.to {
+            Some(gap)
+        } else {
+            gap.before(ticket.from)
+        }
+    });
     let gap = match (old_gap, ticket.gap) {
         (Some(old), Some(new)) => Some(old.widened(new)),
         (old, new) => old.or(new),

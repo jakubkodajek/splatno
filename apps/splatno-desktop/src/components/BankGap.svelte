@@ -79,7 +79,7 @@
   {@const gap = connection.gap}
   <div class="gap">
     <p class="warning">
-      {#if label}{label}:{/if}
+      {#if label}{m.gapAccount(label)}{/if}
       {m.gap(date(gap.from), date(gap.to))}
     </p>
     {#if asking}

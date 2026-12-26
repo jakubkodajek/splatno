@@ -99,11 +99,12 @@ enum Command {
         to: PathBuf,
     },
     /// Do all scheduled work that is due: create drafts from recurring
-    /// templates, download movements of connected bank accounts (at most once
-    /// an hour), back up, then list overdue and soon-due invoices and tax and
-    /// insurance deadlines of the next 7 days. Meant for the OS scheduler (cron, launchd,
-    /// Task Scheduler; see docs/scheduling.md); safe to run as often as you
-    /// like. Exits with status 1 if any step failed.
+    /// templates, back up, list overdue and soon-due invoices and tax and
+    /// insurance deadlines of the next 7 days, and last download movements of
+    /// connected bank accounts (at most once an hour). Meant for the OS
+    /// scheduler (cron, launchd, Task Scheduler; see docs/scheduling.md);
+    /// safe to run as often as you like. Exits with status 1 if any step
+    /// failed.
     RunDue,
     /// Manage recurring templates, which create drafts (never issued
     /// invoices) on a monthly schedule.
@@ -200,7 +201,17 @@ struct ScheduleArgs {
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+        // `use_stderr` is false for --help and --version.
+        if error.use_stderr()
+            && bank_cmd::is_bank_command(std::env::args_os())
+            && let Some(refusal) = bank_cmd::refusal(&error)
+        {
+            eprint!("{refusal}");
+            std::process::exit(error.exit_code());
+        }
+        error.exit()
+    });
     let path = match cli.db {
         Some(path) => path,
         None => splatno_core::paths::default_database_path()

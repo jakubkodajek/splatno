@@ -6,6 +6,7 @@ Newest first. Format: `- YYYY-MM-DD: <rule> (why: <one line>)`.
 The entries from before 2026-11-07 were reconstructed from review-fix
 commits in the git history.
 
+- 2026-12-26: Agents that build in parallel, or edit source temporarily (mutation tests), use their own `CARGO_TARGET_DIR` (why: a shared target dir linked a stale `splatno-core` during a review and gave a false result).
 - 2026-12-26: Store what a background run finds (a gap, an error) and show it until the user acts, never only in its return value (why: the start-up bank sync has no screen, so the days it could not download were lost silently).
 - 2026-12-26: After a refused action move the keyboard focus to the error box (why: the pressed button is disabled or gone, and focus fell back to the page in six places, WCAG 2.4.3).
 - 2026-12-13: Take the next contiguous migration number even when an open PR holds the same one, and say in both PRs that the second to merge renumbers (why: `versions_are_contiguous_and_match_file_names` fails on a gap, so skipping a number for another branch breaks the build).

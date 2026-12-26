@@ -92,3 +92,20 @@ fn run_due_creates_draft_from_template() {
     assert_eq!(drafts[0].created_by, Actor::Cli);
     assert_eq!(drafts[0].totals.total.to_string(), "128000.00");
 }
+
+/// The help names the steps in the order they run: the bank last, so the
+/// backup does not hold the movements downloaded after it.
+#[test]
+fn the_help_names_the_steps_in_order() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let help = splatno(
+        &dir.path().join("splatno.db"),
+        "2026-11-30",
+        &["run-due", "--help"],
+    );
+    assert!(help.status.success(), "{help:?}");
+    let text = stdout(&help);
+    let steps = ["create drafts", "back up", "list overdue", "download"];
+    let places = steps.map(|step| text.find(step).unwrap_or_else(|| panic!("{step}: {text}")));
+    assert!(places.is_sorted(), "{text}");
+}

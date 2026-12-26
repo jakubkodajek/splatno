@@ -17,7 +17,7 @@ use splatno_core::domain::payment_match::MatchKind;
 use splatno_core::domain::profile::NewBankAccount;
 use splatno_core::error::IssueCode;
 use splatno_core::money::Currency;
-use splatno_core::service::bank::{self, DateGap};
+use splatno_core::service::bank::{self, DateGap, SyncReport};
 use splatno_core::{Database, Error, export, service};
 use uuid::Uuid;
 
@@ -194,6 +194,108 @@ fn clock_ahead_once_loses_days_silently() {
     );
 }
 
+/// One sync with the clock 40 days ahead; then the clock is right, but the bank
+/// refuses every request until the false day has passed.
+fn sync_with_wrong_clock_then_fail_until_it_comes(rows: &[Row]) -> (Bench, SyncReport) {
+    let mut bench = Bench::connected();
+    bench.clock.set(utc(2026, 12, 1, 12, 0, 0));
+    bench.sync(rows);
+    bench.clock.set(utc(2027, 1, 10, 12, 0, 0));
+    bench.sync(rows);
+    bench.clock.set(utc(2026, 12, 1, 13, 0, 0));
+    for _ in 0..39 {
+        bench.bank.push_status(500, "");
+        let err = bench.sync_now().expect_err("refused");
+        assert_eq!(err.code(), "bank_token_rejected");
+        bench.clock.advance(Duration::days(1));
+    }
+    bench.clock.set(utc(2027, 1, 11, 12, 0, 0));
+    let report = bench.sync(rows);
+    (bench, report)
+}
+
+/// A cursor in the future is corrected as soon as it is noticed, or it would
+/// look right once its day has come and the days before it would be skipped.
+#[test]
+fn a_false_cursor_does_not_become_true_with_time() {
+    let (mut bench, report) = sync_with_wrong_clock_then_fail_until_it_comes(&[]);
+    assert!(
+        report.from <= date(2026, 12, 1),
+        "2 to 30 December: {report:?}"
+    );
+    assert_eq!(report.to, date(2027, 1, 11));
+    assert_eq!(bench.connection().synced_to, Some(date(2027, 1, 11)));
+    // The correction is on record.
+    assert_eq!(bench.account_audit("reset_cursor").len(), 1);
+}
+
+/// The bank booked a movement on 30 November, so the days until then were
+/// downloaded and there is nothing to check by hand.
+#[test]
+fn a_corrected_cursor_starts_at_the_newest_movement() {
+    let movement = row(1, "2026-11-30", "100.00");
+    let (mut bench, report) = sync_with_wrong_clock_then_fail_until_it_comes(&[movement]);
+    assert_eq!(report.from, date(2026, 11, 20), "ten days are read again");
+    assert_eq!(report.gap, None);
+    assert_eq!(bench.connection().gap, None);
+}
+
+/// Checking the connection notices the false cursor too.
+#[test]
+fn verifying_corrects_a_false_cursor() {
+    let mut bench = Bench::connected();
+    for now in [utc(2026, 12, 1, 12, 0, 0), utc(2027, 1, 10, 12, 0, 0)] {
+        bench.clock.set(now);
+        bench.sync(&[]);
+    }
+    bench.clock.set(utc(2026, 12, 2, 12, 0, 0));
+    bench.bank.push_status(500, "");
+    bench.verify_now().expect_err("refused");
+    let synced_to = bench.connection().synced_to.expect("a cursor");
+    assert!(synced_to <= date(2026, 12, 2), "{synced_to}");
+    bench.clock.set(utc(2027, 1, 12, 12, 0, 0));
+    assert!(bench.sync(&[]).from <= date(2026, 12, 1));
+}
+
+/// Nobody asked the bank for months after the wrong clock, and the gap it
+/// found then was cleared. What was not downloaded since is a gap again.
+#[test]
+fn days_missed_after_a_false_cursor_are_a_gap() {
+    let mut bench = Bench::connected();
+    let rows = [row(1, "2026-11-30", "100.00")];
+    bench.clock.set(utc(2026, 12, 1, 12, 0, 0));
+    bench.sync(&rows);
+    bench.clock.set(utc(2027, 12, 15, 12, 0, 0));
+    bench.sync(&[]);
+    let gap = bench.connection().gap.expect("the clock is a year ahead");
+    bank::clear_gap(&mut bench.db, Actor::Gui, bench.account, gap).expect("clear");
+    bench.clock.set(utc(2027, 4, 10, 12, 0, 0));
+    let report = bench.sync(&[]);
+    assert_eq!(report.from, date(2027, 1, 12));
+    let missed = DateGap {
+        from: date(2026, 11, 30),
+        to: date(2027, 1, 11),
+    };
+    assert_eq!(report.gap, Some(missed));
+    assert_eq!(bench.connection().gap, Some(missed));
+}
+
+/// Shortly before the false day comes, the cursor alone looks right. The last
+/// success still lies in the future, so everything is read again.
+#[test]
+fn a_last_success_in_the_future_reads_everything_again() {
+    let mut bench = Bench::connected();
+    for now in [
+        utc(2026, 12, 1, 12, 0, 0),
+        utc(2027, 1, 10, 12, 0, 0),
+        utc(2027, 1, 9, 12, 0, 0),
+    ] {
+        bench.clock.set(now);
+        bench.sync(&[]);
+    }
+    assert!(bench.bank.last_window().0 <= date(2026, 12, 1));
+}
+
 // --- The gap stays visible until the user has dealt with it ----------------------
 
 /// The gap as the screens get it: the JSON of the connection.
@@ -321,6 +423,47 @@ fn a_gap_found_with_the_clock_far_ahead_goes_away() {
     let view = bench.connection();
     assert_eq!(view.gap, None);
     assert_eq!(view.synced_to, Some(date(2026, 12, 15)));
+}
+
+/// The clock is months behind and the bank answers all the same (the history
+/// is unlocked): those days were not in the answer.
+#[test]
+fn a_gap_after_the_downloaded_days_stays() {
+    let mut bench = Bench::connected();
+    for now in [utc(2026, 6, 1, 12, 0, 0), utc(2026, 12, 15, 12, 0, 0)] {
+        bench.clock.set(now);
+        bench.sync(&[]);
+    }
+    let gap = Some(DateGap {
+        from: date(2026, 6, 1),
+        to: date(2026, 9, 17),
+    });
+    assert_eq!(bench.connection().gap, gap);
+    bench.clock.set(utc(2026, 5, 15, 12, 0, 0));
+    bench.sync(&[]);
+    assert_eq!(bench.connection().gap, gap);
+}
+
+/// The clock stops inside the gap. Nothing may be lost for good: the days
+/// after it are missing again once the clock is right.
+#[test]
+fn a_gap_cut_by_a_clock_behind_comes_back() {
+    let mut bench = Bench::connected();
+    let rows = [row(1, "2026-12-10", "100.00")];
+    for now in [
+        utc(2026, 6, 1, 12, 0, 0),
+        utc(2026, 12, 15, 12, 0, 0),
+        utc(2026, 8, 1, 12, 0, 0),
+        utc(2026, 12, 16, 12, 0, 0),
+    ] {
+        bench.clock.set(now);
+        bench.sync(if now > noon() { &rows } else { &[] });
+    }
+    let gap = bench.connection().gap.expect("still missing");
+    assert!(
+        gap.from <= date(2026, 8, 2) && gap.to >= date(2026, 9, 17),
+        "{gap:?}"
+    );
 }
 
 /// Only the part that was downloaded since goes away.
@@ -622,6 +765,54 @@ fn replacing_the_token_during_a_request_does_not_verify_the_new_one() {
     drop(bench);
 }
 
+/// While the keychain asks the user, another window may take the token away. A
+/// token the user has removed or replaced must not be sent any more.
+#[test]
+fn a_token_taken_away_during_the_keychain_prompt_is_not_sent() {
+    type Change = fn(&mut Database, i64, &dyn SecretStore) -> splatno_core::Result<()>;
+    let changes: [(&str, Change); 3] = [
+        ("removed", |db, account, secrets| {
+            bank::remove_token(db, Actor::Gui, account, secrets)
+        }),
+        ("disconnected", |db, account, secrets| {
+            bank::set_provider(db, Actor::Gui, account, BankProvider::None, secrets)
+        }),
+        ("replaced", |db, account, secrets| {
+            bank::save_token(db, Actor::Gui, account, OTHER_TOKEN, secrets)
+        }),
+    ];
+    for (what, change) in changes {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("splatno.db");
+        let mut bench = Bench::connected_at(&path);
+        let (account, clock) = (bench.account, Rc::clone(&bench.clock));
+        let during = || {
+            let mut db = Database::open(&path).expect("open second connection");
+            change(&mut db, account, &*bench.secrets).expect("change");
+        };
+        let slow = SlowSecretStore {
+            inner: &*bench.secrets,
+            during: &during,
+        };
+        bench.bank.push_ok(EMPTY);
+        let err = bank::sync(
+            &mut bench.db,
+            Actor::Gui,
+            account,
+            &slow,
+            &bench.bank,
+            &|| clock.now(),
+        )
+        .expect_err("the connection changed");
+        assert_eq!(bench.bank.calls(), 0, "{what}: the old token was sent");
+        assert_eq!(err.code(), "bank_connection_changed", "{what}");
+        let view = bench.connection();
+        assert_eq!(view.last_error, None, "{what}");
+        assert_eq!(view.next_request_at, None, "{what}: nothing was sent");
+        drop(bench);
+    }
+}
+
 /// "The keychain is empty" was true before the token was saved.
 #[test]
 fn a_token_saved_meanwhile_stays_marked_as_saved() {
@@ -728,6 +919,118 @@ fn verifying_does_not_hide_a_failed_download() {
         // A successful download clears it.
         bench.sync(&[]);
         assert_eq!(bench.connection().last_error, None, "{code}");
+    }
+}
+
+/// Connected, one movement stored, and the last sync was refused because the
+/// bank now reports another amount for it.
+fn bench_with_changed_movement() -> Bench {
+    let mut bench = Bench::connected();
+    bench.sync(&[row(1, "2026-12-10", "100.00")]);
+    let err = bench
+        .try_sync(&[row(1, "2026-12-10", "200.00")])
+        .expect_err("another amount");
+    assert_eq!(err.code(), "bank_movement_changed");
+    bench
+}
+
+#[test]
+fn verifying_does_not_hide_a_changed_movement() {
+    let mut bench = bench_with_changed_movement();
+    bench.clock.advance(Duration::minutes(1));
+    bench.bank.push_ok(EMPTY);
+    bench.verify_now().expect("verify");
+    let view = bench.connection();
+    assert_eq!(view.last_error.as_deref(), Some("bank_movement_changed"));
+    assert_eq!((view.earlier_error, view.earlier_error_at), (None, None));
+}
+
+/// A failure says nothing about an older failed download, so both are shown
+/// until each is over.
+#[test]
+fn a_failed_then_good_verify_does_not_hide_a_failed_download() {
+    for (status, code) in [
+        (200, "bank_bad_response"),
+        (500, "bank_token_rejected"),
+        (503, "bank_unavailable"),
+    ] {
+        let mut bench = bench_with_changed_movement();
+        let failed_at = bench.clock.now();
+        bench.clock.advance(Duration::minutes(1));
+        bench.bank.push_status(status, "");
+        assert_eq!(bench.verify_now().expect_err("refused").code(), code);
+        let view = bench.connection();
+        assert_eq!(view.last_error.as_deref(), Some(code));
+        assert_eq!(view.last_error_at, Some(bench.clock.now()));
+        assert_eq!(view.earlier_error.as_deref(), Some("bank_movement_changed"));
+        assert_eq!(view.earlier_error_at, Some(failed_at));
+
+        bench.clock.advance(Duration::minutes(1));
+        bench.bank.push_ok(EMPTY);
+        bench.verify_now().expect("verify");
+        let view = bench.connection();
+        assert_eq!(view.last_error.as_deref(), Some("bank_movement_changed"));
+        assert_eq!(view.last_error_at, Some(failed_at));
+        assert_eq!(view.earlier_error, None);
+
+        bench.sync(&[]);
+        assert_eq!(bench.connection().last_error, None, "a download clears it");
+    }
+}
+
+/// The same for a sync that did not get as far as the movements.
+#[test]
+fn an_outage_does_not_replace_a_failed_download() {
+    let mut bench = bench_with_changed_movement();
+    bench.clock.advance(Duration::minutes(1));
+    bench.bank.push_status(503, "");
+    bench.sync_now().expect_err("outage");
+    bench.clock.advance(Duration::minutes(1));
+    bench.bank.push_ok(EMPTY);
+    bench.verify_now().expect("verify");
+    assert_eq!(
+        bench.connection().last_error.as_deref(),
+        Some("bank_movement_changed")
+    );
+}
+
+#[test]
+fn saving_a_token_does_not_hide_a_failed_download() {
+    let mut bench = bench_with_changed_movement();
+    bench.clock.advance(Duration::minutes(1));
+    bench.bank.push_status(500, "");
+    bench.verify_now().expect_err("the token has expired");
+    let account = bench.account;
+    let secrets = Rc::clone(&bench.secrets);
+    bank::save_token(&mut bench.db, Actor::Gui, account, OTHER_TOKEN, &*secrets).expect("save");
+    let view = bench.connection();
+    assert_eq!(view.last_error.as_deref(), Some("bank_movement_changed"));
+    assert_eq!(view.earlier_error, None, "the old token's error is over");
+
+    bench.clock.advance(Duration::minutes(1));
+    bench.bank.push_ok(EMPTY);
+    bench.verify_now().expect("verify");
+    assert_eq!(
+        bench.connection().last_error.as_deref(),
+        Some("bank_movement_changed")
+    );
+}
+
+/// An answer the check could not read is an error of the check, although the
+/// same code from a sync is about the download.
+#[test]
+fn a_good_verify_clears_the_error_of_a_bad_verify() {
+    for (status, body) in [(200, MAINTENANCE), (404, ""), (422, ""), (503, "")] {
+        let mut bench = Bench::connected();
+        bench.sync(&[]);
+        bench.clock.advance(Duration::minutes(1));
+        bench.bank.push_status(status, body);
+        let err = bench.verify_now().expect_err("refused");
+        assert_eq!(bench.connection().last_error.as_deref(), Some(err.code()));
+        bench.clock.advance(Duration::minutes(1));
+        bench.bank.push_ok(EMPTY);
+        bench.verify_now().expect("verify");
+        assert_eq!(bench.connection().last_error, None, "status {status}");
     }
 }
 
@@ -1194,6 +1497,69 @@ fn a_failed_save_leaves_no_token_behind() {
     assert!(!bench.connection().token_set);
     assert_eq!(bench.secrets.get(TOKEN_KEY), Ok(None));
     drop((bench, other));
+}
+
+/// Replacing a token that works: if the database refuses, the old one stays
+/// in both places. Settings would show the new one as verified otherwise.
+#[test]
+fn a_failed_replacement_keeps_the_old_token() {
+    let mut bench = Bench::connected();
+    bench.bank.push_ok(EMPTY);
+    bench.verify_now().expect("verify");
+    let before = bench.connection();
+    bench
+        .db
+        .conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON main.bank_connections
+             BEGIN SELECT RAISE(ABORT, 'full disk'); END",
+        )
+        .expect("make every write fail");
+    let account = bench.account;
+    let secrets = Rc::clone(&bench.secrets);
+    let err = bank::save_token(&mut bench.db, Actor::Gui, account, OTHER_TOKEN, &*secrets)
+        .expect_err("not stored");
+    assert_eq!(err.code(), "database_error");
+    let old = BankToken::parse(TOKEN).expect("token");
+    assert_eq!(secrets.get(TOKEN_KEY), Ok(Some(old)));
+    assert_eq!(bench.connection(), before);
+}
+
+/// The keychain refuses to put the old token back. Then there must be none,
+/// rather than a new one that Settings call verified.
+#[test]
+fn a_replacement_that_cannot_be_undone_leaves_no_token() {
+    struct OneWrite<'a>(&'a dyn SecretStore, std::cell::Cell<bool>);
+    impl SecretStore for OneWrite<'_> {
+        fn get(&self, key: &str) -> Result<Option<BankToken>, SecretError> {
+            self.0.get(key)
+        }
+        fn set(&self, key: &str, token: &BankToken) -> Result<(), SecretError> {
+            if self.1.replace(true) {
+                return Err(SecretError::Locked);
+            }
+            self.0.set(key, token)
+        }
+        fn delete(&self, key: &str) -> Result<(), SecretError> {
+            self.0.delete(key)
+        }
+    }
+    let mut bench = Bench::connected();
+    bench
+        .db
+        .conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON main.bank_connections
+             BEGIN SELECT RAISE(ABORT, 'full disk'); END",
+        )
+        .expect("make every write fail");
+    let secrets = Rc::clone(&bench.secrets);
+    let store = OneWrite(&*secrets, std::cell::Cell::new(false));
+    let account = bench.account;
+    let err = bank::save_token(&mut bench.db, Actor::Gui, account, OTHER_TOKEN, &store)
+        .expect_err("not stored");
+    assert_eq!(err.code(), "database_error", "the first cause is reported");
+    assert_eq!(secrets.get(TOKEN_KEY), Ok(None));
 }
 
 /// A database restored from before the connection knows nothing of the token

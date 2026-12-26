@@ -671,9 +671,12 @@ export interface ConnectionView {
   synced_to: IsoDate | null;
   /** Days nobody downloaded; stays until the user says they were checked. */
   gap: DateGap | null;
-  /** An error code. */
+  /** The code of the newest failure that is not over yet. */
   last_error: string | null;
   last_error_at: Timestamp | null;
+  /** The code of a download that failed before that and not succeeded since. */
+  earlier_error: string | null;
+  earlier_error_at: Timestamp | null;
   /** When the bank may be asked again; null = now. */
   next_request_at: Timestamp | null;
 }

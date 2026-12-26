@@ -21,7 +21,7 @@ const OPEN: &str = "('issued', 'partially_paid')";
 /// computes it: the printed due date, or delivery + due days when the
 /// customer counts from delivery, whichever is later. ISO dates compare as
 /// text, so `max` picks the later one.
-const PAYMENT_DUE: &str = "(CASE WHEN due_from_delivery = 1 AND delivered_on IS NOT NULL
+pub(super) const PAYMENT_DUE: &str = "(CASE WHEN due_from_delivery = 1 AND delivered_on IS NOT NULL
       THEN max(due_date, date(delivered_on, '+' || due_days || ' days'))
       ELSE due_date END)";
 

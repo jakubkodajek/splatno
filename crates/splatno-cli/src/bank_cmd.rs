@@ -18,15 +18,14 @@
 //! Confirming payments is missing on purpose; core allows it only in the
 //! desktop app.
 
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fmt::Arguments;
 use std::io::{BufRead, Read};
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use clap::builder::TypedValueParser;
-use clap::error::ErrorKind;
-use clap::{Arg, Command, Subcommand, ValueEnum};
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{Subcommand, ValueEnum};
 use splatno_core::bank::{BankError, SecretStore, Transport};
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::bank_movement::BankProvider;
@@ -53,10 +52,8 @@ pub enum BankCommand {
     /// Save the bank's API token in the system keychain. The token is read
     /// from stdin (one line); there is no argument for it, because arguments
     /// end up in the shell history.
-    #[command(arg = misplaced_token())]
     SetToken {
         /// Account id, see `splatno bank status`.
-        #[arg(value_parser = OnlyAccountId, allow_hyphen_values = true)]
         account_id: i64,
     },
     /// Delete the saved token from the system keychain.
@@ -89,62 +86,50 @@ pub enum BankCommand {
     },
 }
 
-/// Reads the only argument of `set-token`. clap repeats a value it refuses,
-/// and here that could be the token, so the refusal is a fixed text.
-#[derive(Debug, Clone, Copy)]
-struct OnlyAccountId;
-
-impl TypedValueParser for OnlyAccountId {
-    type Value = i64;
-
-    fn parse_ref(
-        &self,
-        cmd: &Command,
-        _arg: Option<&Arg>,
-        value: &OsStr,
-    ) -> Result<i64, clap::Error> {
-        value
-            .to_str()
-            .and_then(|text| text.parse().ok())
-            .ok_or_else(|| misplaced(cmd))
-    }
-}
-
-/// Takes whatever follows ACCOUNT_ID, only to refuse it without repeating it.
-fn misplaced_token() -> Arg {
-    #[derive(Debug, Clone, Copy)]
-    struct Refuse;
-
-    impl TypedValueParser for Refuse {
-        type Value = String;
-
-        fn parse_ref(
-            &self,
-            cmd: &Command,
-            _arg: Option<&Arg>,
-            _value: &OsStr,
-        ) -> Result<String, clap::Error> {
-            Err(misplaced(cmd))
+/// Whether the command line is for `splatno bank`: its first word that is not
+/// an option is `bank`, also with something stuck to it.
+pub fn is_bank_command(args: impl IntoIterator<Item = OsString>) -> bool {
+    let mut args = args.into_iter().skip(1);
+    while let Some(arg) = args.next() {
+        let arg = arg.to_string_lossy();
+        if arg == "--db" {
+            args.next(); // its value
+        } else if !arg.starts_with('-') {
+            return arg.split('=').next() == Some("bank");
         }
     }
-
-    Arg::new("misplaced_token")
-        .index(2)
-        .num_args(1..)
-        .required(false)
-        .allow_hyphen_values(true)
-        .hide(true)
-        .value_parser(Refuse)
+    false
 }
 
-fn misplaced(cmd: &Command) -> clap::Error {
-    clap::Error::raw(
-        ErrorKind::InvalidValue,
-        "set-token takes only ACCOUNT_ID, a number from `splatno bank status`, and reads the \
-         token from stdin. If the token was in the command, it is in the shell history now: \
-         cancel it at the bank and create a new one\n",
-    )
-    .with_cmd(cmd)
+/// What to print instead of clap's own message about a wrong `bank` command.
+/// clap repeats the argument it refuses, and that may be a pasted token, so
+/// this takes only the texts from `error` that come from the program itself.
+/// `None` if something is only missing: that message repeats nothing.
+pub fn refusal(error: &clap::Error) -> Option<String> {
+    if matches!(
+        error.kind(),
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            | ErrorKind::MissingRequiredArgument
+            | ErrorKind::MissingSubcommand
+    ) {
+        return None;
+    }
+    let mut text = format!(
+        "error: {}. It is not shown here, because it could be the bank token\n",
+        error.kind().as_str().unwrap_or("wrong command")
+    );
+    if let Some(ContextValue::Strings(values)) = error.get(ContextKind::ValidValue)
+        && !values.is_empty()
+    {
+        text += &format!("possible values: {}\n", values.join(", "));
+    }
+    if let Some(ContextValue::StyledStr(usage)) = error.get(ContextKind::Usage) {
+        text += &format!("\n{usage}\n");
+    }
+    text += "\nACCOUNT_ID is a number from `splatno bank status`. `splatno bank set-token` reads the \
+             token from stdin.\nIf the token was in the command, it is in the shell history now: \
+             cancel it at the bank and create a new one.\n";
+    Some(text)
 }
 
 /// The providers that can be chosen. Moneta is known to core but not
@@ -346,6 +331,9 @@ fn status(db: &mut Database, io: &Io<'_>) -> Result<()> {
         }
         if let (Some(code), Some(at)) = (&view.last_error, view.last_error_at) {
             line += &format!("\tlast error: {code} ({})", local(at));
+        }
+        if let (Some(code), Some(at)) = (&view.earlier_error, view.earlier_error_at) {
+            line += &format!("\tdownload error: {code} ({})", local(at));
         }
         (io.out)(format_args!("{line}"));
         if let Some(gap) = view.gap {
@@ -837,6 +825,28 @@ mod tests {
         assert!(text.contains("bank_movement_changed"), "{text}");
         assert!(text.contains("2026-12-10"), "{text}");
         assert!(!text.contains("1234"), "{text}");
+    }
+
+    /// A newer failure does not hide that the download itself is stuck.
+    #[test]
+    fn the_status_shows_both_errors() {
+        let mut bench = Bench::connected();
+        bench.reply(200, main_answer());
+        bench.sync(Some(1)).result.expect("sync");
+        bench.now += Duration::minutes(1);
+        bench.reply(200, main_answer().replace("1234.50", "1234.51"));
+        assert!(bench.sync(Some(1)).result.is_err());
+        bench.now += Duration::minutes(1);
+        bench.reply(503, String::new());
+        let verify = BankCommand::Verify { account_id: 1 };
+        assert!(bench.run(verify).result.is_err());
+        let status = bench.run(BankCommand::Status).out;
+        for error in [
+            "last error: bank_unavailable",
+            "download error: bank_movement_changed",
+        ] {
+            assert!(status.contains(error), "{error} missing in {status}");
+        }
     }
 
     #[test]

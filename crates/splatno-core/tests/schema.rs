@@ -576,6 +576,8 @@ fn bank_rows_are_checked() {
         (", token_saved_at", "'other', 'x'"),
         (", last_error", "'fio', 'bank_busy'"),
         (", last_error_at", "'fio', 'x'"),
+        (", download_error", "'fio', 'bank_bad_response'"),
+        (", download_error_at", "'fio', 'x'"),
         (", synced_to", "'fio', 'yesterday'"),
     ] {
         assert_refused(connection(columns, values), "CHECK");
