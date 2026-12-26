@@ -19,9 +19,9 @@ pub fn insert_draft(conn: &Connection, invoice: &Invoice) -> Result<()> {
                                issue_date, taxable_supply_date, due_days, currency,
                                exchange_rate, language, note, total_base_minor,
                                total_vat_minor, total_minor, revision, created_by,
-                               created_at, updated_at)
+                               created_at, updated_at, due_from_delivery, email_note)
          VALUES (?1, 'draft', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                 ?15, ?16, ?17, ?18)",
+                 ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             invoice.id.to_string(),
             invoice.kind.as_str(),
@@ -41,6 +41,8 @@ pub fn insert_draft(conn: &Connection, invoice: &Invoice) -> Result<()> {
             invoice.created_by.as_str(),
             invoice.created_at,
             invoice.updated_at,
+            invoice.due_from_delivery,
+            invoice.email_note,
         ],
     )?;
     Ok(())
@@ -54,7 +56,7 @@ pub fn update_draft(conn: &Connection, invoice: &Invoice) -> Result<bool> {
                              due_days = ?5, currency = ?6, exchange_rate = ?7,
                              language = ?8, note = ?9, total_base_minor = ?10,
                              total_vat_minor = ?11, total_minor = ?12, revision = ?13,
-                             updated_at = ?14
+                             updated_at = ?14, due_from_delivery = ?15, email_note = ?16
          WHERE id = ?1 AND status = 'draft'",
         params![
             invoice.id.to_string(),
@@ -71,6 +73,8 @@ pub fn update_draft(conn: &Connection, invoice: &Invoice) -> Result<bool> {
             invoice.totals.total.minor(),
             invoice.revision,
             invoice.updated_at,
+            invoice.due_from_delivery,
+            invoice.email_note,
         ],
     )?;
     Ok(changed == 1)
@@ -155,6 +159,19 @@ pub fn mark_paid(conn: &Connection, id: Uuid, paid_on: NaiveDate) -> Result<bool
         "UPDATE invoices SET status = 'paid', paid_at = ?2, updated_at = ?3
          WHERE id = ?1 AND status IN ('issued', 'partially_paid')",
         params![id.to_string(), paid_on, sql::now()],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Records the day an issued invoice reached the customer, and the moment it
+/// was marked sent if that was not recorded yet. Returns `false` if the
+/// invoice is a draft or cancelled.
+pub fn mark_delivered(conn: &Connection, id: Uuid, delivered_on: NaiveDate) -> Result<bool> {
+    let now = sql::now();
+    let changed = conn.execute(
+        "UPDATE invoices SET delivered_on = ?2, sent_at = COALESCE(sent_at, ?3), updated_at = ?3
+         WHERE id = ?1 AND status IN ('issued', 'partially_paid', 'paid')",
+        params![id.to_string(), delivered_on, now],
     )?;
     Ok(changed == 1)
 }
@@ -320,6 +337,9 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Invoice> {
         issued_at: row.get("issued_at")?,
         sent_at: row.get("sent_at")?,
         paid_at: row.get("paid_at")?,
+        due_from_delivery: row.get("due_from_delivery")?,
+        delivered_on: row.get("delivered_on")?,
+        email_note: row.get("email_note")?,
         lines: Vec::new(),
     })
 }

@@ -23,6 +23,7 @@ use serde::Serialize;
 use crate::db::overview::{self as q, ClientIncome, Outstanding, OverdueInvoice};
 use crate::db::{self, Database};
 use crate::domain::profile::ExpenseRate;
+use crate::domain::send_deadline::BillingPeriod;
 use crate::domain::vat::VatMode;
 use crate::error::Result;
 use crate::money::{Amount, Currency};
@@ -91,6 +92,67 @@ pub struct Dashboard {
     pub flat_tax: FlatTaxTracker,
     pub draft_count: u32,
     pub pending_approvals: u32,
+    /// Customers whose invoice for last month is still to be sent.
+    pub send_deadlines: Vec<SendDeadline>,
+}
+
+text_enum! {
+    /// How far the invoice for a billed month has got.
+    pub enum SendState {
+        /// Nothing issued for the month and no draft.
+        NotStarted => "not_started",
+        /// A draft for the customer exists.
+        Draft => "draft",
+        /// Issued, but not marked delivered or sent.
+        NotSent => "not_sent",
+    }
+}
+
+/// A customer whose invoice for the billed month is still to be sent
+/// ([`crate::domain::send_deadline`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SendDeadline {
+    pub contact_id: i64,
+    pub contact_name: String,
+    /// The billed month.
+    pub year: i32,
+    pub month: u32,
+    pub deadline: NaiveDate,
+    pub state: SendState,
+    /// `today` is past the deadline.
+    pub late: bool,
+}
+
+/// Send deadlines that are still open on `today`. A customer drops off the
+/// list once an invoice issued for the billed month is marked delivered or
+/// sent.
+pub fn send_deadlines_in(tx: &rusqlite::Connection, today: NaiveDate) -> Result<Vec<SendDeadline>> {
+    let mut open = Vec::new();
+    for rule in q::send_rules(tx)? {
+        let Some(period) = BillingPeriod::for_today(today, rule.send_by_day) else {
+            continue;
+        };
+        let found = q::period_invoices(tx, rule.contact_id, period.counts_from, period.counts_to)?;
+        let state = if found.sent > 0 {
+            continue;
+        } else if found.unsent > 0 {
+            SendState::NotSent
+        } else if found.drafts > 0 {
+            SendState::Draft
+        } else {
+            SendState::NotStarted
+        };
+        open.push(SendDeadline {
+            contact_id: rule.contact_id,
+            contact_name: rule.contact_name,
+            year: period.year(),
+            month: period.month(),
+            deadline: period.deadline,
+            state,
+            late: today > period.deadline,
+        });
+    }
+    Ok(open)
 }
 
 /// Invoiced (by issue date) and received (by payment date) in a period.
@@ -170,6 +232,7 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
             },
             draft_count: q::draft_count(tx)?,
             pending_approvals: q::pending_count(tx)?,
+            send_deadlines: send_deadlines_in(tx, today)?,
         })
     })
 }
@@ -182,11 +245,13 @@ pub struct PaymentAlerts {
     pub today: NaiveDate,
     pub overdue: Vec<OverdueInvoice>,
     pub due_soon: Vec<OverdueInvoice>,
+    /// Invoices still to be sent for last month.
+    pub send_deadlines: Vec<SendDeadline>,
 }
 
 impl PaymentAlerts {
     pub fn is_empty(&self) -> bool {
-        self.overdue.is_empty() && self.due_soon.is_empty()
+        self.overdue.is_empty() && self.due_soon.is_empty() && self.send_deadlines.is_empty()
     }
 }
 
@@ -200,6 +265,7 @@ pub fn payment_alerts(db: &mut Database, today: NaiveDate) -> Result<PaymentAler
             today,
             overdue: q::overdue_invoices(tx, today, ALERT_LIST_LIMIT)?,
             due_soon: q::open_invoices_due_between(tx, today, tomorrow, ALERT_LIST_LIMIT)?,
+            send_deadlines: send_deadlines_in(tx, today)?,
         })
     })
 }

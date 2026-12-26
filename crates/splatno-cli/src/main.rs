@@ -60,6 +60,27 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Write an issued invoice as ISDOC 6.0.2 XML, the Czech invoice
+    /// exchange format that accounting systems import.
+    ExportIsdoc {
+        /// Invoice number, e.g. 20260001.
+        number: String,
+        /// Output file. Defaults to faktura-<number>.isdoc or invoice-<number>.isdoc.
+        out: Option<PathBuf>,
+        /// Replace the output file if it exists.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Record the day an issued invoice was delivered to the customer. For a
+    /// customer that counts the due days from delivery this moves the day
+    /// the payment is expected.
+    MarkDelivered {
+        /// Invoice number, e.g. 20260001.
+        number: String,
+        /// Delivery date (YYYY-MM-DD). Defaults to today.
+        #[arg(long, value_name = "DATE")]
+        on: Option<NaiveDate>,
+    },
     /// Print a ready-to-send e-mail subject and body for an issued invoice.
     EmailText {
         /// Invoice number, e.g. 20260001.
@@ -164,6 +185,34 @@ fn main() -> Result<()> {
                 .with_context(|| format!("cannot export invoice {number}"))?;
             eprintln!("wrote {}", out.display());
         }
+        Command::ExportIsdoc { number, out, force } => {
+            let mut db = open(&path)?;
+            let invoice = service::invoices::find(&db, &number)?;
+            let out = out.unwrap_or_else(|| {
+                PathBuf::from(service::documents::isdoc_file_name(
+                    &number,
+                    invoice.language,
+                ))
+            });
+            service::documents::export_isdoc(&mut db, ACTOR, invoice.id, &out, force)
+                .with_context(|| format!("cannot export invoice {number}"))?;
+            eprintln!("wrote {}", out.display());
+        }
+        Command::MarkDelivered { number, on } => {
+            let mut db = open(&path)?;
+            let invoice = service::invoices::find(&db, &number)?;
+            let invoice = service::invoices::mark_delivered(
+                &mut db,
+                ACTOR,
+                invoice.id,
+                on.unwrap_or(today),
+                today,
+            )
+            .with_context(|| format!("cannot mark invoice {number} delivered"))?;
+            if let Some(due) = invoice.payment_due() {
+                out(format_args!("{number}: delivered, payment due {due}"));
+            }
+        }
         Command::EmailText { number } => {
             let mut db = open(&path)?;
             let invoice = service::invoices::find(&db, &number)?;
@@ -253,8 +302,21 @@ fn print_payment_alerts(alerts: &service::overview::PaymentAlerts) {
     for inv in &alerts.due_soon {
         line("due soon", inv);
     }
+    for deadline in &alerts.send_deadlines {
+        out(format_args!(
+            "invoicing: {} {:02}/{} send by {}{} ({})",
+            deadline.contact_name,
+            deadline.month,
+            deadline.year,
+            deadline.deadline,
+            if deadline.late { ", late" } else { "" },
+            deadline.state.as_str()
+        ));
+    }
     if alerts.is_empty() {
-        out(format_args!("payments: nothing overdue or due soon"));
+        out(format_args!(
+            "payments: nothing overdue or due soon, no invoice waiting to be sent"
+        ));
     }
 }
 

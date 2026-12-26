@@ -28,6 +28,8 @@ pub struct InvoiceSummary {
     /// drafts, empty when a draft has no contact yet.
     pub customer_name: String,
     pub issue_date: Option<NaiveDate>,
+    /// When the payment is due ([`Invoice::payment_due`]); for a customer
+    /// that counts from delivery this can be later than the printed date.
     pub due_date: Option<NaiveDate>,
     pub paid_at: Option<NaiveDate>,
     pub total: Amount,
@@ -56,12 +58,12 @@ pub fn invoice_summaries(
                 };
                 Ok(InvoiceSummary {
                     overdue: invoice.is_overdue(today),
+                    due_date: invoice.payment_due(),
                     id: invoice.id,
                     number: invoice.number,
                     status: invoice.status,
                     customer_name,
                     issue_date: invoice.issue_date,
-                    due_date: invoice.due_date,
                     paid_at: invoice.paid_at,
                     total: invoice.totals.total,
                     currency: invoice.currency,
@@ -81,6 +83,8 @@ pub struct InvoiceDetail {
     pub contact: Option<Contact>,
     pub requests: Vec<PendingAction>,
     pub overdue: bool,
+    /// [`Invoice::payment_due`]: the day the payment is expected.
+    pub payment_due: Option<NaiveDate>,
     /// Whether lines carry a VAT rate in the VAT mode that applies on the
     /// invoice's issue date (or `today` for an undated draft).
     pub charges_vat: bool,
@@ -104,6 +108,7 @@ fn detail_in(conn: &rusqlite::Connection, id: Uuid, today: NaiveDate) -> Result<
     };
     Ok(InvoiceDetail {
         overdue: invoice.is_overdue(today),
+        payment_due: invoice.payment_due(),
         requests: db::pending::for_invoice(conn, id)?,
         charges_vat: mode.charges_vat(),
         tags: db::tags::for_invoice(conn, id)?,

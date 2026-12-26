@@ -17,6 +17,13 @@ use crate::money::{Amount, Currency};
 const ISSUED: &str = "('issued', 'partially_paid', 'paid')";
 /// Statuses that still wait for money.
 const OPEN: &str = "('issued', 'partially_paid')";
+/// The day the payment is due, as [`crate::domain::invoice::Invoice::payment_due`]
+/// computes it: the printed due date, or delivery + due days when the
+/// customer counts from delivery, whichever is later. ISO dates compare as
+/// text, so `max` picks the later one.
+const PAYMENT_DUE: &str = "(CASE WHEN due_from_delivery = 1 AND delivered_on IS NOT NULL
+      THEN max(due_date, date(delivered_on, '+' || due_days || ' days'))
+      ELSE due_date END)";
 
 /// Sum of `total_minor` of issued invoices in `currency` with an issue date in
 /// `from..=to`.
@@ -117,9 +124,9 @@ pub fn outstanding(conn: &Connection, currency: Currency, today: NaiveDate) -> R
     Ok(conn.query_row(
         &format!(
             "SELECT COALESCE(SUM(total_minor), 0),
-                    COALESCE(SUM(CASE WHEN due_date < ?2 THEN total_minor END), 0),
+                    COALESCE(SUM(CASE WHEN {PAYMENT_DUE} < ?2 THEN total_minor END), 0),
                     COUNT(*),
-                    COUNT(CASE WHEN due_date < ?2 THEN 1 END)
+                    COUNT(CASE WHEN {PAYMENT_DUE} < ?2 THEN 1 END)
              FROM invoices WHERE status IN {OPEN} AND currency = ?1"
         ),
         params![currency.as_str(), today],
@@ -148,6 +155,8 @@ pub struct OverdueInvoice {
     pub id: Uuid,
     pub number: String,
     pub customer_name: String,
+    /// The day the payment is due (see `PAYMENT_DUE`), which may be later
+    /// than the printed due date.
     pub due_date: NaiveDate,
     pub total: Amount,
     pub currency: Currency,
@@ -161,9 +170,9 @@ pub fn overdue_invoices(
 ) -> Result<Vec<OverdueInvoice>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT id, number, json_extract(customer_snapshot, '$.name') AS customer_name,
-                due_date, total_minor, currency
-         FROM invoices WHERE status IN {OPEN} AND due_date < ?1
-         ORDER BY due_date, number LIMIT ?2"
+                {PAYMENT_DUE} AS payment_due, total_minor, currency
+         FROM invoices WHERE status IN {OPEN} AND {PAYMENT_DUE} < ?1
+         ORDER BY payment_due, number LIMIT ?2"
     ))?;
     let rows = stmt.query_map(params![today, limit], |row| {
         Ok(OverdueInvoice {
@@ -172,7 +181,7 @@ pub fn overdue_invoices(
             customer_name: row
                 .get::<_, Option<String>>("customer_name")?
                 .unwrap_or_default(),
-            due_date: row.get("due_date")?,
+            due_date: row.get("payment_due")?,
             total: Amount::from_minor(row.get("total_minor")?),
             currency: sql::parse(row, "currency")?,
         })
@@ -190,9 +199,9 @@ pub fn open_invoices_due_between(
 ) -> Result<Vec<OverdueInvoice>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT id, number, json_extract(customer_snapshot, '$.name') AS customer_name,
-                due_date, total_minor, currency
-         FROM invoices WHERE status IN {OPEN} AND due_date BETWEEN ?1 AND ?2
-         ORDER BY due_date, number LIMIT ?3"
+                {PAYMENT_DUE} AS payment_due, total_minor, currency
+         FROM invoices WHERE status IN {OPEN} AND {PAYMENT_DUE} BETWEEN ?1 AND ?2
+         ORDER BY payment_due, number LIMIT ?3"
     ))?;
     let rows = stmt.query_map(params![from, to, limit], |row| {
         Ok(OverdueInvoice {
@@ -201,7 +210,7 @@ pub fn open_invoices_due_between(
             customer_name: row
                 .get::<_, Option<String>>("customer_name")?
                 .unwrap_or_default(),
-            due_date: row.get("due_date")?,
+            due_date: row.get("payment_due")?,
             total: Amount::from_minor(row.get("total_minor")?),
             currency: sql::parse(row, "currency")?,
         })
@@ -259,5 +268,69 @@ pub fn pending_count(conn: &Connection) -> Result<u32> {
         "SELECT COUNT(*) FROM pending_actions WHERE state = 'pending'",
         [],
         |row| row.get(0),
+    )?)
+}
+
+/// A contact with a send deadline (`send_by_day` set).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendRule {
+    pub contact_id: i64,
+    pub contact_name: String,
+    pub send_by_day: u32,
+}
+
+/// Every contact with a send deadline, by name.
+pub fn send_rules(conn: &Connection) -> Result<Vec<SendRule>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, send_by_day FROM contacts
+         WHERE send_by_day IS NOT NULL ORDER BY name, id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(SendRule {
+            contact_id: row.get("id")?,
+            contact_name: row.get("name")?,
+            send_by_day: row.get("send_by_day")?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What exists for one contact and billing window: issued invoices that were
+/// delivered or marked sent, issued ones that were not, and drafts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PeriodInvoices {
+    pub sent: u32,
+    pub unsent: u32,
+    pub drafts: u32,
+}
+
+/// Counts the contact's invoices issued between `from` and `to` (inclusive)
+/// and all its open drafts (a draft has no issue date yet, so any draft for
+/// the contact is taken as the one being prepared). Cancelled invoices do
+/// not count: they bill nothing.
+pub fn period_invoices(
+    conn: &Connection,
+    contact_id: i64,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<PeriodInvoices> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT
+               COUNT(CASE WHEN status IN {ISSUED} AND issue_date BETWEEN ?2 AND ?3
+                           AND (delivered_on IS NOT NULL OR sent_at IS NOT NULL) THEN 1 END),
+               COUNT(CASE WHEN status IN {ISSUED} AND issue_date BETWEEN ?2 AND ?3
+                           AND delivered_on IS NULL AND sent_at IS NULL THEN 1 END),
+               COUNT(CASE WHEN status = 'draft' THEN 1 END)
+             FROM invoices WHERE contact_id = ?1"
+        ),
+        params![contact_id, from, to],
+        |row| {
+            Ok(PeriodInvoices {
+                sent: row.get(0)?,
+                unsent: row.get(1)?,
+                drafts: row.get(2)?,
+            })
+        },
     )?)
 }

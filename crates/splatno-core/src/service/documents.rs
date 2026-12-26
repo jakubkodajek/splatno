@@ -1,6 +1,7 @@
-//! Invoice output (F8): the stored PDF, the editor preview, export to a file
-//! and the e-mail text. Reading is open to every actor; writing a file
-//! (`export_pdf`) is not offered to the MCP server.
+//! Invoice output (F8): the stored PDF, the editor preview, export to a file,
+//! the ISDOC file and the e-mail text. Reading is open to every actor;
+//! writing a file (`export_pdf`, `export_isdoc`) is not offered to the MCP
+//! server.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -15,6 +16,7 @@ use crate::domain::actor::Actor;
 use crate::domain::language::Language;
 use crate::error::{Error, Result};
 use crate::output::email::{self, EmailText};
+use crate::output::isdoc;
 use crate::output::pdf::{self, RenderKind};
 use crate::service::{issuing, require_not_mcp};
 
@@ -66,8 +68,39 @@ pub fn export_pdf(
 ) -> Result<()> {
     require_not_mcp(actor, "export_pdf")?;
     let bytes = issued_pdf(db, invoice_id)?;
+    write_file(dest, &bytes, overwrite)
+}
+
+/// The invoice as ISDOC 6.0.2 XML ([`crate::output::isdoc`]), built from the
+/// frozen invoice. Only for issued invoices.
+pub fn isdoc(db: &mut Database, invoice_id: Uuid) -> Result<String> {
+    let invoice = db.read(|tx| {
+        db::invoices::get(tx, invoice_id)?.ok_or_else(|| Error::not_found("invoice", invoice_id))
+    })?;
+    if invoice.is_draft() {
+        return Err(Error::Conflict("invoice_not_issued"));
+    }
+    isdoc::render(&invoice).ok_or(Error::Conflict("isdoc_not_supported"))
+}
+
+/// Writes the ISDOC file to `dest`, with the same rules as [`export_pdf`].
+/// Not for the MCP server.
+pub fn export_isdoc(
+    db: &mut Database,
+    actor: Actor,
+    invoice_id: Uuid,
+    dest: &Path,
+    overwrite: bool,
+) -> Result<()> {
+    require_not_mcp(actor, "export_isdoc")?;
+    let xml = isdoc(db, invoice_id)?;
+    write_file(dest, xml.as_bytes(), overwrite)
+}
+
+/// Writes `bytes` to `dest` as described on [`export_pdf`].
+fn write_file(dest: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {
     if !overwrite {
-        return match write_new(dest, &bytes) {
+        return match write_new(dest, bytes) {
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
                 Err(Error::Conflict("file_exists"))
             }
@@ -83,7 +116,7 @@ pub fn export_pdf(
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err.into()),
         _ => {}
     }
-    write_new(&part, &bytes)?;
+    write_new(&part, bytes)?;
     if let Err(err) = fs::rename(&part, dest) {
         // Best effort; the rename error is what matters.
         let _ = fs::remove_file(&part);
@@ -132,6 +165,12 @@ pub fn reminder_text(db: &mut Database, invoice_id: Uuid, today: NaiveDate) -> R
         return Err(Error::Conflict("invoice_not_overdue"));
     }
     email::reminder_text(&invoice).ok_or(Error::Conflict("invoice_not_overdue"))
+}
+
+/// Suggested file name for an exported ISDOC, e.g. `faktura-20260001.isdoc`.
+pub fn isdoc_file_name(number: &str, language: Language) -> String {
+    let pdf = pdf_file_name(number, language);
+    format!("{}.isdoc", pdf.trim_end_matches(".pdf"))
 }
 
 /// Suggested file name for an exported PDF, e.g. `faktura-20260001.pdf`.

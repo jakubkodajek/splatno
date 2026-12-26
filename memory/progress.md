@@ -89,3 +89,20 @@ Template:
 - Next: Jakub connects Claude Desktop from the app on macOS and tries a
   request; then flip the `MCP` item in `features.json`.
 - Blockers / open questions: MCP 2026-07-28 not implemented.
+
+## 2026-12-26 - client-invoicing-rules
+- Done: per-customer invoicing rules on contacts (due days from delivery,
+  send-by day for last month's invoice, mileage rate), invoice delivery
+  date (`mark_delivered`, GUI + CLI), `Invoice::payment_due` used by every
+  overdue check (SQL mirror `PAYMENT_DUE` in `db/overview.rs`), e-mail note
+  (never printed, frozen at issue), travel-expense helper, ISDOC 6.0.2
+  export (`output/isdoc.rs`, validated with xmllint against the official
+  XSD), send deadlines on the dashboard, in `run-due` and the start-up
+  notification. Migration 0006_client_invoicing_rules.sql (renumbered from 0005 at merge).
+- State: fmt, clippy and `cargo test --workspace --all-features --locked`
+  green; branch `claude/project-thread-f4m6iz` (base
+  `claude/overdue-reminders`).
+- Next: merge order. Migration 0005 is also used by PR #13 (tags) and #17
+  (obligations); whichever merges later renumbers (this one to 0006).
+- Blockers / open questions: contractual late-payment interest in the
+  reminder text was left out (ask Jakub).

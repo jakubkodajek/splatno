@@ -16,7 +16,7 @@ use crate::domain::totals;
 use crate::domain::validation;
 use crate::error::{Error, Issue, IssueCode, Result, check};
 use crate::money::Currency;
-use crate::service::require_gui;
+use crate::service::{require_gui, require_not_mcp};
 
 /// Creates a draft. `today` decides which VAT mode applies when the draft
 /// has no issue date yet.
@@ -49,12 +49,10 @@ pub(crate) fn create_draft_in(
     today: NaiveDate,
 ) -> Result<Invoice> {
     let mode = db::profile::vat_mode_on(tx, input.issue_date.unwrap_or(today))?;
-    check(validation::check_draft(
-        input.due_days,
-        Some(&input.note),
-        Some(&input.lines),
-        mode,
-    ))?;
+    let mut issues =
+        validation::check_draft(input.due_days, Some(&input.note), Some(&input.lines), mode);
+    validation::check_email_note(Some(&input.email_note), &mut issues);
+    check(issues)?;
 
     let profile = db::profile::get(tx)?.unwrap_or_default();
     let contact = load_contact(tx, input.contact_id)?;
@@ -94,6 +92,12 @@ pub(crate) fn create_draft_in(
         issued_at: None,
         sent_at: None,
         paid_at: None,
+        due_from_delivery: input
+            .due_from_delivery
+            .or(contact_data.map(|c| c.due_from_delivery))
+            .unwrap_or(false),
+        delivered_on: None,
+        email_note: input.email_note.trim().to_owned(),
         lines,
     };
 
@@ -117,7 +121,12 @@ pub fn update_draft(
         let mode = db::profile::vat_mode_on(tx, issue_date)?;
         check(validation::check_patch(&patch, mode))?;
         if let Some(contact_id) = patch.contact_id {
-            load_contact(tx, Some(contact_id))?;
+            let contact = load_contact(tx, Some(contact_id))?;
+            // A newly picked customer brings its own rule unless the patch
+            // sets one, as `create_draft` does for a draft made with one.
+            if patch.due_from_delivery.is_none() && invoice.contact_id != Some(contact_id) {
+                invoice.due_from_delivery = contact.is_some_and(|c| c.data.due_from_delivery);
+            }
             invoice.contact_id = Some(contact_id);
         }
 
@@ -138,6 +147,12 @@ pub fn update_draft(
         }
         if let Some(note) = &patch.note {
             invoice.note = note.trim().to_owned();
+        }
+        if let Some(flag) = patch.due_from_delivery {
+            invoice.due_from_delivery = flag;
+        }
+        if let Some(email_note) = &patch.email_note {
+            invoice.email_note = email_note.trim().to_owned();
         }
         if let Some(lines) = &patch.lines {
             invoice.lines = build_lines(lines)?;
@@ -176,6 +191,9 @@ pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) ->
             currency: Some(source.currency),
             language: Some(source.language),
             note: source.note.clone(),
+            due_from_delivery: Some(source.due_from_delivery),
+            // Travel details and the like belong to one invoice only.
+            email_note: String::new(),
             lines: source.lines.iter().map(line_input).collect(),
         };
         let copy = create_draft_in(tx, actor, &input, today)?;
@@ -239,6 +257,57 @@ pub fn mark_paid(db: &mut Database, actor: Actor, id: Uuid, paid_on: NaiveDate) 
             &id.to_string(),
             "mark_paid",
             &json!({ "paid_on": paid_on }),
+        )?;
+        db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))
+    })
+}
+
+/// Records the day an issued invoice was delivered to the customer (sent to
+/// their invoicing e-mail). For a customer that counts the due days from
+/// delivery this moves the day Splatno expects the payment
+/// ([`Invoice::payment_due`]); the printed due date stays as issued. May be
+/// corrected later. Not for the MCP server: it changes when an invoice
+/// counts as overdue.
+pub fn mark_delivered(
+    db: &mut Database,
+    actor: Actor,
+    id: Uuid,
+    delivered_on: NaiveDate,
+    today: NaiveDate,
+) -> Result<Invoice> {
+    require_not_mcp(actor, "mark_delivered")?;
+    // A delivery cannot be in the future: a typo such as 2072 would push
+    // the payment due date out of every overdue list.
+    if delivered_on > today {
+        return Err(Error::Validation(vec![Issue::new(
+            IssueCode::DateOrder,
+            "delivered_on",
+        )]));
+    }
+    db.write(|tx| {
+        let invoice = db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
+        if invoice.is_draft() {
+            return Err(Error::Conflict("invoice_not_issued"));
+        }
+        if invoice
+            .issue_date
+            .is_some_and(|issued| delivered_on < issued)
+        {
+            return Err(Error::Validation(vec![Issue::new(
+                IssueCode::DateOrder,
+                "delivered_on",
+            )]));
+        }
+        if !db::invoices::mark_delivered(tx, id, delivered_on)? {
+            return Err(Error::Conflict("invoice_not_deliverable"));
+        }
+        db::audit::record(
+            tx,
+            actor,
+            "invoice",
+            &id.to_string(),
+            "mark_delivered",
+            &json!({ "delivered_on": delivered_on }),
         )?;
         db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))
     })

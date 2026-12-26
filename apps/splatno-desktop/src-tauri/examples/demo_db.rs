@@ -71,6 +71,11 @@ fn main() -> AnyResult<()> {
             ico: Some("00000078".into()),
             address: address("Testovací 5", "Praha", "110 00"),
             default_due_days: Some(14),
+            // Made-up client rules: 14 days from delivery, last month's
+            // invoice by the 5th, 4 Kč per km.
+            due_from_delivery: true,
+            send_by_day: Some(5),
+            mileage_rate: Some(Amount::from_minor(400)),
             ..ContactData::default()
         },
     )?;
@@ -135,6 +140,11 @@ fn main() -> AnyResult<()> {
             vec![software.id, backend.id, consulting.id]
         };
         service::tags::set_invoice_tags(&mut db, gui, invoice.id, &tag_ids)?;
+        let delivered_on = issued_on
+            .checked_add_days(Days::new(3))
+            .ok_or("date")?
+            .min(today);
+        service::invoices::mark_delivered(&mut db, gui, invoice.id, delivered_on, today)?;
         if paid {
             let paid_on = issued_on.checked_add_days(Days::new(10)).ok_or("date")?;
             service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on)?;

@@ -73,6 +73,9 @@ fn contacts(data: &ExportData) -> Result<Vec<u8>> {
         "language",
         "created_at",
         "updated_at",
+        "due_from_delivery",
+        "send_by_day",
+        "mileage_rate",
     ])
     .map_err(csv_error)?;
     for c in &data.contacts {
@@ -91,6 +94,9 @@ fn contacts(data: &ExportData) -> Result<Vec<u8>> {
             d.language.to_string(),
             c.created_at.to_rfc3339(),
             c.updated_at.to_rfc3339(),
+            d.due_from_delivery.to_string(),
+            opt(d.send_by_day),
+            opt(d.mileage_rate),
         ])
         .map_err(csv_error)?;
     }
@@ -125,6 +131,9 @@ fn invoices(data: &ExportData) -> Result<Vec<u8>> {
         "sent_at",
         "paid_at",
         "pdf_file",
+        "due_from_delivery",
+        "delivered_on",
+        "email_note",
     ])
     .map_err(csv_error)?;
     for i in &data.invoices {
@@ -159,6 +168,9 @@ fn invoices(data: &ExportData) -> Result<Vec<u8>> {
             opt(i.sent_at.map(|t| t.to_rfc3339())),
             opt(i.paid_at),
             pdf.unwrap_or_default().to_owned(),
+            i.due_from_delivery.to_string(),
+            opt(i.delivered_on),
+            text(&i.email_note),
         ])
         .map_err(csv_error)?;
     }

@@ -4,7 +4,9 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use splatno_core::db::{self, invoices::InvoiceFilter};
 use splatno_core::domain::actor::Actor;
+use splatno_core::domain::expenses::TripExpense;
 use splatno_core::domain::invoice::{Invoice, InvoiceStatus};
+use splatno_core::domain::language::Language;
 use splatno_core::domain::totals::{self, Totals};
 use splatno_core::error::{Issue, IssueCode};
 use splatno_core::money::Amount;
@@ -14,7 +16,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::error::{CommandError, CommandResult};
-use crate::forms::{DraftForm, LineForm, parse_lines};
+use crate::forms::{DraftForm, LineForm, TripForm, parse_lines};
 use crate::state::AppState;
 
 use super::today;
@@ -147,4 +149,39 @@ pub fn mark_paid(
     paid_on: NaiveDate,
 ) -> CommandResult<Invoice> {
     state.with_db(|db| Ok(service::invoices::mark_paid(db, Actor::Gui, id, paid_on)?))
+}
+
+/// Records the day the invoice was delivered to the customer.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn mark_delivered(
+    state: State<'_, AppState>,
+    id: Uuid,
+    delivered_on: NaiveDate,
+) -> CommandResult<Invoice> {
+    state.with_db(|db| {
+        Ok(service::invoices::mark_delivered(
+            db,
+            Actor::Gui,
+            id,
+            delivered_on,
+            today(),
+        )?)
+    })
+}
+
+/// The amount and e-mail paragraph for one car trip, at the contact's
+/// mileage rate. Nothing is saved; the editor adds both to the draft.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn trip_expense(
+    state: State<'_, AppState>,
+    contact_id: i64,
+    trip: TripForm,
+    language: Language,
+) -> CommandResult<TripExpense> {
+    let trip = trip.into_trip()?;
+    state.with_db(|db| {
+        Ok(service::expenses::trip_expense(
+            db, contact_id, &trip, language,
+        )?)
+    })
 }
