@@ -13,7 +13,11 @@ paths:
   `src/lib/i18n/cs.ts`.
 - No `{@html}`, no `innerHTML`, no inline `style="..."` (the CSP blocks
   it); use `style:` directives.
-- Colours only from `styles/tokens.css`; no shadows, gradients or radius
-  above 4 px. Text contrast at least 4.5:1 (`npm run check:contrast`).
+- Colours, spacing, radius and type sizes only from `styles/tokens.css`
+  (values follow the `landing-page-design` / `figma-designer` skills'
+  visual system, see `.claude/skills/THIRD_PARTY.md`). Flat surfaces: no
+  shadows or gradients. Every colour works in light and dark mode; text
+  contrast at least 4.5:1 in both (`npm run check:contrast`).
+- Icons: Phosphor paths in `lib/icons.ts`, drawn by `components/Icon.svelte`.
 - Every interactive element works by keyboard with a visible focus state;
   every input has a label; design loading, empty, error and locked states.

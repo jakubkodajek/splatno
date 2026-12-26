@@ -525,7 +525,7 @@
     min-height: 100%;
   }
   .form-side {
-    padding: var(--space-6) var(--space-8);
+    padding: var(--space-8) var(--space-10);
     display: flex;
     flex-direction: column;
     gap: var(--space-6);
@@ -533,7 +533,7 @@
   }
   .preview {
     border-left: 1px solid var(--border);
-    background: var(--bg);
+    background: var(--sidebar);
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
@@ -544,10 +544,19 @@
     width: 100%;
     height: auto;
     border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--paper);
   }
-  .lines td {
-    padding: 0 var(--space-1);
+  .lines td,
+  .lines th {
+    padding: var(--space-1);
+  }
+  .lines input {
+    padding: 0 var(--space-2);
+  }
+  .lines td:first-child,
+  .lines th:first-child {
+    padding-left: var(--space-3);
   }
   .lines input {
     width: 100%;

@@ -203,8 +203,10 @@
 
 <style>
   article {
-    border-top: 1px solid var(--border);
-    padding-top: var(--space-4);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: var(--space-6);
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
@@ -221,7 +223,8 @@
   .pages img {
     width: min(420px, 100%);
     border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--paper);
   }
   .grand td {
     font-weight: var(--weight-bold);

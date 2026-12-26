@@ -17,6 +17,7 @@ export const cs = {
     settings: "Nastavení",
   },
   palette: {
+    open: "Hledat a příkazy",
     placeholder: "Příkaz nebo obrazovka…",
     newInvoice: "Nová faktura",
     newContact: "Nový kontakt",
@@ -80,6 +81,7 @@ export const cs = {
     vatAnnual: "Limit pro registraci od 1. ledna",
     vatImmediate: "Limit pro registraci ihned",
     vatPayerNote: "Jste plátce DPH; limity slouží jen pro informaci.",
+    statsNote: (year: number) => `Vyfakturováno a přijato za rok ${year}, pod tím aktuální měsíc. Neuhrazeno a po splatnosti ke dnešku.`,
     flatTaxTitle: "Příjmy pro paušální daň",
     flatTaxNote: (rate: string) =>
       `Přijaté platby v kalendářním roce. Limity pásem platí pro výdajový paušál ${rate} % (nastavíte v Nastavení) a rozhodují o pásmu na příští rok.`,
@@ -240,7 +242,8 @@ export const cs = {
     uiLanguage: "Jazyk aplikace",
     theme: "Motiv",
     themeLight: "Světlý",
-    laterNote: "Angličtina a tmavý motiv přijdou ve verzi 1.",
+    themes: { system: "Podle systému", light: "Světlý", dark: "Tmavý" },
+    laterNote: "Angličtina přijde ve verzi 1.",
     data: "Data",
     dbPath: "Databáze",
     version: "Verze",
