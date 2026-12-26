@@ -21,15 +21,16 @@ glossary), the latest entries of `memory/progress.md`, and
 
 ## Status and scope
 
-Milestone M1 (MVP) is in progress. Scope decided by Jakub on 2026-11-02:
+Milestone M1 (MVP) is in progress. Scope decided by Jakub on 2026-11-02,
+updated 2026-11-28:
 
-- **Deferred:** bank sync (Fio API, statement import, payment matching) and
-  the MCP server tools. Do not build them, and do not add dependencies for
-  them, until Jakub says so. Keep the core ready for them (the `Actor::Mcp`
-  rules stay).
+- **Deferred:** bank sync (Fio API, statement import, payment matching). Do
+  not build it, and do not add dependencies for it, until Jakub says so.
 - **In:** profile, contacts (ARES), drafts, issuing with PDF/A and QR Platba
   (Typst), mark paid by hand, dashboard, backups, export, recurring
-  templates (F16, pulled forward), desktop app.
+  templates (F16, pulled forward), desktop app, and the local MCP server
+  `splatno mcp` (stdio, `Actor::Mcp`; wanted by Jakub 2026-11-28,
+  `docs/mcp.md`).
 - **Not needed now:** expenses (F18), because flat-rate expenses need no
   expense records for the income-tax return.
 
@@ -45,9 +46,13 @@ the spec disagree, this file wins, because it holds the later decisions.
 - `splatno-core`: domain, money, validation, numbering, SQLite through
   `rusqlite` (bundled), use cases, PDF (Typst as a library), QR Platba,
   backups, export. No UI, no async runtime.
+- `splatno-mcp`: the hand-written MCP stdio server (ADR-0002) and
+  `assistants`, which adds it to AI apps' settings files. Served by the
+  desktop app (`<exe> mcp`, no window) and the CLI (`splatno mcp`). Tools
+  call `service` with `Actor::Mcp` and never offer GUI-only actions.
 - `splatno-cli`: the `splatno` binary (`splatno --help`). Stdout carries
-  only command output; diagnostics go to stderr, so a future `mcp`
-  subcommand can own stdout.
+  only command output; diagnostics go to stderr, because `splatno mcp`
+  owns stdout.
 - `apps/splatno-desktop`: Tauri 2 + Svelte 5 + TypeScript. Its Rust
   commands call `splatno_core::service` with `Actor::Gui`; the frontend only
   draws and asks. It is a workspace member, so building the workspace on
@@ -74,6 +79,7 @@ Linux, Windows and macOS. The `Makefile` wraps them for Linux and macOS
 | Agent files in sync | `python3 scripts/sync_agents.py --check` |
 | Desktop app on demo data | see `apps/splatno-desktop/README.md` |
 | Demo invoice PDF | `cargo run -p splatno-core --example sample_invoice -- sample.pdf` |
+| Release installers | push a `v*` tag; see `docs/releasing.md` |
 
 `--locked` means `Cargo.lock` must already match; after adding a dependency
 run a plain `cargo build` once and commit the lock file.
@@ -107,7 +113,9 @@ run a plain `cargo build` once and commit the lock file.
   generated demo profile, never a real IČO, name or account number.
 - **Secrets** (later: Fio token, SMTP password) only in the OS keychain.
 - **Dependencies** pass `cargo deny` (licences in `deny.toml`). GitHub
-  Actions are pinned to full commit SHAs with the tag in a comment.
+  Actions are pinned to full commit SHAs with the tag in a comment; checkouts use
+  `persist-credentials: false`; npm runs no install scripts (`.npmrc`).
+  Release jobs that can write never build (`docs/releasing.md`).
 - **Hand-editable code.** Plain SQL, small modules, doc comments that say
   why. Cite the law or doc behind every legal rule; mark conventions
   without a source as such.

@@ -60,3 +60,69 @@ fn dashboard_of_empty_database_is_zero() {
     assert!(d.overdue.is_empty() && d.clients.is_empty());
     assert_eq!(d.flat_tax.lowest_band, Some(1));
 }
+
+#[test]
+fn flat_tax_limits_follow_the_profile_expense_rate() {
+    use splatno_core::domain::profile::ExpenseRate;
+    use splatno_core::service::overview::flat_tax_band_limits;
+
+    let (mut db, _) = ready_db();
+    // Default profile: 60 % (trades such as IT), saved and read back.
+    let d = service::overview::dashboard(&mut db, today()).expect("dashboard");
+    assert_eq!(d.flat_tax.expense_rate, ExpenseRate::Rate60);
+    assert_eq!(
+        d.flat_tax.band_limits,
+        flat_tax_band_limits(ExpenseRate::Rate60)
+    );
+
+    let mut profile = common::demo_profile();
+    profile.expense_rate = ExpenseRate::Rate40;
+    service::profile::save_profile(&mut db, Actor::Gui, profile).expect("save");
+    let d = service::overview::dashboard(&mut db, today()).expect("dashboard");
+    assert_eq!(d.flat_tax.expense_rate, ExpenseRate::Rate40);
+    assert_eq!(
+        d.flat_tax.band_limits,
+        flat_tax_band_limits(ExpenseRate::Rate40)
+    );
+}
+
+#[test]
+fn payment_alerts_and_reminder_text() {
+    let (mut db, customer) = ready_db();
+    // Issued 1 October, due 14 days later: overdue on 2 November.
+    let october = demo_draft(&mut db, Actor::Gui, &customer);
+    let october =
+        service::issuing::issue_invoice(&mut db, Actor::Gui, october.id, date(2026, 10, 1))
+            .expect("issue october");
+    // Issued today (2 November), due 16 November.
+    let november = demo_draft(&mut db, Actor::Gui, &customer);
+    let november =
+        service::issuing::issue_invoice(&mut db, Actor::Gui, november.id, today()).expect("issue");
+
+    let alerts = service::overview::payment_alerts(&mut db, today()).expect("alerts");
+    assert_eq!(alerts.overdue.len(), 1);
+    assert_eq!(alerts.overdue[0].id, october.id);
+    assert!(alerts.due_soon.is_empty());
+
+    // The day before the due date the November invoice is due soon.
+    let alerts = service::overview::payment_alerts(&mut db, date(2026, 11, 15)).expect("alerts");
+    assert_eq!(alerts.due_soon.len(), 1);
+    assert_eq!(alerts.due_soon[0].id, november.id);
+
+    let number = october.number.clone().expect("number");
+    let text = service::documents::reminder_text(&mut db, october.id, today()).expect("reminder");
+    assert!(text.subject.contains(&number), "{}", text.subject);
+    assert!(text.body.contains("1000000005/2010"), "{}", text.body);
+    assert!(text.body.contains("15. 10. 2026"), "{}", text.body);
+
+    // Not overdue yet, and paid: no reminder.
+    let err =
+        service::documents::reminder_text(&mut db, november.id, today()).expect_err("no reminder");
+    assert_eq!(err.code(), "invoice_not_overdue");
+    service::invoices::mark_paid(&mut db, Actor::Gui, october.id, today()).expect("paid");
+    let err =
+        service::documents::reminder_text(&mut db, october.id, today()).expect_err("no reminder");
+    assert_eq!(err.code(), "invoice_not_overdue");
+    let alerts = service::overview::payment_alerts(&mut db, today()).expect("alerts");
+    assert!(alerts.is_empty());
+}

@@ -7,12 +7,13 @@
   them unchanged for 10 years, see what is unpaid, never lose data.
 - **Distribution:** none. Personal use; at most the source on GitHub (MIT).
 
-## Scope (Jakub, 2026-11-02)
+## Scope (Jakub, 2026-11-02; MCP added 2026-11-28)
 - **M1 (MVP, in progress):** profile, contacts with ARES, drafts, issuing
   with PDF/A + QR Platba, mark paid by hand, dashboard, backups, export,
-  recurring templates (F16, pulled forward), desktop app.
-- **Deferred:** bank sync (Fio API, statement import, payment matching) and
-  MCP server tools. Keep `Actor::Mcp` rules in core; build nothing else.
+  recurring templates (F16, pulled forward), desktop app, local MCP server
+  (`splatno mcp`, stdio; AI drafts and requests, Jakub issues and marks
+  paid).
+- **Deferred:** bank sync (Fio API, statement import, payment matching).
 - **Not needed now:** expenses (F18).
 - **Later (v1/v2 in code comments):** credit notes (F6), EUR invoices (F7),
   sending e-mail (F10), VAT-payer mode (F20), UI language switch (F24).
@@ -20,9 +21,9 @@
 
 ## Constraints
 - Runs on Linux, Windows and macOS; one SQLite file shared by the desktop
-  app, the CLI and (later) the MCP server and the OS scheduler.
+  app, the CLI, the MCP server (`splatno mcp`) and the OS scheduler.
 - No server, no listening port, no telemetry; the only network call is
-  ARES.
+  ARES. The MCP server is a child process of the AI client over stdio.
 - Czech law: fields per VAT mode, gap-free numbering, 10-year retention.
   Sources and the rule table: `.claude/skills/splatno-legal-rules/`.
 - Hand-editable code: plain SQL, small modules, doc comments that say why.

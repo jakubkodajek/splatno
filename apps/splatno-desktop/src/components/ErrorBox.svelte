@@ -22,9 +22,9 @@
 <style>
   .error {
     border: 1px solid var(--negative);
-    border-radius: var(--radius);
-    padding: var(--space-2) var(--space-3);
-    background: var(--surface);
+    border-radius: var(--radius-lg);
+    padding: var(--space-3) var(--space-4);
+    background: var(--negative-subtle);
   }
   ul {
     margin: var(--space-1) 0 0;

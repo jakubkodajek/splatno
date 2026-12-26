@@ -7,9 +7,10 @@
 //! - VAT turnover: calendar year, by taxable supply date, without VAT
 //!   (§ 4a and § 6 of the VAT act 235/2004 Sb.).
 //! - Flat-tax income: money received in the calendar year (cash basis),
-//!   compared with the flat-tax band limits of 1, 1.5 and 2 million CZK
-//!   (§ 2a of the income tax act 586/1992 Sb.; summary in Fakturoid,
-//!   "Paušální daň", <https://www.fakturoid.cz/almanach/dane/pausalni-dan>).
+//!   compared with the flat-tax band limits (§ 2a of the income tax act
+//!   586/1992 Sb.), which depend on the profile's expense category; see
+//!   [`flat_tax_band_limits`]. The limits are tested against the previous
+//!   year's income, so this year's figure decides next year's band.
 //!
 //! Known gap: supplies with place of supply abroad and exempt supplies do not
 //! count towards VAT turnover, but invoices have no place-of-supply flag yet,
@@ -21,6 +22,8 @@ use serde::Serialize;
 
 use crate::db::overview::{self as q, ClientIncome, Outstanding, OverdueInvoice};
 use crate::db::{self, Database};
+use crate::domain::profile::ExpenseRate;
+use crate::domain::send_deadline::BillingPeriod;
 use crate::domain::vat::VatMode;
 use crate::error::Result;
 use crate::money::{Amount, Currency};
@@ -31,14 +34,9 @@ pub const VAT_ANNUAL_LIMIT: Amount = whole_czk(2_000_000);
 /// VAT registration is mandatory from the day after turnover exceeds this
 /// amount within the calendar year (§ 6 odst. 2 of the VAT act, from 2025).
 pub const VAT_IMMEDIATE_LIMIT: Amount = whole_czk(2_536_500);
-/// Upper income limits of the three flat-tax bands. Which band a person may
-/// use also depends on the share of income per expense-rate category, which
-/// Splatno does not track, so the dashboard shows all three limits.
-pub const FLAT_TAX_BAND_LIMITS: [Amount; 3] = [
-    whole_czk(1_000_000),
-    whole_czk(1_500_000),
-    whole_czk(2_000_000),
-];
+/// The flat-tax band rules live in the domain since the obligations
+/// estimate needs them too; re-exported here for existing callers.
+pub use crate::domain::obligations::flat_tax::{flat_tax_band_limits, lowest_flat_tax_band};
 
 /// An amount of whole crowns.
 const fn whole_czk(crowns: i64) -> Amount {
@@ -63,6 +61,67 @@ pub struct Dashboard {
     pub flat_tax: FlatTaxTracker,
     pub draft_count: u32,
     pub pending_approvals: u32,
+    /// Customers whose invoice for last month is still to be sent.
+    pub send_deadlines: Vec<SendDeadline>,
+}
+
+text_enum! {
+    /// How far the invoice for a billed month has got.
+    pub enum SendState {
+        /// Nothing issued for the month and no draft.
+        NotStarted => "not_started",
+        /// A draft for the customer exists.
+        Draft => "draft",
+        /// Issued, but not marked delivered or sent.
+        NotSent => "not_sent",
+    }
+}
+
+/// A customer whose invoice for the billed month is still to be sent
+/// ([`crate::domain::send_deadline`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SendDeadline {
+    pub contact_id: i64,
+    pub contact_name: String,
+    /// The billed month.
+    pub year: i32,
+    pub month: u32,
+    pub deadline: NaiveDate,
+    pub state: SendState,
+    /// `today` is past the deadline.
+    pub late: bool,
+}
+
+/// Send deadlines that are still open on `today`. A customer drops off the
+/// list once an invoice issued for the billed month is marked delivered or
+/// sent.
+pub fn send_deadlines_in(tx: &rusqlite::Connection, today: NaiveDate) -> Result<Vec<SendDeadline>> {
+    let mut open = Vec::new();
+    for rule in q::send_rules(tx)? {
+        let Some(period) = BillingPeriod::for_today(today, rule.send_by_day) else {
+            continue;
+        };
+        let found = q::period_invoices(tx, rule.contact_id, period.counts_from, period.counts_to)?;
+        let state = if found.sent > 0 {
+            continue;
+        } else if found.unsent > 0 {
+            SendState::NotSent
+        } else if found.drafts > 0 {
+            SendState::Draft
+        } else {
+            SendState::NotStarted
+        };
+        open.push(SendDeadline {
+            contact_id: rule.contact_id,
+            contact_name: rule.contact_name,
+            year: period.year(),
+            month: period.month(),
+            deadline: period.deadline,
+            state,
+            late: today > period.deadline,
+        });
+    }
+    Ok(open)
 }
 
 /// Invoiced (by issue date) and received (by payment date) in a period.
@@ -89,6 +148,8 @@ pub struct VatTracker {
 pub struct FlatTaxTracker {
     pub year: i32,
     pub income: Amount,
+    /// The profile's expense category the limits were chosen for.
+    pub expense_rate: ExpenseRate,
     pub band_limits: [Amount; 3],
     /// Lowest band whose limit the income does not exceed, 1 to 3; `None`
     /// once income is above every band.
@@ -112,6 +173,10 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
             })
         };
         let income = q::paid_between(tx, BASE_CURRENCY, year_start, year_end)?;
+        let expense_rate = db::profile::get(tx)?
+            .map(|profile| profile.expense_rate)
+            .unwrap_or_default();
+        let band_limits = flat_tax_band_limits(expense_rate);
         Ok(Dashboard {
             today,
             currency: BASE_CURRENCY,
@@ -130,22 +195,48 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
             flat_tax: FlatTaxTracker {
                 year: today.year(),
                 income,
-                band_limits: FLAT_TAX_BAND_LIMITS,
-                lowest_band: lowest_flat_tax_band(income),
+                expense_rate,
+                band_limits,
+                lowest_band: lowest_flat_tax_band(income, band_limits),
             },
             draft_count: q::draft_count(tx)?,
             pending_approvals: q::pending_count(tx)?,
+            send_deadlines: send_deadlines_in(tx, today)?,
         })
     })
 }
 
-/// The lowest flat-tax band (1 to 3) whose income limit `income` stays
-/// within.
-pub fn lowest_flat_tax_band(income: Amount) -> Option<u8> {
-    (1u8..)
-        .zip(FLAT_TAX_BAND_LIMITS)
-        .find(|(_, limit)| income <= *limit)
-        .map(|(band, _)| band)
+/// Invoices to act on: past due (send a reminder) and due today or tomorrow
+/// (expect the payment). Used for the start-up notification in the desktop
+/// app and by `splatno run-due`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PaymentAlerts {
+    pub today: NaiveDate,
+    pub overdue: Vec<OverdueInvoice>,
+    pub due_soon: Vec<OverdueInvoice>,
+    /// Invoices still to be sent for last month.
+    pub send_deadlines: Vec<SendDeadline>,
+}
+
+impl PaymentAlerts {
+    pub fn is_empty(&self) -> bool {
+        self.overdue.is_empty() && self.due_soon.is_empty() && self.send_deadlines.is_empty()
+    }
+}
+
+/// Most invoices listed per group; the notification only needs a few.
+const ALERT_LIST_LIMIT: u32 = 50;
+
+pub fn payment_alerts(db: &mut Database, today: NaiveDate) -> Result<PaymentAlerts> {
+    let tomorrow = today.succ_opt().unwrap_or(today);
+    db.read(|tx| {
+        Ok(PaymentAlerts {
+            today,
+            overdue: q::overdue_invoices(tx, today, ALERT_LIST_LIMIT)?,
+            due_soon: q::open_invoices_due_between(tx, today, tomorrow, ALERT_LIST_LIMIT)?,
+            send_deadlines: send_deadlines_in(tx, today)?,
+        })
+    })
 }
 
 fn first_of_year(day: NaiveDate) -> NaiveDate {
@@ -162,16 +253,34 @@ mod tests {
 
     #[test]
     fn flat_tax_band_boundaries() {
-        assert_eq!(lowest_flat_tax_band(Amount::ZERO), Some(1));
-        assert_eq!(lowest_flat_tax_band(FLAT_TAX_BAND_LIMITS[0]), Some(1));
-        assert_eq!(
-            lowest_flat_tax_band(whole_czk(1_000_000) + Amount::from_minor(1)),
-            Some(2)
-        );
-        assert_eq!(lowest_flat_tax_band(FLAT_TAX_BAND_LIMITS[2]), Some(3));
-        assert_eq!(
-            lowest_flat_tax_band(whole_czk(2_000_000) + Amount::from_minor(1)),
-            None
-        );
+        let other = flat_tax_band_limits(ExpenseRate::Rate40);
+        let band = |income| lowest_flat_tax_band(income, other);
+        let cent = Amount::from_minor(1);
+        assert_eq!(band(Amount::ZERO), Some(1));
+        assert_eq!(band(whole_czk(1_000_000)), Some(1));
+        assert_eq!(band(whole_czk(1_000_000) + cent), Some(2));
+        assert_eq!(band(whole_czk(1_500_000) + cent), Some(3));
+        assert_eq!(band(whole_czk(2_000_000)), Some(3));
+        assert_eq!(band(whole_czk(2_000_000) + cent), None);
+    }
+
+    /// 60 % (trades such as IT): band 1 up to 1.5 mil., band 2 up to 2 mil.
+    #[test]
+    fn flat_tax_bands_for_60_percent() {
+        let limits = flat_tax_band_limits(ExpenseRate::Rate60);
+        let band = |income| lowest_flat_tax_band(income, limits);
+        let cent = Amount::from_minor(1);
+        assert_eq!(band(whole_czk(1_200_000)), Some(1));
+        assert_eq!(band(whole_czk(1_500_000)), Some(1));
+        assert_eq!(band(whole_czk(1_500_000) + cent), Some(2));
+        assert_eq!(band(whole_czk(2_000_000)), Some(2));
+        assert_eq!(band(whole_czk(2_000_000) + cent), None);
+    }
+
+    /// 80 %: every band reaches 2 mil., so band 1 applies up to the limit.
+    #[test]
+    fn flat_tax_bands_for_80_percent() {
+        let limits = flat_tax_band_limits(ExpenseRate::Rate80);
+        assert_eq!(lowest_flat_tax_band(whole_czk(1_900_000), limits), Some(1));
     }
 }

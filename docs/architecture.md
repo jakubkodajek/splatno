@@ -15,7 +15,7 @@ There is one user, no server, no listening port and no cloud sync.
 ## Three front ends, one core, one file
 
 ```text
-apps/splatno-desktop (Tauri 2)   crates/splatno-cli (`splatno`)   [later: `splatno mcp`, stdio]
+apps/splatno-desktop (Tauri 2)   crates/splatno-cli (`splatno`)   crates/splatno-mcp (stdio)
    Actor::Gui                      Actor::Cli                        Actor::Mcp
         \                              |                               /
          \_____________ splatno_core::service (use cases) ____________/
@@ -38,7 +38,10 @@ apps/splatno-desktop (Tauri 2)   crates/splatno-cli (`splatno`)   [later: `splat
 - **`domain` and `money` are pure.** Types, validation (`validation.rs`:
   `check_draft`, `check_issue`), VAT modes (`vat.rs`), IČO/DIČ checks
   (`tax_ids.rs`), bank account checks (`bank.rs`), numbering patterns
-  (`numbering.rs`), text limits (`text.rs`), totals (`totals.rs`). No I/O,
+  (`numbering.rs`), text limits (`text.rs`), totals (`totals.rs`), the
+  obligations watchdog (`obligations/`: yearly tax and insurance parameters
+  with sources, the estimate, the deadline calendar) and Czech public
+  holidays (`holidays.rs`). No I/O,
   no clock: dates come in as arguments (`today: NaiveDate`).
 - **Several processes share the file.** The GUI and the CLI (and later the
   MCP server and the OS scheduler running `splatno run-due`) may write at
@@ -59,11 +62,18 @@ and totals, store the PDF bytes with their SHA-256 in `invoice_documents`,
 write the audit entry. A failure rolls everything back, so the number
 series stays gap-free.
 
-AI requests (later, over MCP) never issue: `request_issue` creates a
+AI requests (over MCP, `docs/mcp.md`) never issue: `request_issue` creates a
 pending action that pins the draft's revision and a fingerprint of
 everything it prints. Approving in the GUI runs the same issuing
 transaction and refuses a draft that changed since the request
 (`service/approvals.rs`).
+
+Tags (`service/tags.rs`, migration `0005_tags.sql`) are the user's own
+labels with an icon and a colour. They are never printed, so they sit
+outside the immutability triggers: issued invoices can be tagged, and
+tagging neither bumps a draft's `revision` nor touches the approval
+fingerprint. Managing the tag list is a setting (refused for `Actor::Mcp`);
+setting an invoice's tags is open to every actor.
 
 ## Crates and folders
 
@@ -75,17 +85,18 @@ transaction and refuses a draft that changed since the request
 | `crates/splatno-core/src/service/` | use cases, actor checks, audit | The only API front ends call. |
 | `crates/splatno-core/src/error.rs` | `Error` with `code()`, `Issue { code, field, line }`, `IssueCode` | Codes are a contract with the GUI. |
 | `crates/splatno-core/src/paths.rs` | default data directory and database path | Per-user local data dir on each OS. |
-| `crates/splatno-core/src/output/` | SPAYD string (`spayd.rs`), QR SVG (`qr.rs`), PDF (`pdf/`), e-mail text, invoice-language formatting | `pdf/invoice.typ` is the one template; data arrives as JSON through `sys.inputs` (`pdf/view.rs`). |
+| `crates/splatno-core/src/output/` | SPAYD string (`spayd.rs`), QR SVG (`qr.rs`), PDF (`pdf/`), e-mail text, invoice-language formatting | `pdf/invoice.typ` is the one template; data arrives as JSON through `sys.inputs` (`pdf/view.rs`), and so does the customer's invoice design (`DesignView`, logo as bytes). A design picks layout, font, colours, logo and two texts, never which fields print (`docs/invoice-designs.md`). |
 | `crates/splatno-core/src/backup/` | snapshots, manifest, retention, verify, restore | See `docs/backups.md`. |
 | `crates/splatno-core/src/export/` | full export: JSON per table, CSV, document files | F22. |
 | `crates/splatno-core/src/ares.rs` | ARES response parsing; HTTPS client (blocking `ureq`) behind the `ares-client` feature | The only network call; never inside a write transaction. |
-| `crates/splatno-core/assets/fonts/` | Inter (SIL OFL 1.1), embedded in the PDF | No system fonts, so rendering is deterministic. |
+| `crates/splatno-core/assets/fonts/` | Inter, Source Serif 4 and IBM Plex Mono (SIL OFL 1.1), embedded in the PDF | No system fonts, so rendering is deterministic. |
 | `crates/splatno-core/tests/` | integration tests on real SQLite files | `common/mod.rs` builds a demo profile and contact. |
-| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring` | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
+| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring`, `obligations` (JSON), `design` | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
+
 | `apps/splatno-desktop/src-tauri` | Tauri 2 commands, one module per screen in `src/commands/`; `forms.rs` parses typed text into core input | Always `Actor::Gui`. A command needs `build.rs`, `generate_handler!` and `permissions/app.toml`. |
 | `apps/splatno-desktop/src` | Svelte 5 + TypeScript screens; `lib/api.ts` is the only `invoke` caller; `lib/i18n/cs.ts` holds every string and the wording of core error codes | No business logic; colours from `styles/tokens.css`; strict CSP. |
 | `deny.toml` | allowed licences, sources, advisories | `cargo deny check`. |
-| `.github/workflows/ci.yml` | fmt, clippy + test on 3 OS, MSRV, cargo-deny | Actions pinned to SHAs. |
+| `.github/workflows/ci.yml` | fmt, clippy + test on 3 OS, MSRV, cargo-deny; weekly on main | Actions pinned to SHAs; docs-only PRs skip the Rust jobs; only main saves caches. |
 
 ## Invariants (do not break these)
 
@@ -124,9 +135,10 @@ transaction and refuses a draft that changed since the request
 | Add or change a use case (anything that writes) | `service/`, `db/`, `domain/` | `splatno-use-case` |
 | Change the database schema or a trigger | `db/migrations/`, `db/migrations.rs`, `tests/schema.rs` | `splatno-schema-change` |
 | Invoice fields, VAT modes, numbering, dates, QR Platba, PDF text | `domain/validation.rs`, `vat.rs`, `numbering.rs` | `splatno-legal-rules` |
+| Tax and insurance figures of a new year (obligations watchdog) | `domain/obligations/params.rs` ("How to add a year") | |
 | Review a pull request (architecture and security) | the diff | `splatno-review`, or `review` for the multi-agent version |
 | Build a whole feature with planning, tests and review | `memory/features.json` | `feature` |
-| Change the invoice layout | `output/pdf/invoice.typ`, `output/pdf/view.rs` | `splatno-legal-rules` for any printed text |
+| Change the invoice layout | `output/pdf/invoice.typ`, `output/pdf/view.rs`; per-customer looks in `domain/design.rs` (every layout must keep printing the legal fields, `tests/designs.rs`) | `splatno-legal-rules` for any printed text |
 | Add a desktop screen or command | `apps/splatno-desktop/` (see its README) | `ux-audit` afterwards |
 
 The skills are in `.claude/skills/<name>/SKILL.md`. Assistants that do not
@@ -143,13 +155,21 @@ load skills can read them as plain checklists.
   and its text extracted with `pdf-extract`, preview, export, e-mail text.
 - Desktop frontend: `svelte-check --fail-on-warnings`, the WCAG contrast
   check of the design tokens, the production build (CI `frontend` job).
-- CI on every push and PR: rustfmt, clippy with `-D warnings`, tests on
-  Linux, Windows and macOS, MSRV check, cargo-deny.
+- CI on every push to main, every PR (except docs-only ones) and weekly:
+  rustfmt, clippy with `-D warnings`, tests on Linux, Windows and macOS,
+  MSRV check, cargo-deny.
 
 ## Boundaries
 
 - **Deferred by Jakub (2026-11-02):** bank sync (Fio, statement import,
-  matching) and MCP tools. The spec describes them; do not build them yet.
+  matching). The spec describes it; do not build it yet.
+- **MCP:** the server (`crates/splatno-mcp`) runs as a stdio child process
+  of the AI app, no port: the desktop app started as `<exe> mcp` (what
+  **Nastavení → Připojit AI** writes into Claude Desktop, Codex and
+  Antigravity settings, `splatno_mcp::assistants`) or `splatno mcp`. Its
+  tools (`tools.rs`) call `service` with `Actor::Mcp`; GUI-only actions are
+  neither listed nor allowed by core. ADR-0002 explains why the protocol is
+  written by hand.
 - **Network:** the only network call is the ARES lookup (F2,
   `ares::fetch`), which the desktop app runs off the UI thread and outside
   any transaction. No telemetry, no listening ports.

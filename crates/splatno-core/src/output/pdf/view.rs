@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::domain::address::Address;
 use crate::domain::bank;
+use crate::domain::design::{Colors, Design, Layout};
 use crate::domain::invoice::{BankAccountSnapshot, CustomerSnapshot, Invoice, SupplierSnapshot};
 use crate::domain::language::Language;
 use crate::domain::totals;
@@ -99,6 +100,15 @@ impl InvoiceView {
         let lang = invoice.language;
         let currency = invoice.currency;
         let shows_vat = supplier.vat_mode.charges_vat();
+        // The date of taxable supply (DUZP) is a VAT-act field (§ 29 odst. 1
+        // písm. h of 235/2004 Sb.). It is printed only on invoices that carry
+        // the § 29 field set: a payer's, or an identified person's invoice to
+        // another EU state (the only case where the supplier DIČ is in the
+        // snapshot). A non-payer leaves it off so the invoice shows nothing
+        // that reads as VAT (Fakturoid, "Jak správně určit DUZP",
+        // <https://www.fakturoid.cz/almanach/zacatky-podnikani/duzp>). It is
+        // still stored on every invoice: VAT turnover is counted by it.
+        let shows_supply_date = shows_vat || supplier.dic.is_some();
         let money = |amount| format::money(amount, currency, lang);
         let number = |amount| format::amount_number(amount, lang);
         let date =
@@ -152,7 +162,11 @@ impl InvoiceView {
             vat_mode: supplier.vat_mode,
             shows_vat,
             issue_date: date(invoice.issue_date),
-            taxable_supply_date: date(invoice.taxable_supply_date),
+            taxable_supply_date: if shows_supply_date {
+                date(invoice.taxable_supply_date)
+            } else {
+                String::new()
+            },
             due_date: date(invoice.due_date),
             variable_symbol: invoice.variable_symbol.clone().unwrap_or_default(),
             supplier: PartyView::supplier(supplier),
@@ -241,5 +255,38 @@ pub(crate) fn payment_message(language: Language, number: &str) -> String {
     match language {
         Language::Czech => format!("Faktura {number}"),
         Language::English => format!("Invoice {number}"),
+    }
+}
+
+/// The look, as the template reads it from `sys.inputs.design`. Texts are
+/// those of the invoice language only.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DesignView {
+    pub layout: Layout,
+    /// Font family name.
+    pub font: &'static str,
+    pub colors: Colors,
+    pub radius_mm: f64,
+    /// `png`, `jpg` or `svg` when a logo is passed in `sys.inputs.logo`.
+    pub logo_format: Option<&'static str>,
+    pub logo_height_mm: f64,
+    pub tagline: String,
+    pub footer: String,
+}
+
+impl DesignView {
+    pub fn new(design: &Design, language: Language) -> DesignView {
+        let spec = &design.spec;
+        let texts = spec.texts.get(language);
+        DesignView {
+            layout: spec.layout,
+            font: spec.font.family(),
+            colors: spec.colors.clone(),
+            radius_mm: spec.corner_radius_mm,
+            logo_format: design.logo.as_ref().map(|logo| logo.format.as_str()),
+            logo_height_mm: spec.logo_height_mm,
+            tagline: texts.tagline.clone(),
+            footer: texts.footer.clone(),
+        }
     }
 }

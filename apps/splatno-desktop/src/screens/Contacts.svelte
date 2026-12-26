@@ -1,15 +1,16 @@
 <script lang="ts">
   // Contact list on the left, the selected or new contact on the right.
   // "Load from ARES" fills the form; nothing is saved until Save.
+  import DesignPicker from "../components/DesignPicker.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import { api } from "../lib/api";
-  import { timestamp } from "../lib/format";
+  import { minorToInput, timestamp } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
-  import type { CommandError, Contact, ContactData } from "../lib/types";
+  import type { CommandError, Contact, ContactData, ContactForm } from "../lib/types";
 
   let { initialId, createNew = false }: { initialId?: number; createNew?: boolean } = $props();
 
-  function blank(): ContactData {
+  function blank(): ContactForm {
     return {
       name: "",
       ico: "",
@@ -18,6 +19,10 @@
       email: "",
       default_due_days: null,
       language: "cs",
+      due_from_delivery: false,
+      send_by_day: null,
+      mileage_rate: null,
+      mileage_rate_input: "",
       ares_snapshot: null,
       ares_fetched_at: null,
     };
@@ -26,7 +31,8 @@
   let query = $state("");
   let contacts = $state<Contact[]>([]);
   let selectedId = $state<number | null>(null);
-  let form = $state<ContactData | null>(null);
+  let selectedDesign = $state<number | null>(null);
+  let form = $state<ContactForm | null>(null);
   let error = $state<CommandError | null>(null);
   let notice = $state<string | null>(null);
   let busy = $state(false);
@@ -53,6 +59,7 @@
     try {
       const contact = await api.getContact(id);
       selectedId = id;
+      selectedDesign = contact.design_id;
       form = toForm(contact);
       error = null;
       notice = null;
@@ -61,7 +68,7 @@
     }
   }
 
-  function toForm(c: ContactData): ContactData {
+  function toForm(c: ContactData): ContactForm {
     return {
       name: c.name,
       ico: c.ico ?? "",
@@ -70,6 +77,10 @@
       email: c.email ?? "",
       default_due_days: c.default_due_days,
       language: c.language,
+      due_from_delivery: c.due_from_delivery ?? false,
+      send_by_day: c.send_by_day ?? null,
+      mileage_rate: c.mileage_rate ?? null,
+      mileage_rate_input: c.mileage_rate === null || c.mileage_rate === undefined ? "" : minorToInput(c.mileage_rate),
       ares_snapshot: c.ares_snapshot,
       ares_fetched_at: c.ares_fetched_at,
     };
@@ -83,17 +94,18 @@
   }
 
   /** Core treats null and "" alike, but sends null for empty optionals. */
-  function payload(f: ContactData): ContactData {
+  function payload(f: ContactForm): ContactForm {
     const opt = (v: string | null) => (v && v.trim() ? v : null);
+    const whole = (v: number | null) => (typeof v === "number" && Number.isFinite(v) ? v : null);
     return {
       ...f,
       ico: opt(f.ico),
       dic: opt(f.dic),
       email: opt(f.email),
-      default_due_days:
-        typeof f.default_due_days === "number" && Number.isFinite(f.default_due_days)
-          ? f.default_due_days
-          : null,
+      default_due_days: whole(f.default_due_days),
+      send_by_day: whole(f.send_by_day),
+      // Core reads the typed text; this field is only a carrier.
+      mileage_rate: null,
     };
   }
 
@@ -102,7 +114,15 @@
     busy = true;
     try {
       const found = await api.lookupAres(form.ico);
-      form = { ...toForm(found), email: form.email, default_due_days: form.default_due_days };
+      // ARES knows the company, not how it wants to be invoiced: keep those.
+      form = {
+        ...toForm(found),
+        email: form.email,
+        default_due_days: form.default_due_days,
+        due_from_delivery: form.due_from_delivery,
+        send_by_day: form.send_by_day,
+        mileage_rate_input: form.mileage_rate_input,
+      };
       notice = i18n.m.contacts.aresLoaded(timestamp(found.ares_fetched_at));
       error = null;
     } catch (e) {
@@ -123,6 +143,7 @@
           ? await api.createContact(data)
           : await api.updateContact(selectedId, data);
       selectedId = saved.id;
+      selectedDesign = saved.design_id;
       form = toForm(saved);
       notice = i18n.m.common.saved;
       error = null;
@@ -215,12 +236,44 @@
           </select>
         </label>
       </div>
+      <section class="rules">
+        <h3>{m.rulesTitle}</h3>
+        <p class="hint">{m.rulesHint}</p>
+        <div class="form-grid">
+          <label class="check wide">
+            <input type="checkbox" bind:checked={form.due_from_delivery} />
+            {m.dueFromDelivery}
+          </label>
+          <label class="field">
+            {m.sendByDay}
+            <input class="number" type="number" min="1" max="28" bind:value={form.send_by_day} />
+            <span class="hint">{m.sendByDayHint}</span>
+          </label>
+          <label class="field">
+            {m.mileageRate}
+            <input class="number" inputmode="decimal" bind:value={form.mileage_rate_input} />
+            <span class="hint">{m.mileageRateHint}</span>
+          </label>
+        </div>
+      </section>
       {#if form.ares_fetched_at}
         <p class="hint">{m.aresFetchedAt(timestamp(form.ares_fetched_at))}</p>
       {/if}
       <div>
         <button class="primary" disabled={busy} onclick={save}>{i18n.m.common.save}</button>
       </div>
+      {#if selectedId !== null}
+        {#key selectedId}
+          <DesignPicker
+            contactId={selectedId}
+            designId={selectedDesign}
+            language={form.language}
+            onsaved={(id) => (selectedDesign = id)}
+          />
+        {/key}
+      {:else}
+        <p class="hint">{m.designAfterSave}</p>
+      {/if}
     {:else}
       <p class="muted">{m.pickToEdit}</p>
     {/if}
@@ -235,13 +288,14 @@
   }
   .list {
     border-right: 1px solid var(--border);
+    background: var(--sidebar);
     padding: var(--space-6);
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
   }
   .detail {
-    padding: var(--space-6) var(--space-8);
+    padding: var(--space-8) var(--space-10);
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
@@ -252,8 +306,17 @@
     align-items: flex-end;
     gap: var(--space-3);
   }
+  .rules {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .rules h3 {
+    margin: 0;
+  }
   tr.selected td {
-    background: var(--bg);
+    background: var(--accent-subtle);
+    color: var(--accent);
     font-weight: var(--weight-bold);
   }
 </style>

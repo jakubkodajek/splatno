@@ -48,7 +48,7 @@ fn issuing_stores_a_verified_pdf_a() {
     assert_eq!(issue_entry.diff["pdf_sha256"], sha256_hex(&pdf));
 
     // Rendering is deterministic: the stored PDF can be reproduced.
-    let again = pdf::render(&invoice, RenderKind::Issued).expect("render");
+    let again = pdf::render(&invoice, &Default::default(), RenderKind::Issued).expect("render");
     assert_eq!(sha256_hex(&again), sha256_hex(&pdf));
 }
 
@@ -70,7 +70,6 @@ fn pdf_prints_the_legal_fields() {
         "Odběratel s.r.o.",
         CUSTOMER_ICO,
         "Datum vystavení: 2. 11. 2026",
-        "Datum zdanitelného plnění: 2. 11. 2026",
         "Datum splatnosti: 16. 11. 2026",
         "1000000005/2010",
         "Variabilní symbol: 20260001",
@@ -84,6 +83,8 @@ fn pdf_prints_the_legal_fields() {
     // A non-payer's invoice never shows VAT or the supplier DIČ.
     assert!(!text.contains("DPH:"), "{text}");
     assert!(!text.contains("DIČ"), "{text}");
+    // Nor the VAT-act date of taxable supply (DUZP).
+    assert!(!text.contains("zdanitelného"), "{text}");
 }
 
 #[test]

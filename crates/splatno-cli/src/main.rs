@@ -1,12 +1,13 @@
 //! `splatno` command-line tool.
 //!
 //! Creates and inspects the database, exports issued invoices (PDF, e-mail
-//! text), manages recurring templates, backups and full exports, and runs
-//! scheduled work (`run-due`). The `mcp` subcommand from the spec is added by
-//! its own milestone.
+//! text), manages recurring templates, invoice designs, backups and full
+//! exports, and runs scheduled work (`run-due`). `splatno mcp` is a local MCP
+//! server for AI clients (the `splatno-mcp` crate, `docs/mcp.md`); the
+//! desktop app serves the same with `Splatno mcp`.
 //!
-//! Diagnostics go to stderr; stdout carries only command output (the future
-//! `mcp` subcommand needs stdout for the protocol alone). A command that
+//! Diagnostics go to stderr; stdout carries only command output (the `mcp`
+//! subcommand needs stdout for the protocol alone). A command that
 //! finds a problem exits with a non-zero status, so schedulers and scripts
 //! notice.
 
@@ -15,7 +16,7 @@ mod backup_cmd;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use chrono::{Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate};
 use clap::{Args, Parser, Subcommand};
 use splatno_core::Database;
 use splatno_core::db::migrations::LATEST_VERSION;
@@ -59,6 +60,27 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Write an issued invoice as ISDOC 6.0.2 XML, the Czech invoice
+    /// exchange format that accounting systems import.
+    ExportIsdoc {
+        /// Invoice number, e.g. 20260001.
+        number: String,
+        /// Output file. Defaults to faktura-<number>.isdoc or invoice-<number>.isdoc.
+        out: Option<PathBuf>,
+        /// Replace the output file if it exists.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Record the day an issued invoice was delivered to the customer. For a
+    /// customer that counts the due days from delivery this moves the day
+    /// the payment is expected.
+    MarkDelivered {
+        /// Invoice number, e.g. 20260001.
+        number: String,
+        /// Delivery date (YYYY-MM-DD). Defaults to today.
+        #[arg(long, value_name = "DATE")]
+        on: Option<NaiveDate>,
+    },
     /// Print a ready-to-send e-mail subject and body for an issued invoice.
     EmailText {
         /// Invoice number, e.g. 20260001.
@@ -73,7 +95,8 @@ enum Command {
         to: PathBuf,
     },
     /// Do all scheduled work that is due: create drafts from recurring
-    /// templates, then back up. Meant for the OS scheduler (cron, launchd,
+    /// templates, back up, then list overdue and soon-due invoices and tax and
+    /// insurance deadlines of the next 7 days. Meant for the OS scheduler (cron, launchd,
     /// Task Scheduler; see docs/scheduling.md); safe to run as often as you
     /// like. Exits with status 1 if any step failed.
     RunDue,
@@ -81,6 +104,46 @@ enum Command {
     /// invoices) on a monthly schedule.
     #[command(subcommand)]
     Recurring(RecurringCommand),
+    /// Serve the database to an AI client over MCP (stdio). Started by the
+    /// client (Claude Desktop, Claude Code), not by hand; see docs/mcp.md.
+    /// The AI may read, edit drafts and contacts, and request issuing;
+    /// issuing, marking paid and deleting stay in the desktop app.
+    Mcp,
+    /// Print the estimate of income tax, social and health insurance for a
+    /// year and the deadlines of the next 120 days, as JSON. Amounts are in
+    /// minor units (haléře). An estimate only, not a tax return.
+    Obligations {
+        /// Calendar year to estimate. Defaults to the current year.
+        #[arg(long, value_name = "YYYY")]
+        year: Option<i32>,
+    },
+    /// Manage invoice designs (the look of a customer's invoices); the file
+    /// format is described in docs/invoice-designs.md.
+    #[command(subcommand)]
+    Design(DesignCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum DesignCommand {
+    /// List imported designs.
+    List,
+    /// Import a design file (JSON).
+    Import {
+        /// Path to the design file.
+        file: PathBuf,
+    },
+    /// Print a design as a file to edit and import again; without an id,
+    /// the built-in look.
+    File { id: Option<i64> },
+    /// Use a design for a contact's invoices; "none" for the built-in look.
+    Assign {
+        /// Contact id.
+        contact: i64,
+        /// Design id or "none".
+        design: String,
+    },
+    /// Delete a design no issued invoice was printed with.
+    Delete { id: i64 },
 }
 
 #[derive(Debug, Subcommand)]
@@ -158,6 +221,34 @@ fn main() -> Result<()> {
                 .with_context(|| format!("cannot export invoice {number}"))?;
             eprintln!("wrote {}", out.display());
         }
+        Command::ExportIsdoc { number, out, force } => {
+            let mut db = open(&path)?;
+            let invoice = service::invoices::find(&db, &number)?;
+            let out = out.unwrap_or_else(|| {
+                PathBuf::from(service::documents::isdoc_file_name(
+                    &number,
+                    invoice.language,
+                ))
+            });
+            service::documents::export_isdoc(&mut db, ACTOR, invoice.id, &out, force)
+                .with_context(|| format!("cannot export invoice {number}"))?;
+            eprintln!("wrote {}", out.display());
+        }
+        Command::MarkDelivered { number, on } => {
+            let mut db = open(&path)?;
+            let invoice = service::invoices::find(&db, &number)?;
+            let invoice = service::invoices::mark_delivered(
+                &mut db,
+                ACTOR,
+                invoice.id,
+                on.unwrap_or(today),
+                today,
+            )
+            .with_context(|| format!("cannot mark invoice {number} delivered"))?;
+            if let Some(due) = invoice.payment_due() {
+                out(format_args!("{number}: delivered, payment due {due}"));
+            }
+        }
         Command::EmailText { number } => {
             let mut db = open(&path)?;
             let invoice = service::invoices::find(&db, &number)?;
@@ -167,6 +258,15 @@ fn main() -> Result<()> {
         Command::Export { to } => backup_cmd::export(&path, &to)?,
         Command::RunDue => run_due(&mut open(&path)?, today)?,
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
+        // The server asks the clock on every call (`crate::today`, not the
+        // date above), so a session left open past midnight stays right.
+        Command::Mcp => splatno_mcp::serve(&path, crate::today)?,
+        Command::Obligations { year } => {
+            let year = year.unwrap_or_else(|| today.year());
+            let report = service::obligations::obligations(&mut open(&path)?, today, year)?;
+            out(format_args!("{}", serde_json::to_string_pretty(&report)?));
+        }
+        Command::Design(command) => run_design(&mut open(&path)?, command)?,
     }
     Ok(())
 }
@@ -209,10 +309,98 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
         failed = true;
     }
 
+    // Listing is information, not a failure: overdue invoices never fail
+    // the run, so a scheduler only reports real errors.
+    match service::overview::payment_alerts(db, today).context("payment alerts") {
+        Ok(alerts) => print_payment_alerts(&alerts),
+        Err(error) => {
+            eprintln!("payments: {error:#}");
+            failed = true;
+        }
+    }
+
+    match service::obligations::obligation_alerts(db, today).context("obligation alerts") {
+        Ok(alerts) => print_obligation_alerts(&alerts),
+        Err(error) => {
+            eprintln!("obligations: {error:#}");
+            failed = true;
+        }
+    }
+
     if failed {
         bail!("some scheduled work failed; see the messages above");
     }
     Ok(())
+}
+
+/// Lists overdue invoices and those due today or tomorrow.
+fn print_payment_alerts(alerts: &service::overview::PaymentAlerts) {
+    use splatno_core::domain::language::Language;
+    use splatno_core::output::format;
+    let line = |label: &str, inv: &splatno_core::db::overview::OverdueInvoice| {
+        out(format_args!(
+            "payments: {label} {} {} due {} {}",
+            inv.number,
+            inv.customer_name,
+            inv.due_date,
+            format::money(inv.total, inv.currency, Language::Czech).replace('\u{a0}', " ")
+        ));
+    };
+    for inv in &alerts.overdue {
+        line("overdue", inv);
+    }
+    for inv in &alerts.due_soon {
+        line("due soon", inv);
+    }
+    for deadline in &alerts.send_deadlines {
+        out(format_args!(
+            "invoicing: {} {:02}/{} send by {}{} ({})",
+            deadline.contact_name,
+            deadline.month,
+            deadline.year,
+            deadline.deadline,
+            if deadline.late { ", late" } else { "" },
+            deadline.state.as_str()
+        ));
+    }
+    if alerts.is_empty() {
+        out(format_args!(
+            "payments: nothing overdue or due soon, no invoice waiting to be sent"
+        ));
+    }
+}
+
+/// Lists tax and insurance deadlines of the next days. Kinds are the stable
+/// codes of `DeadlineKind` (e.g. `health_advance`); amounts are CZK.
+fn print_obligation_alerts(alerts: &[splatno_core::domain::obligations::deadlines::Deadline]) {
+    use splatno_core::domain::language::Language;
+    use splatno_core::money::Currency;
+    use splatno_core::output::format;
+    for deadline in alerts {
+        let period = match deadline.period.month {
+            Some(month) => format!("{}-{month:02}", deadline.period.year),
+            None => deadline.period.year.to_string(),
+        };
+        let amount = deadline
+            .amount
+            .map(|amount| {
+                format!(
+                    " {}",
+                    format::money(amount, Currency::Czk, Language::Czech).replace('\u{a0}', " ")
+                )
+            })
+            .unwrap_or_default();
+        out(format_args!(
+            "obligations: {} for {period} due {}{amount}",
+            deadline.kind, deadline.date
+        ));
+    }
+    if alerts.is_empty() {
+        out(format_args!(
+            "obligations: nothing due in the next {} days",
+            service::obligations::ALERT_HORIZON_DAYS
+        ));
+    }
 }
 
 /// Prints what `recurring::run_due` did; returns true if any template failed.
@@ -240,6 +428,63 @@ fn print_recurring_report(report: &recurring::RunReport) -> bool {
         out(format_args!("recurring: nothing due"));
     }
     failed
+}
+
+fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
+    use service::designs;
+    match command {
+        DesignCommand::List => {
+            let list = designs::list_designs(db)?;
+            if list.is_empty() {
+                out(format_args!("no designs (contacts use the built-in look)"));
+            }
+            for d in &list {
+                out(format_args!(
+                    "{}\t{}\t{}/{}\tcontacts: {}\tissued invoices: {}",
+                    d.id, d.name, d.layout, d.font, d.contacts, d.issued_invoices
+                ));
+            }
+        }
+        DesignCommand::Import { file } => {
+            let size = std::fs::metadata(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?
+                .len();
+            let max = splatno_core::domain::design::MAX_FILE_BYTES;
+            if size > max as u64 {
+                bail!(
+                    "{} is larger than {max} bytes; a design file is at most that",
+                    file.display()
+                );
+            }
+            let bytes =
+                std::fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
+            let imported = designs::import_design(db, ACTOR, &bytes)
+                .with_context(|| format!("{} is not a valid design", file.display()))?;
+            if imported.created {
+                eprintln!("imported design {}", imported.id);
+            } else {
+                eprintln!("design {} is identical; nothing imported", imported.id);
+            }
+            out(format_args!("{}", imported.id));
+        }
+        DesignCommand::File { id } => out(format_args!("{}", designs::design_file(db, id)?)),
+        DesignCommand::Assign { contact, design } => {
+            let design = match design.as_str() {
+                "none" => None,
+                id => Some(
+                    id.parse()
+                        .with_context(|| format!("{id:?} is not a design id"))?,
+                ),
+            };
+            designs::set_contact_design(db, ACTOR, contact, design)?;
+            eprintln!("contact {contact} now uses design {design:?}");
+        }
+        DesignCommand::Delete { id } => {
+            designs::delete_design(db, ACTOR, id)?;
+            eprintln!("deleted design {id}");
+        }
+    }
+    Ok(())
 }
 
 fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate) -> Result<()> {
@@ -312,8 +557,8 @@ fn print_email(email: &EmailText) {
 }
 
 /// The only place this tool writes to stdout. Keeping it in one function
-/// leaves clippy's `print_stdout` guard on everywhere else, which the future
-/// `mcp` subcommand relies on (stdout carries only the protocol there).
+/// leaves clippy's `print_stdout` guard on everywhere else, which the `mcp`
+/// subcommand relies on (stdout carries only the protocol there).
 #[allow(clippy::print_stdout)]
 fn out(line: std::fmt::Arguments<'_>) {
     println!("{line}");

@@ -3,7 +3,7 @@
 
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
-use crate::domain::contact::{Contact, ContactData};
+use crate::domain::contact::{Contact, ContactData, ContactPatch};
 use crate::error::{Error, Result, check};
 
 pub fn create_contact(db: &mut Database, actor: Actor, data: ContactData) -> Result<Contact> {
@@ -31,6 +31,28 @@ pub fn update_contact(
             return Err(Error::not_found("contact", id));
         }
         db::audit::record(tx, actor, "contact", &id.to_string(), "update", &data)?;
+        db::contacts::get(tx, id)?.ok_or_else(|| Error::not_found("contact", id))
+    })
+}
+
+/// Changes the fields set in `patch` and keeps the rest, in one transaction
+/// (read, apply, validate, write), so an edit made meanwhile in the desktop
+/// app is not overwritten with old values. See [`ContactPatch::apply`] for
+/// what happens to the ARES snapshot.
+pub fn patch_contact(
+    db: &mut Database,
+    actor: Actor,
+    id: i64,
+    patch: ContactPatch,
+) -> Result<Contact> {
+    db.write(|tx| {
+        let current = db::contacts::get(tx, id)?.ok_or_else(|| Error::not_found("contact", id))?;
+        let data = patch.clone().apply(current.data);
+        check(data.validate())?;
+        if !db::contacts::update(tx, id, &data)? {
+            return Err(Error::not_found("contact", id));
+        }
+        db::audit::record(tx, actor, "contact", &id.to_string(), "patch", &patch)?;
         db::contacts::get(tx, id)?.ok_or_else(|| Error::not_found("contact", id))
     })
 }

@@ -50,12 +50,22 @@ pub fn check_draft(
 
 /// [`check_draft`] for a patch.
 pub fn check_patch(patch: &DraftPatch, mode: VatMode) -> Vec<Issue> {
-    check_draft(
+    let mut issues = check_draft(
         patch.due_days,
         patch.note.as_deref(),
         patch.lines.as_deref(),
         mode,
-    )
+    );
+    check_email_note(patch.email_note.as_deref(), &mut issues);
+    issues
+}
+
+/// The e-mail note is not printed, but it is copied into a message to the
+/// customer, so it gets the same filter as printed text.
+pub fn check_email_note(email_note: Option<&str>, issues: &mut Vec<Issue>) {
+    if let Some(code) = email_note.and_then(|n| text::check(n, text::MAX_LONG_CHARS, true)) {
+        issues.push(Issue::new(code, "email_note"));
+    }
 }
 
 fn check_draft_lines(lines: &[LineInput], mode: VatMode, issues: &mut Vec<Issue>) {

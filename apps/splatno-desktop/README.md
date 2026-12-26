@@ -19,8 +19,11 @@ src/                  frontend
   lib/types.ts        TypeScript mirrors of the Rust types
   lib/i18n/cs.ts      every UI string, plus translations of core error codes
   lib/format.ts       display formatting (money, dates); no arithmetic
-  styles/tokens.css   design tokens from the spec
-  screens/            Dashboard, Invoices, InvoiceEditor, Contacts, Approvals, Settings
+  styles/tokens.css   design tokens, light and dark themes
+  lib/theme.svelte.ts system / light / dark choice (per machine, localStorage)
+  lib/icons.ts        Phosphor icon paths (MIT)
+  screens/            Dashboard, Invoices, InvoiceEditor, Contacts, Approvals,
+                      Obligations (Hlídač), Settings
 scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 ```
 
@@ -34,7 +37,8 @@ scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
   cannot call it.
 - No `{@html}`, no inline `style="…"` attributes (the CSP blocks them); use
   `style:` directives, which go through CSSOM.
-- Colours only from `tokens.css`. No shadows, gradients or radius above 4 px.
+- Colours, spacing and radius only from `tokens.css`; both themes must pass
+  `npm run check:contrast`. Flat surfaces: no shadows or gradients.
 
 ## Running
 
@@ -56,6 +60,25 @@ The database lives in the platform data directory (see `splatno info`);
 Checks: `npm run check` (svelte-check), `npm run check:contrast`,
 `npm run build`, then `cargo clippy --workspace --all-targets --all-features`.
 
+## Payment reminders
+
+On start the app runs the scheduled work (recurring drafts, daily backup)
+and shows one system notification when invoices are overdue or due today
+or tomorrow (`src/notify.rs`, through `tauri-plugin-notification` from Rust
+only; the window gets no notification permission). The dashboard lists the
+soon-due invoices, and an overdue invoice shows a ready reminder e-mail
+(`reminder_text`) next to the normal e-mail text.
+
+## Obligations watchdog (Hlídač)
+
+The Hlídač screen shows core's estimate of income tax, social and health
+insurance for the current or previous year (`service::obligations`), the
+limits worth watching (decisive amount for a secondary activity, the 23 %
+tax band, VAT registration) and the deadlines of the next 120 days. Its
+inputs (main or secondary activity, health minimum, tax regime, advances)
+are in Settings, section "Odvody a daně". Deadlines in the next 7 days are
+highlighted and get a start-up notification next to the payment one.
+
 ## Security settings
 
 - CSP (`tauri.conf.json`): `default-src 'self'`, scripts and styles only from
@@ -70,5 +93,35 @@ Checks: `npm run check` (svelte-check), `npm run check:contrast`,
 
 ## Not done yet
 
-- English UI and the dark theme are v1 (the catalog type and token names are
-  ready for them).
+- English UI is v1 (the catalog type is ready for it).
+
+## Screenshots without a window
+
+`examples/record_fixtures.rs` records what the read-only commands return
+for a database; `scripts/screenshots.mjs` loads the Vite dev server in
+headless Chrome with Tauri's IPC answered from that file:
+
+```sh
+cargo run -p splatno-desktop --example demo_db -- /tmp/demo.db
+cargo run -p splatno-desktop --example record_fixtures -- /tmp/demo.db /tmp/fixtures.json
+npm run dev &                                  # Vite on 127.0.0.1:5173
+npm install --no-save playwright-core          # uses the installed Chrome
+node scripts/screenshots.mjs /tmp/fixtures.json /tmp/shots light   # or dark
+```
+
+The demo database seeds watchdog settings (secondary activity, no health
+minimum, student) and one small invoice paid last year, so the Hlídač
+screen shows a year below and a year above the decisive amount. For a
+main activity with the health minimum and saved advances in a given year,
+pass a date and `main` to `demo_db` and the same date to
+`record_fixtures` (`demo_db /tmp/demo-2027.db 2027-10-15 main`, then
+`record_fixtures /tmp/demo-2027.db /tmp/fixtures-2027.json 2027-10-15`). Writes
+(saving a draft, issuing) are not recorded, and the editor's live
+line totals stay empty.
+
+## App icon
+
+`src-tauri/icons/logo.svg` is the mark; `app-icon.svg` is the icon source
+(rendered to `source.png`, 1024 px). Regenerate the bundle icons with
+`npx tauri icon src-tauri/icons/source.png` and keep the files listed in
+`tauri.conf.json`.

@@ -1,3 +1,5 @@
+import type { TagIconName } from "./tagIcons";
+
 // TypeScript mirrors of the Rust types the commands return. Field names are
 // the serde names on the Rust side (snake_case). Keep in step with
 // crates/splatno-core/src/domain and src-tauri/src/commands.
@@ -18,6 +20,8 @@ export type Currency = "CZK" | "EUR";
 export type Language = "cs" | "en";
 export type Actor = "gui" | "mcp" | "cli";
 export type VatMode = "non_payer" | "payer" | "identified";
+/** Flat-rate expense category (výdajový paušál) in percent. */
+export type ExpenseRate = "80" | "60" | "40" | "30";
 export type InvoiceStatus = "draft" | "issued" | "partially_paid" | "paid" | "cancelled";
 export type InvoiceKind = "invoice" | "credit_note";
 export type PendingActionKind = "issue" | "send" | "cancel";
@@ -38,12 +42,25 @@ export interface ContactData {
   email: string | null;
   default_due_days: number | null;
   language: Language;
+  /** The customer counts the due days from delivery, not from issue. */
+  due_from_delivery: boolean;
+  /** Last month's invoice is sent by this day (1–28) of the month. */
+  send_by_day: number | null;
+  /** CZK per km for approved car travel. */
+  mileage_rate: Minor | null;
   ares_snapshot: unknown;
   ares_fetched_at: Timestamp | null;
 }
 
+/** The contact form: the mileage rate as typed ("4,50"). */
+export interface ContactForm extends ContactData {
+  mileage_rate_input: string;
+}
+
 export interface Contact extends ContactData {
   id: number;
+  /** Invoice design for this customer; null is the built-in look. */
+  design_id: number | null;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -128,6 +145,10 @@ export interface Invoice {
   issued_at: Timestamp | null;
   sent_at: Timestamp | null;
   paid_at: IsoDate | null;
+  due_from_delivery: boolean;
+  delivered_on: IsoDate | null;
+  /** Appended to the e-mail text, never printed. */
+  email_note: string;
   lines: InvoiceLine[];
 }
 
@@ -156,6 +177,7 @@ export interface InvoiceRow {
   total: Minor;
   currency: Currency;
   created_by: Actor;
+  tags: Tag[];
 }
 
 export interface InvoiceDetail {
@@ -163,7 +185,51 @@ export interface InvoiceDetail {
   contact: Contact | null;
   requests: PendingAction[];
   overdue: boolean;
+  /** When the payment is expected; may be later than the printed due date. */
+  payment_due: IsoDate | null;
   charges_vat: boolean;
+  tags: Tag[];
+}
+
+/** Mirrors `TagColor` in crates/splatno-core/src/domain/tag.rs. */
+export type TagColor =
+  | "gray"
+  | "red"
+  | "orange"
+  | "amber"
+  | "green"
+  | "teal"
+  | "blue"
+  | "violet"
+  | "pink";
+
+export const tagColors: TagColor[] = [
+  "gray",
+  "red",
+  "orange",
+  "amber",
+  "green",
+  "teal",
+  "blue",
+  "violet",
+  "pink",
+];
+
+/** The editable part of a tag; `icon` is a `TagIcon` (see lib/tagIcons.ts). */
+export interface TagData {
+  name: string;
+  icon: TagIconName;
+  color: TagColor;
+}
+
+export interface Tag extends TagData {
+  id: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TagUsage extends Tag {
+  invoice_count: number;
 }
 
 export interface LineForm {
@@ -183,7 +249,41 @@ export interface DraftForm {
   currency: Currency | null;
   language: Language | null;
   note: string;
+  due_from_delivery: boolean | null;
+  email_note: string;
   lines: LineForm[];
+}
+
+export interface TripForm {
+  date: IsoDate | null;
+  route: string;
+  purpose: string;
+  km: string;
+  approved_by: string;
+  notes: string;
+}
+
+export interface TripExpense {
+  line_description: string;
+  amount: Minor;
+  email_block: string;
+}
+
+export interface SavedAttachments {
+  folder: string;
+  files: string[];
+}
+
+export type SendState = "not_started" | "draft" | "not_sent";
+
+export interface SendDeadline {
+  contact_id: number;
+  contact_name: string;
+  year: number;
+  month: number;
+  deadline: IsoDate;
+  state: SendState;
+  late: boolean;
 }
 
 export interface EmailText {
@@ -200,6 +300,7 @@ export interface ListFilter {
   status: InvoiceStatus | null;
   contact_id: number | null;
   year: number | null;
+  tag_id: number | null;
   offset: number;
 }
 
@@ -213,6 +314,7 @@ export interface Profile {
   phone: string | null;
   default_due_days: number;
   number_pattern: string;
+  expense_rate: ExpenseRate;
 }
 
 export interface BankAccount {
@@ -277,6 +379,13 @@ export interface ClientIncome {
   invoice_count: number;
 }
 
+export interface PaymentAlerts {
+  today: IsoDate;
+  overdue: OverdueInvoice[];
+  due_soon: OverdueInvoice[];
+  send_deadlines: SendDeadline[];
+}
+
 export interface Dashboard {
   today: IsoDate;
   currency: Currency;
@@ -295,11 +404,13 @@ export interface Dashboard {
   flat_tax: {
     year: number;
     income: Minor;
+    expense_rate: ExpenseRate;
     band_limits: [Minor, Minor, Minor];
     lowest_band: 1 | 2 | 3 | null;
   };
   draft_count: number;
   pending_approvals: number;
+  send_deadlines: SendDeadline[];
 }
 
 export interface AppInfo {
@@ -316,7 +427,8 @@ export type IssueCode =
   | "out_of_range"
   | "not_allowed_for_vat_mode"
   | "date_order"
-  | "sequence_exhausted";
+  | "sequence_exhausted"
+  | "not_allowed_in_design";
 
 export interface Issue {
   code: IssueCode;
@@ -328,4 +440,203 @@ export interface Issue {
 export interface CommandError {
   code: string;
   issues: Issue[];
+}
+
+/** An AI app Splatno can add its MCP server to (splatno_mcp::assistants). */
+export type AiAssistantId = "claude_desktop" | "codex" | "antigravity";
+
+/** Whether an AI app starts Splatno's MCP server. */
+export type AiConnectionState = "not_installed" | "not_connected" | "connected" | "outdated";
+
+export interface AiAssistant {
+  id: AiAssistantId;
+  name: string;
+  state: AiConnectionState;
+  /** The settings files connecting writes. */
+  files: string[];
+}
+
+export interface AiSetup {
+  assistants: AiAssistant[];
+  server: { command: string; args: string[] };
+  json_config: string;
+  claude_code_command: string;
+}
+
+export type AiConnectChange = "added" | "updated" | "unchanged";
+
+// ---- Obligations watchdog (Hlídač) ------------------------------------------
+
+export type Activity = "main" | "secondary";
+export type TaxRegime = "standard" | "flat_tax";
+export type DeadlineKind =
+  | "social_advance"
+  | "health_advance"
+  | "tax_return"
+  | "tax_return_electronic"
+  | "social_overview"
+  | "health_overview"
+  | "income_tax_advance"
+  | "flat_tax_advance"
+  | "flat_tax_registration";
+
+export interface ObligationSettings {
+  activity: Activity;
+  health_minimum: boolean;
+  tax_regime: TaxRegime;
+  flat_tax_band: number;
+  student: boolean;
+  started_on: IsoDate | null;
+  reduced_start: boolean;
+  social_advance: Minor | null;
+  health_advance: Minor | null;
+  last_tax: Minor | null;
+}
+
+/** What the settings form sends: the money fields as typed text. */
+export interface ObligationSettingsForm {
+  activity: Activity;
+  health_minimum: boolean;
+  tax_regime: TaxRegime;
+  flat_tax_band: number;
+  student: boolean;
+  started_on: IsoDate | null;
+  reduced_start: boolean;
+  social_advance: string;
+  health_advance: string;
+  last_tax: string;
+}
+
+export interface IncomeTaxEstimate {
+  base_rounded: Minor;
+  tax_before_credits: Minor;
+  credits: Minor;
+  tax: Minor;
+  /** The basic taxpayer credit counted in `credits`. */
+  basic_credit: Minor;
+  /** The student credit counted in `credits`; 0 when not claimed or the year has none. */
+  student_credit: Minor;
+  /** The year has a student credit at all. */
+  student_credit_available: boolean;
+}
+
+export interface SocialEstimate {
+  base: Minor;
+  minimum_base: Minor;
+  minimum_applied: boolean;
+  maximum_applied: boolean;
+  decisive_amount: Minor | null;
+  below_decisive_amount: boolean;
+  insurance: Minor;
+  advances_paid: Minor;
+  advances_known: boolean;
+  balance: Minor;
+  next_advance: Minor;
+}
+
+export interface HealthEstimate {
+  base: Minor;
+  minimum_base: Minor;
+  minimum_applied: boolean;
+  insurance: Minor;
+  advances_paid: Minor;
+  advances_known: boolean;
+  balance: Minor;
+  next_advance: Minor;
+}
+
+export interface FlatTaxEstimate {
+  band: number;
+  monthly: Minor | null;
+  yearly: Minor | null;
+  income_limit: Minor;
+  within_limit: boolean;
+}
+
+export interface FlatTaxOption {
+  band: number;
+  income_limit: Minor;
+  monthly: Minor | null;
+  yearly: Minor | null;
+}
+
+export interface YearEstimate {
+  year: number;
+  tax_regime: TaxRegime;
+  activity: Activity;
+  active_months: number;
+  /** The next year (for the new advances) has no parameters of its own. */
+  next_params_estimated: boolean;
+  income: Minor;
+  expense_rate: ExpenseRate;
+  expenses: Minor;
+  expense_cap: Minor;
+  tax_base: Minor;
+  income_tax: IncomeTaxEstimate;
+  social: SocialEstimate;
+  health: HealthEstimate;
+  flat_tax: FlatTaxEstimate | null;
+  flat_tax_comparison: { options: FlatTaxOption[]; lowest_band: number | null } | null;
+  total: Minor;
+  /** Percent with one decimal, as a decimal string ("12.3"). */
+  set_aside_share: DecimalText;
+  trackers: {
+    higher_rate_threshold: Minor;
+    expense_cap_income: Minor;
+    decisive_amount: Minor;
+  };
+}
+
+export interface Deadline {
+  kind: DeadlineKind;
+  /** The day to act by, after shifting for weekends and holidays. */
+  date: IsoDate;
+  statutory_date: IsoDate;
+  period: { year: number; month: number | null };
+  amount: Minor | null;
+}
+
+export interface ObligationsReport {
+  today: IsoDate;
+  year: number;
+  settings: ObligationSettings;
+  expense_rate: ExpenseRate;
+  params_year: number;
+  params_estimated: boolean;
+  income: Minor;
+  estimate: YearEstimate;
+  deadlines: Deadline[];
+  /** The entries of `deadlines` due within `alert_days`, to highlight. */
+  due_soon: Deadline[];
+  /** False until obligation settings were saved; the figures use defaults. */
+  settings_saved: boolean;
+  /** How many days ahead `deadlines` reaches. */
+  horizon_days: number;
+  /** How many days ahead counts as soon (and is notified). */
+  alert_days: number;
+  vat: Dashboard["vat"];
+}
+
+export type DesignLayout = "classic" | "band" | "stripe" | "minimal";
+export type DesignFont = "sans" | "serif" | "mono";
+
+export interface DesignSummary {
+  id: number;
+  name: string;
+  layout: DesignLayout;
+  font: DesignFont;
+  /** `#RRGGBB` */
+  accent: string;
+  has_logo: boolean;
+  /** Printed texts per invoice language, shown in full before use. */
+  texts: Record<Language, { tagline: string; footer: string }>;
+  contacts: number;
+  issued_invoices: number;
+  created_at: Timestamp;
+}
+
+export interface ImportedDesign {
+  id: number;
+  /** false when the same design was already imported. */
+  created: boolean;
 }

@@ -6,9 +6,10 @@
   import { i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
   import { router } from "../lib/router.svelte";
-  import type { CommandError, Dashboard } from "../lib/types";
+  import type { CommandError, Dashboard, PaymentAlerts } from "../lib/types";
 
   let data = $state<Dashboard | null>(null);
+  let alerts = $state<PaymentAlerts | null>(null);
   let error = $state<CommandError | null>(null);
 
   $effect(() => {
@@ -20,6 +21,10 @@
         error = null;
       })
       .catch((e: CommandError) => (error = e));
+    api
+      .paymentAlerts()
+      .then((a) => (alerts = a))
+      .catch(() => (alerts = null));
   });
 
   const m = $derived(i18n.m.dashboard);
@@ -33,53 +38,90 @@
 
   {#if data}
     {@const c = data.currency}
-    <table class="figures">
-      <thead>
-        <tr>
-          <th></th>
-          <th class="num">{m.month}</th>
-          <th class="num">{m.year(data.vat.year)}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td>{m.invoiced}</td>
-          <td class="num">{money(data.month.invoiced, c)}</td>
-          <td class="num">{money(data.year.invoiced, c)}</td>
-        </tr>
-        <tr>
-          <td>{m.paid}</td>
-          <td class="num">{money(data.month.paid, c)}</td>
-          <td class="num">{money(data.year.paid, c)}</td>
-        </tr>
-        <tr>
-          <td>{m.unpaid}</td>
-          <td class="num" colspan="2">
-            {money(data.outstanding.unpaid, c)}
-            <span class="muted small">({i18n.m.common.count(data.outstanding.unpaid_count)})</span>
-          </td>
-        </tr>
-        <tr>
-          <td>{m.overdue}</td>
-          <td class="num" colspan="2" class:negative={data.outstanding.overdue_count > 0}>
-            {money(data.outstanding.overdue, c)}
-            <span class="small">({i18n.m.common.count(data.outstanding.overdue_count)})</span>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div class="stats">
+      <div class="stat">
+        <p class="stat-label">{m.invoiced}</p>
+        <p class="stat-value">{money(data.year.invoiced, c)}</p>
+        <p class="stat-sub">{m.month}: {money(data.month.invoiced, c)}</p>
+      </div>
+      <div class="stat">
+        <p class="stat-label">{m.paid}</p>
+        <p class="stat-value">{money(data.year.paid, c)}</p>
+        <p class="stat-sub">{m.month}: {money(data.month.paid, c)}</p>
+      </div>
+      <div class="stat">
+        <p class="stat-label">{m.unpaid}</p>
+        <p class="stat-value">{money(data.outstanding.unpaid, c)}</p>
+        <p class="stat-sub">{i18n.m.common.count(data.outstanding.unpaid_count)}</p>
+      </div>
+      <div class="stat" class:alert={data.outstanding.overdue_count > 0}>
+        <p class="stat-label">{m.overdue}</p>
+        <p class="stat-value">{money(data.outstanding.overdue, c)}</p>
+        <p class="stat-sub">{i18n.m.common.count(data.outstanding.overdue_count)}</p>
+      </div>
+    </div>
+    <p class="hint">{m.statsNote(data.vat.year)}</p>
     {#if data.year.other_currency_count > 0}
       <p class="hint">{m.otherCurrency(data.year.other_currency_count)}</p>
     {/if}
 
-    <div class="links">
-      <button class="link" onclick={() => router.go({ name: "approvals" })}>
-        {m.approvals}: {data.pending_approvals}
-      </button>
-      <button class="link" onclick={() => router.go({ name: "invoices" })}>
-        {m.drafts}: {data.draft_count}
-      </button>
-    </div>
+    {#if data.pending_approvals > 0 || data.draft_count > 0}
+      <div class="links">
+        {#if data.pending_approvals > 0}
+          <button onclick={() => router.go({ name: "approvals" })}>
+            {m.approvals}: {data.pending_approvals}
+          </button>
+        {/if}
+        {#if data.draft_count > 0}
+          <button onclick={() => router.go({ name: "invoices" })}>
+            {m.drafts}: {data.draft_count}
+          </button>
+        {/if}
+      </div>
+    {/if}
+
+    {#if data.send_deadlines.length > 0}
+      <section class="card">
+        <h2>{m.sendTitle}</h2>
+        <table>
+          <tbody>
+            {#each data.send_deadlines as row (row.contact_id)}
+              <tr
+                class="clickable"
+                onclick={() => router.go({ name: "invoices" })}
+              >
+                <td>{m.sendLine(row.contact_name, row.month, row.year)}</td>
+                <td class="muted">{m.sendState[row.state]}</td>
+                <td class="nowrap" class:negative={row.late} class:warning={!row.late}>
+                  {row.late ? m.sendLate(date(row.deadline)) : m.sendBy(date(row.deadline))}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        <p class="hint">{m.sendNote}</p>
+      </section>
+    {/if}
+
+    {#if alerts && alerts.due_soon.length > 0}
+      <section class="card">
+        <h2>{m.dueSoonTitle}</h2>
+        <table>
+          <tbody>
+            {#each alerts.due_soon as row (row.id)}
+              <tr class="clickable" onclick={() => router.go({ name: "invoice", id: row.id })}>
+                <td class="mono">{row.number}</td>
+                <td>{row.customer_name}</td>
+                <td class="warning nowrap">
+                  {row.due_date === alerts.today ? m.dueToday : m.dueTomorrow}
+                </td>
+                <td class="num">{money(row.total, row.currency)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </section>
+    {/if}
 
     <div class="columns">
       <section>
@@ -154,29 +196,63 @@
             ? m.bandExceeded
             : m.bandFits(data.flat_tax.lowest_band)}
         </p>
-        <p class="hint">{m.flatTaxNote}</p>
+        <p class="hint">{m.flatTaxNote(data.flat_tax.expense_rate)}</p>
       </section>
     </div>
   {/if}
 </div>
 
 <style>
-  .figures {
-    max-width: 640px;
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: var(--space-4);
+  }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: var(--space-4) var(--space-6);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .stat-label {
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    color: var(--text-muted);
+  }
+  .stat-value {
+    font-size: var(--size-figure);
+    font-weight: var(--weight-bold);
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+  .stat-sub {
+    font-size: var(--size-caption);
+    color: var(--text-muted);
+  }
+  .stat.alert {
+    border-color: var(--negative);
+  }
+  .stat.alert .stat-value,
+  .stat.alert .stat-sub {
+    color: var(--negative);
   }
   .figure {
-    font-size: var(--size-title);
+    font-size: var(--size-figure);
     font-weight: var(--weight-bold);
+    letter-spacing: -0.02em;
   }
   .columns {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-    gap: var(--space-8);
+    gap: var(--space-4);
     align-items: start;
   }
   .links {
     display: flex;
-    gap: var(--space-6);
+    gap: var(--space-3);
   }
   .negative {
     color: var(--negative);

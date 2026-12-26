@@ -6,6 +6,7 @@ Newest first. Format: `- YYYY-MM-DD: <rule> (why: <one line>)`.
 The entries from before 2026-11-07 were reconstructed from review-fix
 commits in the git history.
 
+- 2026-12-13: Take the next contiguous migration number even when an open PR holds the same one, and say in both PRs that the second to merge renumbers (why: `versions_are_contiguous_and_match_file_names` fails on a gap, so skipping a number for another branch breaks the build).
 - 2026-11-07: Show the check output before claiming a task is done (why: agents tend to declare success early).
 - 2026-11-03: Keep CI test builds at `line-tables-only` debug info (why: Typst + Tauri test binaries with full debug info ran the Linux runner out of disk, 0eb369a).
 - 2026-11-02: Keep `opt-level = 2` for dependencies in the dev profile (why: unoptimised Typst held the issue transaction's write lock ~10x longer and the concurrency test starved the second writer, de159af).

@@ -4,6 +4,7 @@
 
 pub mod email;
 pub mod format;
+pub mod isdoc;
 pub mod pdf;
 pub mod qr;
 pub mod spayd;

@@ -12,6 +12,12 @@
 //! v1 (Typst docs, "PDF standards",
 //! <https://typst.app/docs/reference/pdf/#pdf-standards>).
 //!
+//! The look comes from a [`Design`]: layout, font, colours, logo and two
+//! optional texts, passed the same way as `sys.inputs.design` (JSON) and
+//! `sys.inputs.logo` (bytes). A design only chooses how fields look; which
+//! fields are printed stays decided here and in the template, so every
+//! design prints everything the law requires.
+//!
 //! The PDF is deterministic: the same invoice gives the same bytes, because
 //! the document id is derived from the invoice id and the PDF timestamp is
 //! the issue time.
@@ -19,7 +25,7 @@
 mod view;
 mod world;
 
-pub use view::{InvoiceView, LineView, PartyView, PaymentView, VatRowView};
+pub use view::{DesignView, InvoiceView, LineView, PartyView, PaymentView, VatRowView};
 pub(crate) use view::{currency_has_qr, payee_iban, payment_message};
 
 use chrono::{DateTime, Datelike, Timelike, Utc};
@@ -29,6 +35,7 @@ use typst::utils::Scalar;
 use typst_layout::PagedDocument;
 use typst_pdf::{PdfOptions, PdfStandard, PdfStandards, Timestamp};
 
+use crate::domain::design::Design;
 use crate::domain::invoice::Invoice;
 use crate::error::{Error, Result};
 use crate::money::Amount;
@@ -44,12 +51,12 @@ pub enum RenderKind {
     Preview,
 }
 
-/// Renders an invoice to PDF/A bytes.
+/// Renders an invoice to PDF/A bytes in `design`.
 ///
 /// The invoice must have its supplier and customer snapshots; for a draft,
 /// the preview service fills them from the current profile and contact.
-pub fn render(invoice: &Invoice, kind: RenderKind) -> Result<Vec<u8>> {
-    let document = compile(invoice, kind)?;
+pub fn render(invoice: &Invoice, design: &Design, kind: RenderKind) -> Result<Vec<u8>> {
+    let document = compile(invoice, design, kind)?;
     let options = PdfOptions {
         ident: Smart::Custom(invoice.id.to_string()),
         creator: Smart::Custom(Some(format!("Splatno {}", env!("CARGO_PKG_VERSION")))),
@@ -64,8 +71,13 @@ pub fn render(invoice: &Invoice, kind: RenderKind) -> Result<Vec<u8>> {
 /// Renders an invoice to one PNG per page, `pixel_per_pt` pixels per
 /// typographic point (2.0 gives about 144 dpi). For previews in web views
 /// that cannot show a PDF inline (WebKitGTK on Linux).
-pub fn render_png(invoice: &Invoice, kind: RenderKind, pixel_per_pt: f64) -> Result<Vec<Vec<u8>>> {
-    let document = compile(invoice, kind)?;
+pub fn render_png(
+    invoice: &Invoice,
+    design: &Design,
+    kind: RenderKind,
+    pixel_per_pt: f64,
+) -> Result<Vec<Vec<u8>>> {
+    let document = compile(invoice, design, kind)?;
     let options = typst_render::RenderOptions {
         pixel_per_pt: Scalar::new(pixel_per_pt.clamp(0.25, 8.0)),
         render_bleed: false,
@@ -82,7 +94,7 @@ pub fn render_png(invoice: &Invoice, kind: RenderKind, pixel_per_pt: f64) -> Res
 }
 
 /// Lays out the template with the invoice data.
-fn compile(invoice: &Invoice, kind: RenderKind) -> Result<PagedDocument> {
+fn compile(invoice: &Invoice, design: &Design, kind: RenderKind) -> Result<PagedDocument> {
     let preview = kind == RenderKind::Preview;
     let view = InvoiceView::new(invoice, preview)
         .ok_or_else(|| render_error("invoice has no snapshots or its totals overflow"))?;
@@ -101,7 +113,9 @@ fn compile(invoice: &Invoice, kind: RenderKind) -> Result<PagedDocument> {
         .transpose()
         .map_err(|err| render_error(&format!("QR code: {err}")))?;
 
-    let world = world::InvoiceWorld::new(data, qr_svg);
+    let design_json = serde_json::to_string(&DesignView::new(design, invoice.language))?;
+    let logo = design.logo.as_ref().map(|logo| logo.bytes.clone());
+    let world = world::InvoiceWorld::new(data, design_json, logo, qr_svg);
     typst::compile(&world)
         .output
         .map_err(|errors| render_error(&join_diagnostics(&errors)))

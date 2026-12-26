@@ -23,15 +23,18 @@
 pub mod audit;
 pub mod backup_settings;
 pub mod contacts;
+pub mod designs;
 pub mod documents;
 pub mod invoices;
 pub mod migrations;
 pub mod numbering;
+pub mod obligation_settings;
 pub mod overview;
 pub mod pending;
 pub mod profile;
 pub mod recurring;
 mod sql;
+pub mod tags;
 
 /// Current UTC time; the single clock for stored timestamps.
 pub(crate) use sql::now as sql_now;

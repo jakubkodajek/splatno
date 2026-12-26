@@ -6,14 +6,16 @@ use super::sql;
 use crate::domain::address::Address;
 use crate::domain::contact::{Contact, ContactData};
 use crate::error::Result;
+use crate::money::Amount;
 
 pub fn insert(conn: &Connection, data: &ContactData) -> Result<i64> {
     let now = sql::now();
     conn.execute(
         "INSERT INTO contacts (name, ico, dic, street, city, postal_code, country, email,
                                default_due_days, language, ares_snapshot, ares_fetched_at,
-                               created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+                               created_at, updated_at, due_from_delivery, send_by_day,
+                               mileage_rate_minor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16)",
         params![
             data.name,
             data.ico,
@@ -28,6 +30,9 @@ pub fn insert(conn: &Connection, data: &ContactData) -> Result<i64> {
             data.ares_snapshot.as_ref().map(sql::to_json).transpose()?,
             data.ares_fetched_at,
             now,
+            data.due_from_delivery,
+            data.send_by_day,
+            data.mileage_rate.map(|r| r.minor()),
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -39,7 +44,9 @@ pub fn update(conn: &Connection, id: i64, data: &ContactData) -> Result<bool> {
         "UPDATE contacts SET name = ?2, ico = ?3, dic = ?4, street = ?5, city = ?6,
                              postal_code = ?7, country = ?8, email = ?9,
                              default_due_days = ?10, language = ?11, ares_snapshot = ?12,
-                             ares_fetched_at = ?13, updated_at = ?14
+                             ares_fetched_at = ?13, updated_at = ?14,
+                             due_from_delivery = ?15, send_by_day = ?16,
+                             mileage_rate_minor = ?17
          WHERE id = ?1",
         params![
             id,
@@ -56,6 +63,9 @@ pub fn update(conn: &Connection, id: i64, data: &ContactData) -> Result<bool> {
             data.ares_snapshot.as_ref().map(sql::to_json).transpose()?,
             data.ares_fetched_at,
             sql::now(),
+            data.due_from_delivery,
+            data.send_by_day,
+            data.mileage_rate.map(|r| r.minor()),
         ],
     )?;
     Ok(changed == 1)
@@ -114,9 +124,15 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Contact> {
             email: row.get("email")?,
             default_due_days: row.get("default_due_days")?,
             language: sql::parse(row, "language")?,
+            due_from_delivery: row.get("due_from_delivery")?,
+            send_by_day: row.get("send_by_day")?,
+            mileage_rate: row
+                .get::<_, Option<i64>>("mileage_rate_minor")?
+                .map(Amount::from_minor),
             ares_snapshot: sql::json_opt(row, "ares_snapshot")?,
             ares_fetched_at: row.get("ares_fetched_at")?,
         },
+        design_id: row.get("design_id")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })

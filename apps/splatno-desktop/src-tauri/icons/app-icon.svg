@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- App icon source for `npm run tauri icon`: the logo mark on a
+       macOS-style 824 px tile with 100 px of transparent margin. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#1E2433"/>
+  <g transform="translate(100 100) scale(25.75)" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 6.5h12v19l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5z"/>
+    <path d="M13.5 11.5h5M13.5 15h5"/>
+    <path d="M15.5 20h3" stroke-width="2.5"/>
+  </g>
+</svg>

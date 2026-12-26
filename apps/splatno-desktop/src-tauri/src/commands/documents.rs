@@ -75,10 +75,73 @@ pub fn open_invoice_pdf(app: AppHandle, state: State<'_, AppState>, id: Uuid) ->
         })
 }
 
+/// Where [`save_attachments`] wrote the files.
+#[derive(Debug, serde::Serialize)]
+pub struct SavedAttachments {
+    pub folder: String,
+    pub files: Vec<String>,
+}
+
+/// Saves the issued invoice's PDF and its ISDOC file into the user's
+/// Downloads folder (the app cache folder if there is none) and shows them
+/// in the file manager, ready to attach to the e-mail. The names come from
+/// the invoice number; no path comes from the window. An older copy with the
+/// same name is replaced.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn save_attachments(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: Uuid,
+) -> CommandResult<SavedAttachments> {
+    let (pdf, isdoc, number, language) = state.with_db(|db| {
+        let detail = queries::invoice_detail(db, id, super::today())?;
+        let number = detail
+            .invoice
+            .number
+            .ok_or_else(|| CommandError::code("invoice_not_issued"))?;
+        Ok((
+            documents::issued_pdf(db, id)?,
+            documents::isdoc(db, id)?,
+            number,
+            detail.invoice.language,
+        ))
+    })?;
+
+    let dir = match app.path().download_dir() {
+        Ok(dir) if dir.is_dir() => dir,
+        _ => app
+            .path()
+            .app_cache_dir()
+            .map_err(|_| CommandError::code("no_data_dir"))?
+            .join(OPEN_DIR),
+    };
+    fs::create_dir_all(&dir).map_err(io_error)?;
+    let pdf_name = documents::pdf_file_name(&number, language);
+    let isdoc_name = documents::isdoc_file_name(&number, language);
+    let pdf_path = dir.join(&pdf_name);
+    write_private(&pdf_path, &pdf).map_err(io_error)?;
+    write_private(&dir.join(&isdoc_name), isdoc.as_bytes()).map_err(io_error)?;
+
+    if let Err(error) = app.opener().reveal_item_in_dir(&pdf_path) {
+        // The files are saved; not being able to show them is not an error.
+        eprintln!("splatno: cannot show {}: {error}", pdf_path.display());
+    }
+    Ok(SavedAttachments {
+        folder: dir.to_string_lossy().into_owned(),
+        files: vec![pdf_name, isdoc_name],
+    })
+}
+
 /// Subject and body of the e-mail for an issued invoice, for copying.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn email_text(state: State<'_, AppState>, id: Uuid) -> CommandResult<EmailText> {
     state.with_db(|db| Ok(documents::email_text(db, id)?))
+}
+
+/// Payment reminder text for an overdue invoice.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn reminder_text(state: State<'_, AppState>, id: Uuid) -> CommandResult<EmailText> {
+    state.with_db(|db| Ok(documents::reminder_text(db, id, super::today())?))
 }
 
 /// Replaces `path` with `bytes`, readable by the current user only on Unix.

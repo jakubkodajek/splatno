@@ -4,13 +4,22 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiAssistantId,
+  AiConnectChange,
+  AiSetup,
   AppInfo,
   ApprovalItem,
   CommandError,
   Contact,
   ContactData,
+  ContactForm,
   Dashboard,
+  DesignSummary,
+  ImportedDesign,
+  Language,
   EmailText,
+  PaymentAlerts,
+  Deadline,
   DraftForm,
   Invoice,
   InvoiceDetail,
@@ -19,9 +28,18 @@ import type {
   LineForm,
   ListFilter,
   NewBankAccount,
+  ObligationSettings,
+  ObligationSettingsForm,
+  ObligationsReport,
   PendingAction,
   Profile,
+  SavedAttachments,
+  TripExpense,
+  TripForm,
   Settings,
+  Tag,
+  TagData,
+  TagUsage,
   TotalsPreview,
   Uuid,
   VatModeChange,
@@ -62,15 +80,31 @@ export const api = {
   deleteDraft: (id: Uuid) => call<void>("delete_draft", { id }),
   issueInvoice: (id: Uuid) => call<Invoice>("issue_invoice", { id }),
   markPaid: (id: Uuid, paidOn: IsoDate) => call<Invoice>("mark_paid", { id, paid_on: paidOn }),
+  markDelivered: (id: Uuid, deliveredOn: IsoDate) =>
+    call<Invoice>("mark_delivered", { id, delivered_on: deliveredOn }),
+  tripExpense: (contactId: number, trip: TripForm, language: Language) =>
+    call<TripExpense>("trip_expense", { contact_id: contactId, trip, language }),
+  saveAttachments: (id: Uuid) => call<SavedAttachments>("save_attachments", { id }),
   renderPreview: (id: Uuid) => call<string[]>("render_preview", { id }),
   openInvoicePdf: (id: Uuid) => call<void>("open_invoice_pdf", { id }),
   emailText: (id: Uuid) => call<EmailText>("email_text", { id }),
+  reminderText: (id: Uuid) => call<EmailText>("reminder_text", { id }),
+  paymentAlerts: () => call<PaymentAlerts>("payment_alerts"),
 
   listContacts: (query: string) => call<Contact[]>("list_contacts", { query }),
   getContact: (id: number) => call<Contact>("get_contact", { id }),
-  createContact: (data: ContactData) => call<Contact>("create_contact", { data }),
-  updateContact: (id: number, data: ContactData) => call<Contact>("update_contact", { id, data }),
+  createContact: (data: ContactForm) => call<Contact>("create_contact", { data }),
+  updateContact: (id: number, data: ContactForm) => call<Contact>("update_contact", { id, data }),
   lookupAres: (ico: string) => call<ContactData>("lookup_ares", { ico }),
+  setContactDesign: (contactId: number, designId: number | null) =>
+    call<void>("set_contact_design", { contact_id: contactId, design_id: designId }),
+
+  listDesigns: () => call<DesignSummary[]>("list_designs"),
+  importDesign: (content: string) => call<ImportedDesign>("import_design", { content }),
+  deleteDesign: (id: number) => call<void>("delete_design", { id }),
+  designFile: (id: number | null) => call<string>("design_file", { id }),
+  previewDesign: (id: number | null, language: Language) =>
+    call<string[]>("preview_design", { id, language }),
 
   listApprovals: () => call<ApprovalItem[]>("list_approvals"),
   approve: (id: Uuid) => call<PendingAction>("approve_request", { id }),
@@ -80,4 +114,22 @@ export const api = {
   saveProfile: (profile: Profile) => call<Profile>("save_profile", { profile }),
   addBankAccount: (account: NewBankAccount) => call<number>("add_bank_account", { account }),
   setVatMode: (change: VatModeChange) => call<void>("set_vat_mode", { change }),
+
+  listTags: () => call<TagUsage[]>("list_tags"),
+  createTag: (data: TagData) => call<Tag>("create_tag", { data }),
+  updateTag: (id: number, data: TagData) => call<Tag>("update_tag", { id, data }),
+  deleteTag: (id: number) => call<void>("delete_tag", { id }),
+  setInvoiceTags: (id: Uuid, tagIds: number[]) =>
+    call<Tag[]>("set_invoice_tags", { id, tag_ids: tagIds }),
+  aiSetup: () => call<AiSetup>("ai_setup"),
+  connectAiAssistant: (id: AiAssistantId) =>
+    call<AiConnectChange>("connect_ai_assistant", { id }),
+  obligationSettings: () => call<ObligationSettings>("obligation_settings"),
+  saveObligationSettings: (form: ObligationSettingsForm) =>
+    call<ObligationSettings>("save_obligation_settings", { form }),
+
+  /** The watchdog report; `null` means the current year. */
+  obligations: (year: number | null) => call<ObligationsReport>("obligations", { year }),
+  /** Deadlines in the next few days, the ones the screen highlights. */
+  obligationAlerts: () => call<Deadline[]>("obligation_alerts"),
 };

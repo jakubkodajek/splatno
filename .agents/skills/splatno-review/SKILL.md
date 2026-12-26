@@ -41,8 +41,10 @@ before reporting it, and say when something is a guess.
 - **Tests.** The change has unit and integration tests, including the
   refused paths (wrong actor, locked invoice, bad input). Tests use the
   demo data from `tests/common/mod.rs`.
-- **Scope.** Nothing for bank sync or MCP tools (deferred by Jakub on
-  2026-11-02) unless he asked for it.
+- **Scope.** Nothing for bank sync (deferred by Jakub on 2026-11-02)
+  unless he asked for it. A new MCP tool calls one `service` function with
+  `Actor::Mcp`, never a GUI-only action, and has a test in
+  `crates/splatno-cli/tests/mcp.rs`.
 
 ## Security
 

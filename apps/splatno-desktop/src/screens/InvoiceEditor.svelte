@@ -3,6 +3,7 @@
   // open read-only. Totals come from core (preview_totals) as the user types.
   import ErrorBox from "../components/ErrorBox.svelte";
   import StatusLabel from "../components/StatusLabel.svelte";
+  import TagPicker from "../components/TagPicker.svelte";
   import { blankLine } from "../lib/actions";
   import { api } from "../lib/api";
   import { date, decimalToInput, localToday, minorToInput, money, timestamp } from "../lib/format";
@@ -16,13 +17,17 @@
     EmailText,
     InvoiceDetail,
     Issue,
+    Tag,
     TotalsPreview,
+    TripForm,
     Uuid,
   } from "../lib/types";
 
   let { id }: { id: Uuid } = $props();
 
   const PREVIEW_DELAY_MS = 250;
+  /** Mirrors MAX_TAGS_PER_INVOICE in crates/splatno-core/src/domain/tag.rs. */
+  const MAX_TAGS = 3;
 
   let detail = $state<InvoiceDetail | null>(null);
   let form = $state<DraftForm | null>(null);
@@ -37,11 +42,20 @@
   let pages = $state<string[]>([]);
   let previewError = $state<CommandError | null>(null);
   let email = $state<EmailText | null>(null);
+  let allTags = $state<Tag[]>([]);
+  let tagError = $state<CommandError | null>(null);
+  let savingTags = $state(false);
+  let reminder = $state<EmailText | null>(null);
+  let deliveredOn = $state(localToday());
+  let notice = $state<string | null>(null);
+  let trip = $state<TripForm | null>(null);
+  let tripError = $state<CommandError | null>(null);
 
   const m = $derived(i18n.m.editor);
   const invoice = $derived(detail?.invoice ?? null);
   const isDraft = $derived(invoice?.status === "draft");
   const currency = $derived(form?.currency ?? invoice?.currency ?? "CZK");
+  const formContact = $derived(contacts.find((c) => c.id === form?.contact_id) ?? null);
 
   function formFrom(d: InvoiceDetail): DraftForm {
     const inv = d.invoice;
@@ -53,6 +67,8 @@
       currency: inv.currency,
       language: inv.language,
       note: inv.note,
+      due_from_delivery: inv.due_from_delivery,
+      email_note: inv.email_note,
       lines: inv.lines.map((l) => ({
         description: l.description,
         quantity: decimalToInput(l.quantity),
@@ -67,6 +83,7 @@
     try {
       detail = await api.getInvoice(id);
       form = formFrom(detail);
+      deliveredOn = detail.invoice.delivered_on ?? localToday();
       dirty = false;
       error = null;
       loadPreview();
@@ -78,7 +95,28 @@
   $effect(() => {
     load();
     api.listContacts("").then((c) => (contacts = c)).catch(() => {});
+    api
+      .listTags()
+      .then((t) => (allTags = t))
+      .catch((e: CommandError) => (tagError = e));
   });
+
+  // Tags are not printed: they save at once, on drafts and issued invoices,
+  // and leave the draft form (and its unsaved changes) alone.
+  async function setTags(ids: number[]): Promise<void> {
+    if (!detail || savingTags) return;
+    // One save at a time: a second click builds on the saved selection.
+    savingTags = true;
+    try {
+      detail.tags = await api.setInvoiceTags(id, ids);
+      tagError = null;
+      refresh.bump();
+    } catch (e) {
+      tagError = e as CommandError;
+    } finally {
+      savingTags = false;
+    }
+  }
 
   // Recompute totals in core shortly after the lines change.
   $effect(() => {
@@ -116,6 +154,7 @@
         email = null;
         previewError = e as CommandError;
       }
+      reminder = detail.overdue ? await api.reminderText(id).catch(() => null) : null;
     }
   }
 
@@ -189,6 +228,60 @@
 
   const onOpenPdf = () => run(() => api.openInvoicePdf(id));
 
+  const onMarkDelivered = () =>
+    run(async () => {
+      await api.markDelivered(id, deliveredOn);
+      refresh.bump();
+      await load();
+    });
+
+  const onSaveAttachments = () =>
+    run(async () => {
+      const saved = await api.saveAttachments(id);
+      notice = m.attachmentsSaved(saved.folder);
+    });
+
+  /** A cash-expenses line (hotové výdaje) to fill in by hand. */
+  function addCashExpenses(): void {
+    if (!form) return;
+    const lang = form.language ?? "cs";
+    form.lines.push({ ...blankLine(), description: m.cashExpensesLabel[lang] ?? "", unit: "" });
+    touch();
+  }
+
+  function openTrip(): void {
+    trip = { date: localToday(), route: "", purpose: "", km: "", approved_by: "", notes: "" };
+    tripError = null;
+  }
+
+  /** Core prices the trip at the contact's rate; the editor adds the line
+   *  and the report paragraph, which are saved with the draft. */
+  async function addTrip(): Promise<void> {
+    if (!form || !trip || form.contact_id === null) return;
+    try {
+      const expense = await api.tripExpense(
+        form.contact_id,
+        $state.snapshot(trip),
+        form.language ?? "cs",
+      );
+      form.lines.push({
+        ...blankLine(),
+        description: expense.line_description,
+        quantity: "1",
+        unit: "",
+        unit_price: minorToInput(expense.amount),
+      });
+      form.email_note = form.email_note.trim()
+        ? `${form.email_note.trim()}\n\n${expense.email_block}`
+        : expense.email_block;
+      trip = null;
+      tripError = null;
+      touch();
+    } catch (e) {
+      tripError = e as CommandError;
+    }
+  }
+
   function pickContact(value: string): void {
     if (!form) return;
     const contactId = value === "" ? null : Number(value);
@@ -196,6 +289,8 @@
     // The contact's invoice language is the default for its invoices.
     const contact = contacts.find((c) => c.id === contactId);
     if (contact) form.language = contact.language;
+    // So is its rule for counting the due days from delivery.
+    form.due_from_delivery = contact?.due_from_delivery ?? false;
     touch();
   }
 
@@ -234,6 +329,31 @@
     {/if}
 
     <ErrorBox {error} title={error?.code === "validation_failed" ? m.issueBlocked : undefined} />
+
+    {#if detail}
+      <div class="tags-row">
+        <span class="tags-label">{i18n.m.tags.label}</span>
+        {#if allTags.length > 0}
+          <TagPicker
+            tags={allTags}
+            selected={detail.tags.map((t) => t.id)}
+            label={i18n.m.tags.label}
+            disabled={savingTags}
+            max={MAX_TAGS}
+            onchange={setTags}
+          />
+          {#if detail.tags.length >= MAX_TAGS}
+            <span class="hint">{i18n.m.tags.limit(MAX_TAGS)}</span>
+          {/if}
+        {:else}
+          <span class="muted">{i18n.m.tags.noneYet}</span>
+        {/if}
+        <button class="link" onclick={() => router.go({ name: "settings" })}>
+          {i18n.m.tags.manage}
+        </button>
+      </div>
+      <ErrorBox error={tagError} />
+    {/if}
 
     {#if invoice && form && isDraft}
       <div class="form-grid">
@@ -289,6 +409,20 @@
             <option value="en">{i18n.m.language.en}</option>
           </select>
         </label>
+        <div class="field wide">
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={form.due_from_delivery ?? false}
+              onchange={(e) => {
+                if (form) form.due_from_delivery = e.currentTarget.checked;
+                touch();
+              }}
+            />
+            {m.dueFromDelivery}
+          </label>
+          <span class="hint">{m.dueFromDeliveryHint}</span>
+        </div>
       </div>
 
       <section>
@@ -366,14 +500,63 @@
             {/each}
           </tbody>
         </table>
-        <div>
+        <div class="line-actions">
           <button
             onclick={() => {
               form?.lines.push(blankLine());
               touch();
             }}>{m.addLine}</button
           >
+          <button onclick={addCashExpenses}>{m.addCashExpenses}</button>
+          <button onclick={openTrip} disabled={trip !== null}>{m.tripOpen}</button>
         </div>
+        {#if trip}
+          <div class="trip" role="group" aria-label={m.tripTitle}>
+            <h3>{m.tripTitle}</h3>
+            {#if form.contact_id === null}
+              <p class="warning">{m.tripNeedsContact}</p>
+            {:else if formContact && formContact.mileage_rate === null}
+              <p class="warning">{m.tripNoRate}</p>
+            {:else if formContact?.mileage_rate}
+              <p class="hint">{m.tripHint(money(formContact.mileage_rate, "CZK"))}</p>
+            {/if}
+            <ErrorBox error={tripError} />
+            <div class="form-grid">
+              <label class="field">
+                {m.tripDate}
+                <input type="date" bind:value={trip.date} />
+              </label>
+              <label class="field">
+                {m.tripKm}
+                <input class="number" inputmode="decimal" bind:value={trip.km} />
+              </label>
+              <label class="field wide">
+                {m.tripRoute}
+                <input bind:value={trip.route} />
+              </label>
+              <label class="field wide">
+                {m.tripPurpose}
+                <input bind:value={trip.purpose} />
+              </label>
+              <label class="field">
+                {m.tripApprovedBy}
+                <input bind:value={trip.approved_by} />
+              </label>
+              <label class="field">
+                {m.tripNotes}
+                <input bind:value={trip.notes} />
+              </label>
+            </div>
+            <div class="line-actions">
+              <button
+                class="primary"
+                disabled={form.contact_id === null || formContact?.mileage_rate === null}
+                onclick={addTrip}>{m.tripAdd}</button
+              >
+              <button onclick={() => (trip = null)}>{i18n.m.common.cancel}</button>
+            </div>
+          </div>
+        {/if}
         {#if lineIssues.length > 0}
           <ul class="error-text small">
             {#each lineIssues as issue, i (i)}<li>{issueMessage(issue)}</li>{/each}
@@ -384,6 +567,11 @@
       <label class="field">
         {m.note}
         <textarea rows="3" bind:value={form.note} oninput={touch}></textarea>
+      </label>
+      <label class="field">
+        {m.emailNote}
+        <textarea rows="4" bind:value={form.email_note} oninput={touch}></textarea>
+        <span class="hint">{m.emailNoteHint}</span>
       </label>
     {:else if invoice}
       <!-- Issued: everything as printed, read-only. -->
@@ -396,6 +584,14 @@
         <dd>{date(invoice.taxable_supply_date)}</dd>
         <dt>{i18n.m.invoices.dueDate}</dt>
         <dd>{date(invoice.due_date)}</dd>
+        {#if invoice.delivered_on}
+          <dt>{m.deliveredOn}</dt>
+          <dd>{date(invoice.delivered_on)}</dd>
+        {/if}
+        {#if detail?.payment_due && detail.payment_due !== invoice.due_date}
+          <dt>{m.paymentDue}</dt>
+          <dd>{date(detail.payment_due)} ({m.paymentDueNote(invoice.due_days)})</dd>
+        {/if}
         <dt>{m.variableSymbol}</dt>
         <dd class="mono">{invoice.variable_symbol ?? i18n.m.common.none}</dd>
         <dt>{m.issuedAt}</dt>
@@ -430,6 +626,12 @@
         </tbody>
       </table>
       {#if invoice.note}<p>{invoice.note}</p>{/if}
+      {#if invoice.email_note}
+        <div>
+          <h3>{m.emailNote}</h3>
+          <p class="pre">{invoice.email_note}</p>
+        </div>
+      {/if}
     {/if}
 
     {#if invoice}
@@ -449,6 +651,7 @@
         </table>
       {/if}
 
+      {#if notice}<p class="muted" role="status">{notice}</p>{/if}
       <div class="actions">
         {#if isDraft}
           {#if confirming === "issue"}
@@ -473,7 +676,22 @@
           {/if}
         {:else}
           <button onclick={onOpenPdf} disabled={busy}>{m.openPdf}</button>
+          <button onclick={onSaveAttachments} disabled={busy}>{m.saveAttachments}</button>
           <button onclick={onDuplicate} disabled={busy}>{m.duplicate}</button>
+          {#if invoice.status !== "cancelled"}
+            <label class="field">
+              {m.deliveredOn}
+              <input
+                type="date"
+                bind:value={deliveredOn}
+                max={localToday()}
+                title={m.deliveredHint}
+              />
+            </label>
+            <button disabled={busy || !deliveredOn} onclick={onMarkDelivered}>
+              {m.markDelivered}
+            </button>
+          {/if}
           {#if invoice.status === "issued" || invoice.status === "partially_paid"}
             <span class="spacer"></span>
             <label class="field">
@@ -497,6 +715,25 @@
         <img src={page} alt="{m.preview} {i + 1}" />
       {/each}
     {:else if email}
+      {#if reminder}
+        <section>
+          <h2>{m.reminderText}</h2>
+          <label class="field">
+            {m.emailSubject}
+            <input readonly value={reminder.subject} onfocus={(e) => e.currentTarget.select()} />
+          </label>
+          <label class="field">
+            {m.emailBody}
+            <textarea
+              readonly
+              rows="12"
+              value={reminder.body}
+              onfocus={(e) => e.currentTarget.select()}
+            ></textarea>
+          </label>
+          <p class="hint">{m.reminderHint}</p>
+        </section>
+      {/if}
       <section>
         <h2>{m.emailText}</h2>
         <label class="field">
@@ -519,13 +756,24 @@
 </div>
 
 <style>
+  .tags-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+  }
+  .tags-label {
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    color: var(--text-muted);
+  }
   .editor {
     display: grid;
     grid-template-columns: minmax(600px, 3fr) minmax(320px, 2fr);
     min-height: 100%;
   }
   .form-side {
-    padding: var(--space-6) var(--space-8);
+    padding: var(--space-8) var(--space-10);
     display: flex;
     flex-direction: column;
     gap: var(--space-6);
@@ -533,7 +781,7 @@
   }
   .preview {
     border-left: 1px solid var(--border);
-    background: var(--bg);
+    background: var(--sidebar);
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
@@ -544,10 +792,19 @@
     width: 100%;
     height: auto;
     border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: var(--radius);
+    background: var(--paper);
   }
-  .lines td {
-    padding: 0 var(--space-1);
+  .lines td,
+  .lines th {
+    padding: var(--space-1);
+  }
+  .lines input {
+    padding: 0 var(--space-2);
+  }
+  .lines td:first-child,
+  .lines th:first-child {
+    padding-left: var(--space-3);
   }
   .lines input {
     width: 100%;
@@ -590,6 +847,25 @@
   }
   .warning {
     color: var(--warning);
+  }
+  .line-actions {
+    display: flex;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+  .trip {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .trip h3 {
+    margin: 0;
+  }
+  .pre {
+    white-space: pre-wrap;
   }
   .facts {
     display: grid;

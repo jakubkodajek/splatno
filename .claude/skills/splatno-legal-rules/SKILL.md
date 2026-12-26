@@ -38,7 +38,11 @@ Three modes, not flags:
 - Customer name and address, description and quantity of the supply,
   issue date, invoice number, due date: required by Splatno in every mode
   (recommended for non-payers, mandatory for payers under § 29).
-- Taxable supply date (DUZP) is stored always and printed in payer mode.
+- Taxable supply date (DUZP) is stored always (VAT turnover is counted by
+  it) but printed only on invoices with the § 29 field set: payer mode, or
+  an identified person invoicing abroad. A non-payer's invoice shows nothing
+  that reads as VAT (Fakturoid, "Jak správně určit DUZP",
+  <https://www.fakturoid.cz/almanach/zacatky-podnikani/duzp>).
 
 The legal-fields table lives in `domain/validation.rs` (`check_issue`),
 one block per row, each with its source in a comment. Each row has one
@@ -54,6 +58,26 @@ unit test.
 - Default due date: 30 days applies only between businesses and runs from
   delivery of the invoice (§ 1963 of the civil code); otherwise payment is
   due on demand (§ 1958). Splatno always prints an explicit due date.
+
+## Flat-tax bands (dashboard tracker)
+
+The income limits of the three flat-tax bands (§ 2a of the income tax act
+586/1992 Sb.) depend on the expense category (výdajový paušál) of at least
+75 % of income, so the profile stores that category (`expense_rate`,
+default 60 %). For 60 %: band 1 up to 1.5 mil. CZK, bands 2 and 3 up to
+2 mil. (Finanční správa,
+<https://financnisprava.gov.cz/cs/dane/dane/dan-z-prijmu/pausalni-dan/informace-k-institutu-pausalni-dane-pro-rok-2025>).
+The limits are tested against the previous year's income.
+
+## Rules checked for 2027 (review of 2026-11-28)
+
+No 2027 change touches a non-payer's invoice: VAT registration limits stay
+2,000,000 / 2,536,500 CZK, flat-tax band limits stay, the new accounting act
+is not in force in 2027. EET 2.0 (from 1 January 2027) records payments
+taken in personal contact; an invoice paid by remote bank transfer is not
+recorded (MF brochure "EET 2.0 jednoduše, moderně a přehledně",
+<https://mf.gov.cz/assets/attachments/2026-09-09_Brozura-EET-2-0-jednoduse-moderne-a-prehledne.pdf>).
+Re-check these before relying on them in a later year.
 
 ## Retention
 

@@ -1,8 +1,12 @@
 <script lang="ts">
-  // The window: sidebar with text labels, the current screen, the command
-  // palette and global shortcuts.
+  // The window: sidebar with the logo, icon + text navigation and the theme
+  // switch, the current screen, the command palette and global shortcuts.
   import { onMount } from "svelte";
   import CommandPalette, { type PaletteCommand } from "./components/CommandPalette.svelte";
+  import Icon from "./components/Icon.svelte";
+  import Logo from "./components/Logo.svelte";
+  import ThemeSwitch from "./components/ThemeSwitch.svelte";
+  import type { IconName } from "./lib/icons";
   import { api } from "./lib/api";
   import { errorMessage, i18n } from "./lib/i18n/index.svelte";
   import { refresh } from "./lib/refresh.svelte";
@@ -13,6 +17,7 @@
   import Dashboard from "./screens/Dashboard.svelte";
   import InvoiceEditor from "./screens/InvoiceEditor.svelte";
   import Invoices from "./screens/Invoices.svelte";
+  import Obligations from "./screens/Obligations.svelte";
   import Settings from "./screens/Settings.svelte";
   import { newDraft } from "./lib/actions";
 
@@ -20,11 +25,12 @@
   let pendingCount = $state(0);
   let paletteOpen = $state(false);
 
-  const nav: { route: Route["name"]; label: () => string; shortcut: string }[] = [
+  const nav: { route: Route["name"] & IconName; label: () => string; shortcut: string }[] = [
     { route: "dashboard", label: () => i18n.m.nav.dashboard, shortcut: "Ctrl+1" },
     { route: "invoices", label: () => i18n.m.nav.invoices, shortcut: "Ctrl+2" },
     { route: "contacts", label: () => i18n.m.nav.contacts, shortcut: "Ctrl+3" },
     { route: "approvals", label: () => i18n.m.nav.approvals, shortcut: "Ctrl+4" },
+    { route: "obligations", label: () => i18n.m.nav.obligations, shortcut: "Ctrl+5" },
     { route: "settings", label: () => i18n.m.nav.settings, shortcut: "Ctrl+," },
   ];
 
@@ -85,7 +91,7 @@
       go({ name: "invoices", focusSearch: true });
     } else if (key === ",") {
       go({ name: "settings" });
-    } else if (key >= "1" && key <= "4") {
+    } else if (key >= "1" && key <= "5") {
       const item = nav[Number(key) - 1];
       if (item) go({ name: item.route } as Route);
     }
@@ -105,7 +111,10 @@
 {:else if info}
   <div class="layout">
     <nav aria-label={i18n.m.app.name}>
-      <p class="brand">{i18n.m.app.name}</p>
+      <div class="brand">
+        <Logo />
+        <span>{i18n.m.app.name}</span>
+      </div>
       <ul>
         {#each nav as item (item.route)}
           <li>
@@ -114,7 +123,8 @@
               aria-current={active === item.route ? "page" : undefined}
               onclick={() => router.go({ name: item.route } as Route)}
             >
-              <span>{item.label()}</span>
+              <Icon name={item.route} />
+              <span class="label">{item.label()}</span>
               {#if item.route === "approvals" && pendingCount > 0}
                 <span class="badge">{pendingCount}</span>
               {/if}
@@ -122,7 +132,14 @@
           </li>
         {/each}
       </ul>
-      <p class="hint palette-hint">Ctrl+K</p>
+      <div class="foot">
+        <button class="palette" onclick={() => (paletteOpen = true)}>
+          <Icon name="search" size={16} />
+          <span class="label">{i18n.m.palette.open}</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <ThemeSwitch />
+      </div>
     </nav>
     <main>
       {#if router.route.name === "dashboard"}
@@ -137,8 +154,12 @@
         <Contacts initialId={router.route.id} createNew={router.route.createNew ?? false} />
       {:else if router.route.name === "approvals"}
         <Approvals />
+      {:else if router.route.name === "obligations"}
+        <Obligations />
       {:else if router.route.name === "settings"}
-        <Settings {info} />
+        {#key router.route.section}
+          <Settings {info} section={router.route.section} />
+        {/key}
       {/if}
     </main>
   </div>
@@ -154,15 +175,21 @@
     height: 100%;
   }
   nav {
+    background: var(--sidebar);
     border-right: 1px solid var(--border);
     padding: var(--space-4) var(--space-3);
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
+    gap: var(--space-6);
   }
   .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--size-title);
     font-weight: var(--weight-bold);
-    padding: 0 var(--space-2);
+    letter-spacing: -0.01em;
   }
   nav ul {
     list-style: none;
@@ -170,33 +197,58 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-0-5);
   }
-  nav button {
+  nav ul button {
     width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+    justify-content: flex-start;
+    gap: var(--space-3);
     border: 0;
     background: none;
+    color: var(--text-muted);
+    font-size: var(--size-body);
+    padding: 0 var(--space-3);
+  }
+  nav ul button:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  nav ul button.active {
+    background: var(--surface);
+    color: var(--text);
+  }
+  nav ul button.active :global(svg) {
+    color: var(--accent);
+  }
+  .label {
+    flex: 1;
     text-align: left;
-    padding: 0 var(--space-2);
-  }
-  nav button:hover {
-    background: var(--surface);
-  }
-  nav button.active {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    font-weight: var(--weight-bold);
   }
   .badge {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 var(--space-1);
+    border-radius: 10px;
+    background: var(--warning-subtle);
     color: var(--warning);
-    font-weight: var(--weight-bold);
+    font-size: var(--size-caption);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
-  .palette-hint {
+  .foot {
     margin-top: auto;
-    padding: 0 var(--space-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .palette {
+    width: 100%;
+    justify-content: flex-start;
+    gap: var(--space-2);
+    color: var(--text-muted);
+    font-weight: var(--weight-regular);
+    padding: 0 var(--space-3);
   }
   main {
     overflow: auto;

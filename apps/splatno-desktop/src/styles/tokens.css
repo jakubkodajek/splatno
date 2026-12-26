@@ -19,60 +19,199 @@
 }
 
 /*
- * Design tokens from the spec ("Visual design"). Every colour in the app
- * comes from here; components never use literal colours.
+ * Design tokens. Every colour in the app comes from here; components never
+ * use literal colours. Names are roles (surface, text, border, accent,
+ * status), so a theme only changes values. Rules follow the design skills
+ * in .claude/skills (flat surfaces, one accent below 80 % saturation, dark
+ * backgrounds only from #000000 #181818 #1F1F1F #272727 #313131).
  *
- * Only the light theme ships in the MVP. The dark theme arrives in v1 as a
- * second block with the same names under :root[data-theme="dark"]
- * (values are in the spec's token table), plus a prefers-color-scheme block
- * for "System". scripts/check-contrast.mjs checks the pairs below.
+ * Themes: light is the default. Dark applies when the system asks for it
+ * and the user has not picked light, or when the user picked dark
+ * (lib/theme.svelte.ts sets data-theme on <html>). The two dark blocks
+ * must stay identical; scripts/check-contrast.mjs checks both themes and
+ * that the copies match.
  */
 
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --bg: #fafaf8;
+  --bg: #f6f7f9;
+  --sidebar: #eef0f3;
   --surface: #ffffff;
-  --text: #1a1a1a;
-  --text-muted: #5e5e5e;
-  --border: #dcdcd6;
-  --accent: #1f4ed8;
+  --surface-subtle: #f3f4f7;
+  --surface-hover: #eceef2;
+  --text: #16181d;
+  --text-muted: #5a606c;
+  --border: #e2e5ea;
+  --border-strong: #8a919e;
+  --accent: #2551c9;
+  --accent-hover: #1d43a8;
+  --accent-subtle: #e9eefb;
   --accent-text: #ffffff;
-  --positive: #1e7a3e;
+  --positive: #18723b;
+  --positive-subtle: #e5f3ea;
   --negative: #b42318;
-  --warning: #9a5b00;
+  --negative-subtle: #fcebe9;
+  --warning: #8a5000;
+  --warning-subtle: #fbf0dc;
+  --paper: #ffffff;
+  /* Tag palette (domain/tag.rs TagColor): text and icon on the subtle fill. */
+  --tag-gray: #4b5260;
+  --tag-gray-subtle: #eef0f3;
+  --tag-red: #b42318;
+  --tag-red-subtle: #fcebe9;
+  --tag-orange: #a63c00;
+  --tag-orange-subtle: #fdeee3;
+  --tag-amber: #8a5000;
+  --tag-amber-subtle: #fbf0dc;
+  --tag-green: #18723b;
+  --tag-green-subtle: #e5f3ea;
+  --tag-teal: #0b6b6b;
+  --tag-teal-subtle: #e0f2f1;
+  --tag-blue: #2551c9;
+  --tag-blue-subtle: #e9eefb;
+  --tag-violet: #6b3fc4;
+  --tag-violet-subtle: #f1ecfb;
+  --tag-pink: #b0246a;
+  --tag-pink-subtle: #fbe9f2;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg: #181818;
+    --sidebar: #1f1f1f;
+    --surface: #1f1f1f;
+    --surface-subtle: #272727;
+    --surface-hover: #313131;
+    --text: #f1f2f4;
+    --text-muted: #a4a9b3;
+    --border: #313131;
+    --border-strong: #7d838e;
+    --accent: #8ea8f6;
+    --accent-hover: #a9bdf8;
+    --accent-subtle: #272727;
+    --accent-text: #0f1a3a;
+    --positive: #6cd193;
+    --positive-subtle: #272727;
+    --negative: #ff8f84;
+    --negative-subtle: #272727;
+    --warning: #f2b45a;
+    --warning-subtle: #272727;
+    --paper: #ffffff;
+    /* Tag palette: dark fills stay neutral, the colour is in text and icon. */
+    --tag-gray: #b8bdc6;
+    --tag-gray-subtle: #272727;
+    --tag-red: #ff8f84;
+    --tag-red-subtle: #272727;
+    --tag-orange: #ffa66b;
+    --tag-orange-subtle: #272727;
+    --tag-amber: #f2b45a;
+    --tag-amber-subtle: #272727;
+    --tag-green: #6cd193;
+    --tag-green-subtle: #272727;
+    --tag-teal: #5fd3c9;
+    --tag-teal-subtle: #272727;
+    --tag-blue: #8ea8f6;
+    --tag-blue-subtle: #272727;
+    --tag-violet: #b69cf7;
+    --tag-violet-subtle: #272727;
+    --tag-pink: #f59ac6;
+    --tag-pink-subtle: #272727;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #181818;
+  --sidebar: #1f1f1f;
+  --surface: #1f1f1f;
+  --surface-subtle: #272727;
+  --surface-hover: #313131;
+  --text: #f1f2f4;
+  --text-muted: #a4a9b3;
+  --border: #313131;
+  --border-strong: #7d838e;
+  --accent: #8ea8f6;
+  --accent-hover: #a9bdf8;
+  --accent-subtle: #272727;
+  --accent-text: #0f1a3a;
+  --positive: #6cd193;
+  --positive-subtle: #272727;
+  --negative: #ff8f84;
+  --negative-subtle: #272727;
+  --warning: #f2b45a;
+  --warning-subtle: #272727;
+  --paper: #ffffff;
+  /* Tag palette: dark fills stay neutral, the colour is in text and icon. */
+  --tag-gray: #b8bdc6;
+  --tag-gray-subtle: #272727;
+  --tag-red: #ff8f84;
+  --tag-red-subtle: #272727;
+  --tag-orange: #ffa66b;
+  --tag-orange-subtle: #272727;
+  --tag-amber: #f2b45a;
+  --tag-amber-subtle: #272727;
+  --tag-green: #6cd193;
+  --tag-green-subtle: #272727;
+  --tag-teal: #5fd3c9;
+  --tag-teal-subtle: #272727;
+  --tag-blue: #8ea8f6;
+  --tag-blue-subtle: #272727;
+  --tag-violet: #b69cf7;
+  --tag-violet-subtle: #272727;
+  --tag-pink: #f59ac6;
+  --tag-pink-subtle: #272727;
 }
 
 :root {
-  /* Spacing on a 4 px base. */
+  /* Spacing scale: only these values. */
+  --space-0-5: 2px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-6: 24px;
   --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
 
-  --radius: 4px;
-  --row-height: 36px;
-  --sidebar-width: 220px;
+  /* Radius: controls 8, cards 12. Something inside a card with a gap
+     under 32 px uses card radius minus the gap. */
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+
+  --control-height: 36px;
+  --row-height: 44px;
+  --sidebar-width: 232px;
 
   /* One family with tabular figures for screen and paper (see @font-face). */
   --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Noto Sans Mono", monospace;
 
-  /* Three sizes, two weights. */
-  --size-small: 12px;
+  /* Type scale. */
+  --size-caption: 12px;
+  --size-small: 13px;
   --size-body: 14px;
-  --size-title: 18px;
+  --size-title: 16px;
+  --size-heading: 22px;
+  --size-figure: 26px;
   --weight-regular: 400;
   --weight-bold: 600;
 
-  --motion: 120ms;
+  /* Motion: decelerating curve, colour changes 200 ms, layout 500 ms. */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion: 200ms;
+  --motion-layout: 500ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion: 0ms;
+    --motion-layout: 0ms;
   }
 }

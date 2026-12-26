@@ -8,26 +8,37 @@
 //! |-------------------------------------------|-----|-----|-----|
 //! | profile, VAT mode, bank accounts          | yes | yes | no  |
 //! | backup settings, backup, restore, export  | yes | yes | no  |
+//! | obligation settings                       | yes | yes | no  |
 //! | create / update contacts                  | yes | yes | yes |
+//! | import / delete / assign invoice designs  | yes | yes | no  |
 //! | create / update / duplicate drafts        | yes | yes | yes |
 //! | request issue (pending action)            | yes | yes | yes |
 //! | recurring templates, run due templates    | yes | yes | no  |
+//! | create / update / delete tags             | yes | yes | no  |
+//! | set an invoice's tags (draft or issued)   | yes | yes | yes |
 //! | issue, approve, reject, delete draft, pay | yes | no  | no  |
-//! | read PDF, preview, export, e-mail text    | yes | yes | yes |
+//! | mark delivered                            | yes | yes | no  |
+//! | read PDF, ISDOC, preview, e-mail text     | yes | yes | yes |
+//! | write PDF or ISDOC to a file              | yes | yes | no  |
+//! | read obligations report and alerts        | yes | yes | yes |
 //!
 //! The MCP server will simply not expose profile tools; the core still
 //! refuses them for `Actor::Mcp` so the rule does not depend on the server.
 
 pub mod approvals;
 pub mod contacts;
+pub mod designs;
 pub mod documents;
+pub mod expenses;
 pub mod invoices;
 pub mod issuing;
+pub mod obligations;
 pub mod overview;
 pub mod profile;
 pub mod queries;
 pub mod recurring;
 pub mod settings;
+pub mod tags;
 
 use crate::domain::actor::Actor;
 use crate::error::{Error, Result};

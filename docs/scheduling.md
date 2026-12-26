@@ -2,10 +2,17 @@
 
 `splatno run-due` runs whatever is due and exits: first it creates drafts
 from recurring templates, then the daily backup (once per UTC day, only if a
-backup folder is set), so the backup includes the new drafts. Reminders join
-it when they land. Running it more often than needed is
+backup folder is set), so the backup includes the new drafts. Last it lists
+invoices that are overdue or due today or tomorrow (`payments: ...` lines)
+and the tax and insurance deadlines of the next 7 days from the obligations
+watchdog (`obligations: <kind> for <period> due <date> [amount]` lines, where
+`<kind>` is a code such as `social_advance`, `health_advance` or
+`tax_return_electronic`). Deadlines are listed only after the obligation
+settings have been saved (Settings → Odvody a daně), and the flat-tax
+registration deadline only in the flat-tax regime; listing never fails the run. Running it more often than needed is
 harmless, so schedule it once or twice a day. The desktop app also runs it
-on start, which catches up after days the computer was off.
+on start, which catches up after days the computer was off, and shows the
+overdue and soon-due invoices as a system notification.
 
 Use the absolute path of the binary in every scheduler: none of them uses
 your shell's `PATH`. The examples use `/usr/local/bin/splatno`,

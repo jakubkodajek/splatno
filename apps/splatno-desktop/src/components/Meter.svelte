@@ -55,14 +55,14 @@
   .track {
     position: relative;
     height: 8px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    background: var(--surface-subtle);
+    border-radius: 4px;
   }
   .fill {
     height: 100%;
-    background: var(--text-muted);
-    transition: width var(--motion);
+    border-radius: 4px;
+    background: var(--accent);
+    transition: width var(--motion-layout) var(--ease);
   }
   .fill.over {
     background: var(--warning);
@@ -72,10 +72,11 @@
     top: -3px;
     bottom: -3px;
     width: 1px;
-    background: var(--text);
+    background: var(--border-strong);
   }
   .limits {
     border: 0;
+    border-radius: 0;
     background: none;
   }
   .limits td {

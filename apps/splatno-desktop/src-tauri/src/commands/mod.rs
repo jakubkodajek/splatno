@@ -4,13 +4,17 @@
 //! the window's main thread) and uses snake_case argument names, so the
 //! TypeScript wrappers in src/lib/api.ts use the same names as the Rust code.
 
+pub mod ai;
 pub mod app;
 pub mod approvals;
 pub mod contacts;
 pub mod dashboard;
+pub mod designs;
 pub mod documents;
 pub mod invoices;
+pub mod obligations;
 pub mod settings;
+pub mod tags;
 
 use chrono::NaiveDate;
 

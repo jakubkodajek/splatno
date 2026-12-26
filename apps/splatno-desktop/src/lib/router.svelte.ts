@@ -9,7 +9,8 @@ export type Route =
   | { name: "invoice"; id: Uuid }
   | { name: "contacts"; id?: number; createNew?: boolean }
   | { name: "approvals" }
-  | { name: "settings" };
+  | { name: "obligations" }
+  | { name: "settings"; section?: "obligations" };
 
 let current = $state<Route>({ name: "dashboard" });
 

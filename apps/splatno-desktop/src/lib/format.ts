@@ -15,6 +15,18 @@ export function money(minor: Minor, currency: Currency): string {
   }).format(minor / MINOR_PER_UNIT);
 }
 
+/** Like `money`, but without a sign, for amounts whose label already says
+ *  the direction (doplatek / přeplatek). Formatting only. */
+export function moneyUnsigned(minor: Minor, currency: Currency): string {
+  return new Intl.NumberFormat(i18n.intlTag, {
+    style: "currency",
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    signDisplay: "never",
+  }).format(minor / MINOR_PER_UNIT);
+}
+
 /** Minor units as an editable number ("1234,50"), without grouping. */
 export function minorToInput(minor: Minor): string {
   return new Intl.NumberFormat(i18n.intlTag, {

@@ -1,0 +1,24 @@
+{
+  "format": "splatno-invoice-design",
+  "version": 1,
+  "name": "Terminál",
+  "layout": "minimal",
+  "font": "mono",
+  "colors": {
+    "accent": "#6D28D9",
+    "on_accent": "#FFFFFF",
+    "text": "#18181B",
+    "muted": "#52525B",
+    "rule": "#D4D4D8",
+    "panel": "#FFFFFF"
+  },
+  "corner_radius_mm": 0,
+  "texts": {
+    "cs": {
+      "tagline": "// faktura za odvedenou práci"
+    },
+    "en": {
+      "tagline": "// invoice for work done"
+    }
+  }
+}

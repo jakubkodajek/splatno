@@ -25,8 +25,8 @@ pub fn save(conn: &Connection, profile: &Profile) -> Result<()> {
     conn.execute(
         "INSERT INTO profile (id, name, street, city, postal_code, country, ico, dic,
                               registration_note, email, phone, default_due_days,
-                              number_pattern, updated_at)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                              number_pattern, expense_rate, updated_at)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT (id) DO UPDATE SET
              name = excluded.name, street = excluded.street, city = excluded.city,
              postal_code = excluded.postal_code, country = excluded.country,
@@ -35,6 +35,7 @@ pub fn save(conn: &Connection, profile: &Profile) -> Result<()> {
              email = excluded.email, phone = excluded.phone,
              default_due_days = excluded.default_due_days,
              number_pattern = excluded.number_pattern,
+             expense_rate = excluded.expense_rate,
              updated_at = excluded.updated_at",
         params![
             profile.name,
@@ -49,6 +50,7 @@ pub fn save(conn: &Connection, profile: &Profile) -> Result<()> {
             profile.phone,
             profile.default_due_days,
             profile.number_pattern,
+            profile.expense_rate.as_str(),
             sql::now(),
         ],
     )?;
@@ -71,6 +73,7 @@ fn profile_from_row(row: &Row<'_>) -> rusqlite::Result<Profile> {
         phone: row.get("phone")?,
         default_due_days: row.get("default_due_days")?,
         number_pattern: row.get("number_pattern")?,
+        expense_rate: sql::parse(row, "expense_rate")?,
     })
 }
 
