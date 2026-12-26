@@ -92,7 +92,10 @@ The token goes from the window to the keychain and never back. Text from the
 bank is untrusted: `MovementInfo.svelte` shows it as plain text.
 
 `demo_db` fills the demo account from a fake bank. Its token is not in your
-keychain, so on demo data the app asks for one instead of contacting Fio.
+keychain, so on demo data the app does not contact Fio: an hour after 8:00 UTC
+of the demo day its start-up download ends with "token missing", or "keychain
+not available" without a Secret Service, and Settings shows that error. Do not
+save a token on demo data; the next download would go to the real bank.
 
 ## Security settings
 

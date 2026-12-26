@@ -16,6 +16,7 @@ page.on("pageerror", (e) => console.error("pageerror:", e.message));
 
 await page.addInitScript((fx) => {
   let cb = 0;
+  window.__fixtures = fx; // changed below to show other bank states
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
     transformCallback: () => ++cb,
@@ -64,6 +65,15 @@ if (issued) {
   await page.screenshot({ path: path.join(outDir, "3b-vystavena-faktura-cela.png"), fullPage: true });
   await nav(/Faktury/);
 }
+// An invoice paid with a confirmed bank payment.
+const linked = rows.find((r) => fixtures[`invoice_bank_payments:${r.id}`]?.linked.length > 0);
+if (linked) {
+  await page.getByText(linked.number, { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Platby z banky" }).scrollIntoViewIfNeeded();
+  await shot("3c-faktura-s-platbou");
+  await page.screenshot({ path: path.join(outDir, "3d-faktura-s-platbou-cela.png"), fullPage: true });
+  await nav(/Faktury/);
+}
 if (draft) {
   await page.getByRole("row").filter({ hasText: draft.customer_name }).first().click();
   await page.waitForTimeout(1200);
@@ -78,7 +88,10 @@ await shot("6-ke-schvaleni");
 if (fixtures.bank_overview) {
   await nav(/Platby/);
   await shot("8-platby");
-  await page.screenshot({ path: path.join(outDir, "8b-platby-cele.png"), fullPage: true });
+  // The page itself does not scroll, <main> does: a taller window shows all.
+  await page.setViewportSize({ width: 1280, height: 1500 });
+  await shot("8b-platby-cele");
+  await page.setViewportSize({ width: 1280, height: 820 });
   const assign = page.getByRole("button", { name: /^Přiřadit k faktuře/ }).first();
   if (await assign.count()) {
     await assign.click();
@@ -91,8 +104,24 @@ await shot("7-nastaveni");
 await page.screenshot({ path: path.join(outDir, "7b-nastaveni-cele.png"), fullPage: true });
 const bankSection = page.locator("#settings-bank");
 if (await bankSection.count()) {
-  await bankSection.screenshot({ path: path.join(outDir, "7d-nastaveni-banka.png") });
-  console.log("saved 7d-nastaveni-banka");
+  const bankShot = async (name) => {
+    await page.waitForTimeout(500);
+    await bankSection.screenshot({ path: path.join(outDir, name + ".png") });
+    console.log("saved", name);
+  };
+  await bankShot("7d-nastaveni-banka");
+  // The states a freshly synced demo account does not have.
+  const bankState = async (name, change) => {
+    await page.evaluate((c) => Object.assign(window.__fixtures.bank_connections[0], c), change);
+    await nav(/Přehled/);
+    await nav(/Nastavení/);
+    await bankShot(name);
+  };
+  const failedAt = fixtures.bank_connections[0]?.last_success_at;
+  await bankState("7e-nastaveni-banka-chyba", { last_error: "bank_token_rejected", last_error_at: failedAt });
+  await bankState("7f-nastaveni-banka-bez-tokenu", {
+    token_set: false, verified_at: null, last_success_at: null, synced_to: null, last_error: null, last_error_at: null,
+  });
 }
 const tagsSection = page.locator("#tags");
 if (await tagsSection.count()) {

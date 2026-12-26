@@ -109,9 +109,10 @@ deleted the first one.
 
 With a read-only Fio token Splatno downloads the movements of your account
 and suggests which invoice each payment belongs to; you confirm it in the
-desktop app. The token stays in the operating system's keychain. Setup, limits
-and error codes: [docs/bank-sync.md](docs/bank-sync.md). Moneta and statement
-files are not supported yet.
+desktop app (**Platby**). The CLI can connect and download too (`splatno bank
+--help`), but not confirm. The token stays in the operating system's keychain.
+Setup, limits and error codes: [docs/bank-sync.md](docs/bank-sync.md). Moneta
+and statement files are not supported yet.
 
 ## Backups
 

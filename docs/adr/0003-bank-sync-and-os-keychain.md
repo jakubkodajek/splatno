@@ -71,7 +71,14 @@ through `f64`. We rejected `arbitrary_precision`, because it changes
   executor thread on Linux (not tokio; our code stays synchronous). On macOS the
   CLI and the app are different programs to the keychain, and our releases are
   signed ad hoc, so macOS may ask for permission on the first scheduled run and
-  again after an update. Without a Secret Service there is no sync.
+  again after an update. Without a Secret Service there is no sync. On Linux a
+  locked keyring opens the system's unlock prompt and the call waits for it without a
+  time limit, so `run-due` and the app's start-up sync can wait too; the app
+  therefore syncs last and on its own database connection.
+- Every store error becomes `keychain_locked` or `keychain_unavailable` and its text is
+  dropped, because it may quote the secret. macOS reports a refusal as a general platform
+  failure, so its codes -128, -25293, -25308 and -25315 are mapped to `keychain_locked`.
+  An entry that is not a well-formed token counts as missing.
 - Follow-ups: Moneta when its documentation is available; automatic marking of exact
   matches if Jakub asks.
 

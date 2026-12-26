@@ -399,6 +399,50 @@ fn payment_links_are_final() {
     assert!(link(&db, 1, &id).is_err());
 }
 
+/// `INSERT OR REPLACE` deletes the old row without firing a delete trigger,
+/// so it needs triggers of its own.
+#[test]
+fn replacing_a_linked_movement_or_a_link_is_refused() {
+    let (db, id) = issued_invoice();
+    insert_movement(&db, 1, 850_000).expect("movement");
+    insert_movement(&db, 2, 850_000).expect("movement");
+    link(&db, 1, &id).expect("link");
+
+    let replace = |row_id: i64, bank_ref: &str| {
+        db.conn().execute(
+            "INSERT OR REPLACE INTO bank_movements
+                 (id, bank_account_id, provider, bank_ref, booked_on, amount_minor,
+                  currency, downloaded_at)
+             VALUES (?1, 1, 'fio', ?2, '2026-11-21', 5, 'CZK', 'x')",
+            params![row_id, bank_ref],
+        )
+    };
+    // The same row, then another row with the bank's ID of the linked one.
+    assert_refused(replace(1, "99"), "bank_movement_immutable");
+    assert_refused(replace(3, "1"), "bank_movement_immutable");
+    let replaced = db.conn().execute(
+        "INSERT OR REPLACE INTO bank_payment_links
+             (movement_id, invoice_id, match_kind, created_by, created_at)
+         VALUES (1, ?1, 'manual', 'gui', 'y')",
+        params![id],
+    );
+    assert_refused(replaced, "bank_link_immutable");
+
+    let kept: (i64, String) = db
+        .conn()
+        .query_row(
+            "SELECT m.amount_minor, l.created_at FROM bank_movements m
+             JOIN bank_payment_links l ON l.movement_id = m.id WHERE m.id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("both rows are still there");
+    assert_eq!(kept.0, 850_000);
+    assert_ne!(kept.1, "y");
+    // The triggers guard linked movements only.
+    link(&db, 2, &id).expect("another movement may still be linked");
+}
+
 #[test]
 fn only_incoming_payments_of_issued_invoices_can_be_linked() {
     let (mut db, id) = issued_invoice();

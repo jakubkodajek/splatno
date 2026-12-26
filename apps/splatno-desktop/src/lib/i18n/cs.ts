@@ -470,8 +470,10 @@ export const cs = {
     suggestions: "Návrhy k potvrzení",
     noSuggestions: "Žádná platba nečeká na potvrzení.",
     dashboardTitle: "Přišla platba",
+    /** Every suggestion that is not `exact`, so not "ke kontrole": that is
+     *  the sync result's word for the ones one click does not confirm. */
     more: (n: number) =>
-      n === 1 ? "1 platba ke kontrole" : n < 5 ? `${n} platby ke kontrole` : `${n} plateb ke kontrole`,
+      n === 1 ? "1 platba k vyřízení" : n < 5 ? `${n} platby k vyřízení` : `${n} plateb k vyřízení`,
     unmatched: "Nepřiřazené příchozí platby",
     noUnmatched: "Všechny příchozí platby jsou vyřízené.",
     dismissed: (n: number) => `Skryté platby (${n})`,
@@ -737,7 +739,7 @@ export const cs = {
     bank_provider_unavailable: "Napojení na tuto banku Splatno zatím neumí.",
     bank_provider_wrong_bank: "Fio lze vybrat jen u účtu s kódem banky 2010.",
     bank_account_duplicate: "Stejný účet už je napojený.",
-    bank_connection_changed: "Napojení se během stahování změnilo. Nic se neuložilo.",
+    bank_connection_changed: "Napojení se mezitím změnilo. Nic se neuložilo.",
     bank_match_changed:
       "Návrh se mezitím změnil, takže se nic nepotvrdilo. Zkontrolujte ho a potvrďte znovu.",
     bank_movement_assigned: "Tato platba už patří k faktuře.",

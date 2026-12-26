@@ -925,3 +925,13 @@ fn the_overview_of_an_unconnected_database_is_empty() {
     assert!(overview.suggestions.is_empty() && overview.unmatched.is_empty());
     assert!(overview.dismissed.is_empty() && overview.reversed_payments.is_empty());
 }
+
+/// Every issued invoice asks for its bank payments, also where no account
+/// was ever connected.
+#[test]
+fn an_invoice_without_a_connected_account_has_no_bank_payments() {
+    let mut bench = Bench::unconnected();
+    let invoice = bench.issue("8500.00", issued_on());
+    let payments = bank::invoice_payments(&mut bench.db, Actor::Gui, invoice.id).expect("payments");
+    assert!(payments.linked.is_empty() && payments.suggestions.is_empty());
+}

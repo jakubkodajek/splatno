@@ -226,4 +226,47 @@ mod tests {
             assert!(registered.contains(name), "{name} is not registered");
         }
     }
+
+    /// Every bank and keychain code core can return has a sentence in the
+    /// message catalog; without one the window shows "Neznámá chyba".
+    #[test]
+    fn every_bank_error_code_is_worded() {
+        let bank = include_str!("../../../../crates/splatno-core/src/bank/mod.rs");
+        let codes = between(bank, "pub fn code(self) -> &'static str {", "impl ");
+        let mut expected: BTreeSet<&str> = codes
+            .split("=> \"")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap_or(rest))
+            .collect();
+        assert_eq!(expected.len(), 13, "BankError codes: {expected:?}");
+        for service in [
+            include_str!("../../../../crates/splatno-core/src/service/bank.rs"),
+            include_str!("../../../../crates/splatno-core/src/service/bank/download.rs"),
+            include_str!("../../../../crates/splatno-core/src/service/bank/payments.rs"),
+        ] {
+            expected.extend(
+                service
+                    .split("Conflict(\"")
+                    .skip(1)
+                    .map(|rest| rest.split('"').next().unwrap_or(rest)),
+            );
+        }
+        assert!(expected.contains("bank_connection_changed"));
+        assert!(expected.contains("bank_match_changed"));
+
+        let catalog = include_str!("../../src/lib/i18n/cs.ts");
+        let errors = between(catalog, "  errors: {", "  issueText: {");
+        let worded: BTreeSet<&str> = errors
+            .lines()
+            .filter_map(|line| line.trim().split_once(':'))
+            .map(|(key, _)| key)
+            .collect();
+        let missing: Vec<_> = expected.difference(&worded).collect();
+        assert!(missing.is_empty(), "no wording in cs.ts: {missing:?}");
+
+        // The two issues a token can have.
+        for issue in ["bank.token.required", "bank.token.invalid_format"] {
+            assert!(catalog.contains(&format!("\"{issue}\":")), "{issue}");
+        }
+    }
 }

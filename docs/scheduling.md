@@ -12,9 +12,10 @@ watchdog (`obligations: <kind> for <period> due <date> [amount]` lines, where
 `tax_return_electronic`). Deadlines are listed only after the obligation
 settings have been saved (Settings → Odvody a daně), and the flat-tax
 registration deadline only in the flat-tax regime; listing never fails the run. Running it more often than needed is
-harmless, so schedule it once or twice a day. The desktop app also runs it
+harmless, so schedule it once or twice a day. The desktop app does the same work
 on start, which catches up after days the computer was off, and shows the
-overdue and soon-due invoices as a system notification.
+overdue and soon-due invoices as a system notification. There the bank download
+comes last, after the backup, so a keychain prompt cannot hold the rest up.
 
 Use the absolute path of the binary in every scheduler: none of them uses
 your shell's `PATH`. The examples use `/usr/local/bin/splatno`,
@@ -30,13 +31,16 @@ scheduler below records.
 
 Only if a Fio account is connected: the scheduled run reads its token from the
 system keychain, so it must run as your user while the keychain is unlocked.
-Otherwise the bank step fails with `keychain_unavailable` or `keychain_locked`
-and the run exits non-zero.
+Otherwise the bank step fails with `keychain_unavailable` or `keychain_locked`,
+the other steps still run, and the run exits non-zero.
 
 - **Linux:** use the systemd user timer below. A cron job usually has no
-  desktop session, so it cannot reach the Secret Service.
+  desktop session, so it cannot reach the Secret Service. If the keyring is
+  locked, the system shows its unlock prompt and `run-due` waits until you
+  answer it: there is no time limit, and the backup comes only after it.
 - **macOS:** the CLI is a different program from the app, so macOS may ask for
-  access on the first scheduled run and again after an update.
+  access on the first scheduled run and again after an update. A refused or
+  impossible prompt is `keychain_locked`.
 - **Windows:** run the task as your own user.
 
 This has not been tested on real systems yet.

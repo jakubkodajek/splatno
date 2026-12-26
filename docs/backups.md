@@ -126,9 +126,11 @@ hope.
 `splatno export --to DIR` creates `DIR/splatno-export-<time>/` with:
 
 - `splatno-export.json`: every table with exact values, the format to keep or
-  to import elsewhere;
-- `contacts.csv`, `invoices.csv`, `invoice_lines.csv`, `audit_log.csv`,
-  `bank_movements.csv` (bank sync, never the token): UTF-8, comma-separated, amounts like `1234.50`, for spreadsheets;
+  to import elsewhere (with [bank sync](bank-sync.md) also the connections,
+  movements and confirmed payments, never the token);
+- `contacts.csv`, `invoices.csv`, `invoice_lines.csv`, `bank_movements.csv`
+  and `audit_log.csv`: UTF-8, comma-separated, amounts like `1234.50`, for
+  spreadsheets;
 - `documents/`: every issued PDF and ISDOC file.
 
 Text cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so a

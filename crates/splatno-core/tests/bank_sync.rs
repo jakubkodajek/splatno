@@ -220,6 +220,28 @@ fn a_failed_request_also_starts_the_wait() {
     }
 }
 
+/// The countdown in the app: shown only while a request would be refused.
+#[test]
+fn the_view_says_when_the_bank_may_be_asked_again() {
+    let mut bench = Bench::connected();
+    let next_at = |bench: &mut Bench, now| {
+        bank::connections_at(&mut bench.db, Actor::Gui, now).expect("connections")[0]
+            .next_request_at
+    };
+    assert_eq!(next_at(&mut bench, noon()), None, "never asked");
+    bench.sync(&[]);
+    let asked = bench.clock.now();
+    let allowed = asked + Duration::seconds(31);
+    assert_eq!(next_at(&mut bench, asked), Some(allowed));
+    assert_eq!(
+        next_at(&mut bench, asked + Duration::seconds(30)),
+        Some(allowed)
+    );
+    assert_eq!(next_at(&mut bench, allowed), None);
+    // The clock was moved back: no wait of hours.
+    assert_eq!(next_at(&mut bench, asked - Duration::hours(1)), None);
+}
+
 #[test]
 fn verifying_and_changing_the_token_do_not_shorten_the_wait() {
     let mut bench = Bench::connected();

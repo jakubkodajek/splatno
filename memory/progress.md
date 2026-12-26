@@ -173,3 +173,15 @@ Template:
   `memory/project-context.md` and `.claude/` still says deferred until the
   prepared patch is applied; the test with a real read-only token is Jakub's;
   his answers to the questions in section 14 of the plan.
+
+## 2026-12-26 - fio-bank-sync (integration)
+- Done: the slices work together (7551c46 plus uncommitted integration
+  changes): demo database and recorded fixtures run on real core, the
+  desktop window was opened on demo data, tests for the REPLACE triggers,
+  `connections_at` and "every bank error code is worded", `test-core` covers
+  `splatno-keychain`, docs compared with the code.
+- State: branch claude/project-thread-5gtb3e; see the check output in
+  `.work/fio-bank-sync/integration.md`.
+- Next: independent review of the whole branch.
+- Blockers / open questions: no real bank request and no real keychain yet;
+  the test with a real read-only token is Jakub's.
