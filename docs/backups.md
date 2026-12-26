@@ -59,6 +59,10 @@ or script notices.
 - Document files are never overwritten or deleted. If a name is already
   taken by different content, the new copy gets part of its hash in the name.
 - On Linux and macOS all files are created readable by your user only.
+- If you use [bank sync](bank-sync.md), the database also holds downloaded
+  movements: names and account numbers of counterparties, amounts, messages.
+  The bank token is never in a backup; enter it again after restoring on
+  another computer.
 - Backups are not encrypted. Keep them on a disk or service you trust, or on
   an encrypted volume.
 
@@ -123,8 +127,8 @@ hope.
 
 - `splatno-export.json`: every table with exact values, the format to keep or
   to import elsewhere;
-- `contacts.csv`, `invoices.csv`, `invoice_lines.csv`, `audit_log.csv`:
-  UTF-8, comma-separated, amounts like `1234.50`, for spreadsheets;
+- `contacts.csv`, `invoices.csv`, `invoice_lines.csv`, `audit_log.csv`,
+  `bank_movements.csv` (bank sync, never the token): UTF-8, comma-separated, amounts like `1234.50`, for spreadsheets;
 - `documents/`: every issued PDF and ISDOC file.
 
 Text cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so a

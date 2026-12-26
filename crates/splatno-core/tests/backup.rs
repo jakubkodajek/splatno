@@ -5,11 +5,13 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use common::bank::*;
 use common::*;
 use rusqlite::params;
 use splatno_core::backup::{self, DueBackup, SNAPSHOT_DB_FILE, files, manifest::Manifest};
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::backup::BackupSettings;
+use splatno_core::domain::payment_match::MatchKind;
 use splatno_core::{Database, Error, db, service};
 use tempfile::TempDir;
 
@@ -366,4 +368,40 @@ fn backup_folder_inside_the_data_folder_is_refused() {
     assert_eq!(err.code(), "backup_inside_data_dir");
     let placement = backup::check_target(&f.backups, &f.db_path).expect("outside");
     assert!(placement.same_volume, "temp folders share the volume");
+}
+
+/// AC-16: movements, links and the sync state come back; the token does not,
+/// because it was never in the file.
+#[test]
+fn restore_brings_back_bank_movements_and_links() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let backups = dir.path().join("backups");
+    std::fs::create_dir(&backups).expect("backup folder");
+    let mut bench = Bench::connected_at(&dir.path().join("data").join("splatno.db"));
+    let invoice = bench.issue("8500.00", date(2026, 12, 1));
+    let vs = invoice.variable_symbol.clone().expect("vs");
+    bench.sync(&[
+        row(1, "2026-12-10", "8500.00").vs(&vs),
+        row(2, "2026-12-11", "50.00"),
+    ]);
+    bench
+        .confirm(1, invoice.id, MatchKind::Exact)
+        .expect("confirm");
+    let report = backup::create_snapshot(&bench.db, &backups, noon()).expect("backup");
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+
+    let fresh = dir.path().join("new-machine").join("splatno.db");
+    backup::restore_snapshot(&fresh, &report.snapshot.path, Actor::Cli, false, noon())
+        .expect("restore");
+    let mut restored = Database::open(&fresh).expect("open");
+    let overview = service::bank::overview(&mut restored, Actor::Gui).expect("overview");
+    assert_eq!(overview, bench.overview());
+    assert_eq!(overview.unmatched.len(), 1);
+    let payments =
+        service::bank::invoice_payments(&mut restored, Actor::Gui, invoice.id).expect("payments");
+    assert_eq!(payments.linked.len(), 1);
+    let views = service::bank::connections(&mut restored, Actor::Gui).expect("connections");
+    assert_eq!(views[0].synced_to, Some(date(2026, 12, 15)));
+    assert_eq!(files_containing(&backups, TOKEN), Vec::<PathBuf>::new());
+    drop((bench, restored)); // close the files before the folder goes (Windows)
 }

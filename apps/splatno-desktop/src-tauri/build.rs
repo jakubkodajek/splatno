@@ -4,7 +4,8 @@
 //! capability grants its `allow-<command>` permission. Our capability
 //! (capabilities/main.json) grants the set in permissions/app.toml, so a new
 //! command must be added in three places: here, in `generate_handler!` in
-//! src/lib.rs, and in permissions/app.toml.
+//! src/lib.rs, and in permissions/app.toml. A test in src/lib.rs compares
+//! the three lists.
 
 const COMMANDS: &[&str] = &[
     "app_info",
@@ -18,8 +19,11 @@ const COMMANDS: &[&str] = &[
     "delete_draft",
     "issue_invoice",
     "mark_paid",
+    "mark_delivered",
+    "trip_expense",
     "render_preview",
     "open_invoice_pdf",
+    "save_attachments",
     "email_text",
     "reminder_text",
     "payment_alerts",
@@ -52,6 +56,18 @@ const COMMANDS: &[&str] = &[
     "obligation_alerts",
     "obligation_settings",
     "save_obligation_settings",
+    "bank_connections",
+    "set_bank_provider",
+    "save_bank_token",
+    "remove_bank_token",
+    "verify_bank_connection",
+    "sync_bank_account",
+    "bank_overview",
+    "invoice_bank_payments",
+    "assignable_invoices",
+    "confirm_bank_payment",
+    "reject_bank_match",
+    "set_bank_movements_dismissed",
 ];
 
 fn main() {

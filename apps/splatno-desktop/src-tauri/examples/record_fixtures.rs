@@ -21,8 +21,11 @@ use chrono::Datelike;
 use serde_json::{Value, json};
 use splatno_core::Database;
 use splatno_core::db::invoices::{InvoiceFilter, MAX_PAGE_SIZE};
+use splatno_core::domain::actor::Actor;
 use splatno_core::domain::language::Language;
-use splatno_core::service::{designs, documents, obligations, overview, queries, settings, tags};
+use splatno_core::service::{
+    bank, designs, documents, obligations, overview, queries, settings, tags,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -73,6 +76,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             f.insert(format!("render_preview:{id}"), json!(pages));
         } else {
             f.insert(
+                format!("invoice_bank_payments:{id}"),
+                serde_json::to_value(bank::invoice_payments(&mut db, Actor::Gui, id)?)?,
+            );
+            f.insert(
                 format!("email_text:{id}"),
                 serde_json::to_value(documents::email_text(&mut db, id)?)?,
             );
@@ -84,6 +91,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    f.insert(
+        "bank_connections".into(),
+        serde_json::to_value(bank::connections(&mut db, Actor::Gui)?)?,
+    );
+    let payments = bank::overview(&mut db, Actor::Gui)?;
+    for item in &payments.unmatched {
+        let id = item.movement.id;
+        if !item.reversed {
+            f.insert(
+                format!("assignable_invoices:{id}"),
+                serde_json::to_value(bank::assignable_invoices(&mut db, Actor::Gui, id)?)?,
+            );
+        }
+    }
+    f.insert("bank_overview".into(), serde_json::to_value(&payments)?);
     let contacts = queries::search_contacts(&mut db, "", 100)?;
     for c in &contacts {
         f.insert(format!("get_contact:{}", c.id), serde_json::to_value(c)?);

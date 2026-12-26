@@ -21,6 +21,7 @@ crates/splatno-core/      domain model, validation, numbering, money, SQLite sto
   assets/fonts/           Inter, Source Serif 4, IBM Plex Mono (SIL OFL 1.1), embedded in the PDF
   examples/               sample_invoice: writes a demo PDF
   tests/                  integration tests against real SQLite
+crates/splatno-keychain/  the bank token in the OS keychain
 crates/splatno-cli/       the `splatno` binary
 apps/splatno-desktop/     Tauri 2 + Svelte 5 desktop app
 docs/                     architecture, agent workflow, ADRs, backups and scheduling guides
@@ -103,6 +104,14 @@ splatno run-due        # creates whatever is due; safe to run any number of time
 A computer that was off catches up on the next run (at most 12 drafts per
 template per run). An occurrence never gets a second draft, even if you
 deleted the first one.
+
+## Bank sync (Fio, in progress)
+
+With a read-only Fio token Splatno downloads the movements of your account
+and suggests which invoice each payment belongs to; you confirm it in the
+desktop app. The token stays in the operating system's keychain. Setup, limits
+and error codes: [docs/bank-sync.md](docs/bank-sync.md). Moneta and statement
+files are not supported yet.
 
 ## Backups
 

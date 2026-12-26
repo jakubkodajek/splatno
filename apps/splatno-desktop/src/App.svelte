@@ -18,6 +18,7 @@
   import InvoiceEditor from "./screens/InvoiceEditor.svelte";
   import Invoices from "./screens/Invoices.svelte";
   import Obligations from "./screens/Obligations.svelte";
+  import Payments from "./screens/Payments.svelte";
   import Settings from "./screens/Settings.svelte";
   import { newDraft } from "./lib/actions";
 
@@ -31,6 +32,7 @@
     { route: "contacts", label: () => i18n.m.nav.contacts, shortcut: "Ctrl+3" },
     { route: "approvals", label: () => i18n.m.nav.approvals, shortcut: "Ctrl+4" },
     { route: "obligations", label: () => i18n.m.nav.obligations, shortcut: "Ctrl+5" },
+    { route: "payments", label: () => i18n.m.nav.payments, shortcut: "Ctrl+6" },
     { route: "settings", label: () => i18n.m.nav.settings, shortcut: "Ctrl+," },
   ];
 
@@ -91,7 +93,7 @@
       go({ name: "invoices", focusSearch: true });
     } else if (key === ",") {
       go({ name: "settings" });
-    } else if (key >= "1" && key <= "5") {
+    } else if (key >= "1" && key <= "6") {
       const item = nav[Number(key) - 1];
       if (item) go({ name: item.route } as Route);
     }
@@ -156,6 +158,8 @@
         <Approvals />
       {:else if router.route.name === "obligations"}
         <Obligations />
+      {:else if router.route.name === "payments"}
+        <Payments />
       {:else if router.route.name === "settings"}
         {#key router.route.section}
           <Settings {info} section={router.route.section} />

@@ -3,6 +3,9 @@
 
 import type { Uuid } from "./types";
 
+/** A part of Settings that other screens link to. */
+export type SettingsSection = "obligations" | "bank";
+
 export type Route =
   | { name: "dashboard" }
   | { name: "invoices"; focusSearch?: boolean }
@@ -10,7 +13,8 @@ export type Route =
   | { name: "contacts"; id?: number; createNew?: boolean }
   | { name: "approvals" }
   | { name: "obligations" }
-  | { name: "settings"; section?: "obligations" };
+  | { name: "payments" }
+  | { name: "settings"; section?: SettingsSection };
 
 let current = $state<Route>({ name: "dashboard" });
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bank-connections"
+description = "Enables the bank_connections command without any pre-configured scope."
+commands.allow = ["bank_connections"]
+
+[[permission]]
+identifier = "deny-bank-connections"
+description = "Denies the bank_connections command without any pre-configured scope."
+commands.deny = ["bank_connections"]

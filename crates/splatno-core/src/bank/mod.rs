@@ -4,9 +4,6 @@
 //! The token is part of the request URL, so nothing here may put a URL, a
 //! library's error text or the bank's answer into an error or a log. The
 //! error types have no payload to make that impossible.
-//!
-//! Contract skeleton: reading answers and the HTTP client are not
-//! implemented yet.
 
 pub mod fio;
 #[cfg(feature = "fio-client")]
@@ -16,6 +13,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
+use crate::domain::bank::czech_iban;
 use crate::domain::bank_movement::NewMovement;
 use crate::domain::profile::BankAccount;
 use crate::error::{Issue, IssueCode};
@@ -237,8 +235,272 @@ impl Statement {
     /// [`BankError::AccountMismatch`], [`BankError::CurrencyMismatch`], or
     /// [`BankError::BadResponse`] if it does not say which account it is for.
     ///
-    /// Skeleton: refuses every statement.
-    pub fn belongs_to(&self, _account: &BankAccount) -> Result<(), BankError> {
-        Err(BankError::BadResponse)
+    /// Every field that is present must agree. The IBAN alone is enough;
+    /// without it the account number and the bank code are needed.
+    pub fn belongs_to(&self, account: &BankAccount) -> Result<(), BankError> {
+        let expected = czech_iban(&account.account_number, &account.bank_code)
+            .ok_or(BankError::AccountMismatch)?;
+        let iban = self.iban.as_deref().map(|iban| {
+            let compact: String = iban.chars().filter(|c| !c.is_whitespace()).collect();
+            compact.to_ascii_uppercase()
+        });
+        let from_number = self
+            .account_id
+            .as_deref()
+            .and_then(|id| iban_of_account_id(id, &account.bank_code));
+
+        let bank_differs = self
+            .bank_code
+            .as_deref()
+            .is_some_and(|code| code != account.bank_code);
+        let iban_differs = iban.as_ref().is_some_and(|iban| *iban != expected);
+        let number_differs = from_number.as_ref().is_some_and(|iban| *iban != expected);
+        if bank_differs || iban_differs || number_differs {
+            return Err(BankError::AccountMismatch);
+        }
+        if iban.is_none() && (from_number.is_none() || self.bank_code.is_none()) {
+            return Err(BankError::BadResponse);
+        }
+        if self.currency != account.currency.as_str() {
+            return Err(BankError::CurrencyMismatch);
+        }
+        Ok(())
+    }
+}
+
+/// The IBAN of an account number as the bank writes it: `[prefix-]number`, or
+/// 11 to 16 digits whose last 10 are the number. `None` for any other form.
+fn iban_of_account_id(account_id: &str, bank_code: &str) -> Option<String> {
+    let digits_only = account_id.bytes().all(|b| b.is_ascii_digit());
+    if digits_only && (11..=16).contains(&account_id.len()) {
+        let (prefix, number) = account_id.split_at(account_id.len() - 10);
+        czech_iban(&format!("{prefix}-{number}"), bank_code)
+    } else {
+        czech_iban(account_id, bank_code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::money::Currency;
+
+    /// 64 characters, obviously not a real token.
+    const TOKEN: &str = "FakeTokenFakeTokenFakeTokenFakeTokenFakeTokenFakeTokenFakeTokenF";
+    const IBAN: &str = "CZ8920100000001000000005";
+    const OTHER_IBAN: &str = "CZ6720100000001000000013";
+
+    // --- AC-18: token input ---------------------------------------------------
+
+    #[test]
+    fn token_is_trimmed() {
+        for raw in [
+            TOKEN.to_owned(),
+            format!("  {TOKEN}\t"),
+            format!("{TOKEN}\n"),
+            format!("{TOKEN}\r\n"),
+        ] {
+            assert_eq!(BankToken::parse(&raw).expect("token").expose(), TOKEN);
+        }
+    }
+
+    #[test]
+    fn empty_token_is_required() {
+        for raw in ["", "   ", "\r\n"] {
+            let issue = BankToken::parse(raw).expect_err("empty");
+            assert_eq!(
+                (issue.code, issue.field),
+                (IssueCode::Required, "bank.token")
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_token_is_refused_without_repeating_it() {
+        let short = &TOKEN[..63];
+        for raw in [
+            short.to_owned(),
+            format!("{TOKEN}F"),
+            format!("{short}/"),
+            format!("{short}?"),
+            format!("{short}%"),
+            format!("{short}."),
+            format!("{} {}", &TOKEN[..32], &TOKEN[..31]),
+            // 64 bytes but not 64 letters, and 64 letters that are not ASCII.
+            format!("{}ž", &TOKEN[..62]),
+            "ž".repeat(64),
+            format!("https://fioapi.fio.cz/v1/rest/periods/{TOKEN}/"),
+        ] {
+            let issue = BankToken::parse(&raw).expect_err("malformed");
+            assert_eq!(
+                (issue.code, issue.field),
+                (IssueCode::InvalidFormat, "bank.token")
+            );
+            let text = format!("{issue:?}");
+            assert!(!text.contains(&TOKEN[..9]), "{text}");
+        }
+    }
+
+    // --- AC-17: nothing prints the token ------------------------------------------
+
+    #[test]
+    fn debug_hides_tokens_and_bodies() {
+        let token = BankToken::parse(TOKEN).expect("token");
+        assert_eq!(format!("{token:?}"), "BankToken(***)");
+        let store = MemorySecretStore::new();
+        store.set("fio:demo:CZK", &token).expect("set");
+        assert!(!format!("{store:?}").contains("FakeToken"));
+        let reply = Reply {
+            status: 200,
+            body: b"Jan Demo".to_vec(),
+        };
+        let text = format!("{reply:?}");
+        assert!(!text.contains("Jan"), "{text}");
+        // Not even as a list of byte values.
+        assert!(!text.contains("74, 97"), "{text}");
+    }
+
+    #[test]
+    fn memory_store_keeps_keys_apart_and_forgets() {
+        let token = BankToken::parse(TOKEN).expect("token");
+        let store = MemorySecretStore::new();
+        store.set("a", &token).expect("set");
+        assert_eq!(store.get("a"), Ok(Some(token)));
+        assert_eq!(store.get("b"), Ok(None));
+        assert_eq!(store.delete("b"), Ok(()));
+        assert_eq!(store.delete("a"), Ok(()));
+        assert_eq!(store.get("a"), Ok(None));
+    }
+
+    // --- AC-5: codes ----------------------------------------------------------------
+
+    #[test]
+    fn error_codes_are_stable() {
+        for (error, code) in [
+            (BankError::TooSoon, "bank_too_soon"),
+            (BankError::Busy, "bank_busy"),
+            (BankError::TooManyMovements, "bank_too_many_movements"),
+            (BankError::HistoryLocked, "bank_history_locked"),
+            (BankError::TokenRejected, "bank_token_rejected"),
+            (BankError::RequestRefused, "bank_request_refused"),
+            (BankError::Unavailable, "bank_unavailable"),
+            (BankError::BadResponse, "bank_bad_response"),
+            (BankError::AccountMismatch, "bank_account_mismatch"),
+            (BankError::CurrencyMismatch, "bank_currency_mismatch"),
+            (BankError::TokenMissing, "bank_token_missing"),
+            (SecretError::Unavailable.into(), "keychain_unavailable"),
+            (SecretError::Locked.into(), "keychain_locked"),
+        ] {
+            assert_eq!(crate::Error::from(error).code(), code);
+        }
+    }
+
+    // --- AC-10: the account check -------------------------------------------------------
+
+    fn account() -> BankAccount {
+        BankAccount {
+            id: 1,
+            label: "Main".into(),
+            account_number: "1000000005".into(),
+            bank_code: "2010".into(),
+            iban: None,
+            currency: Currency::Czk,
+            is_default: true,
+        }
+    }
+
+    fn statement(iban: Option<&str>, account_id: Option<&str>, bank: Option<&str>) -> Statement {
+        Statement {
+            iban: iban.map(Into::into),
+            account_id: account_id.map(Into::into),
+            bank_code: bank.map(Into::into),
+            currency: "CZK".into(),
+            movements: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn statement_of_the_same_account_is_accepted() {
+        for (iban, account_id, bank) in [
+            (Some(IBAN), Some("1000000005"), Some("2010")),
+            (Some(IBAN), None, None),
+            (Some("cz89 2010 0000 0010 0000 0005"), None, None),
+            // `accountId` padded to 16 digits (the document's "16n").
+            (Some(IBAN), Some("0000001000000005"), Some("2010")),
+            // An `accountId` in an unknown form does not outweigh the IBAN.
+            (Some(IBAN), Some("n/a"), Some("2010")),
+            // Without an IBAN the number and the bank code decide.
+            (None, Some("1000000005"), Some("2010")),
+        ] {
+            let statement = statement(iban, account_id, bank);
+            assert_eq!(statement.belongs_to(&account()), Ok(()), "{statement:?}");
+        }
+    }
+
+    #[test]
+    fn account_with_a_prefix_is_compared_whole() {
+        // The published example account 19-2000145399/0800.
+        let account = BankAccount {
+            account_number: "19-2000145399".into(),
+            bank_code: "0800".into(),
+            ..account()
+        };
+        for account_id in ["19-2000145399", "192000145399", "0000192000145399"] {
+            let same = statement(None, Some(account_id), Some("0800"));
+            assert_eq!(same.belongs_to(&account), Ok(()), "{account_id}");
+        }
+        let without_prefix = statement(None, Some("2000145399"), Some("0800"));
+        assert_eq!(
+            without_prefix.belongs_to(&account),
+            Err(BankError::AccountMismatch)
+        );
+    }
+
+    #[test]
+    fn statement_of_another_account_is_refused() {
+        for (iban, account_id, bank) in [
+            (Some(OTHER_IBAN), Some("1000000013"), Some("2010")),
+            (Some(OTHER_IBAN), None, None),
+            // Any one field that disagrees is enough.
+            (Some(OTHER_IBAN), Some("1000000005"), Some("2010")),
+            (Some(IBAN), Some("1000000013"), Some("2010")),
+            (Some(IBAN), Some("1000000005"), Some("0800")),
+            (None, Some("1000000013"), Some("2010")),
+            (None, Some("1000000005"), Some("0800")),
+        ] {
+            let statement = statement(iban, account_id, bank);
+            assert_eq!(
+                statement.belongs_to(&account()),
+                Err(BankError::AccountMismatch),
+                "{statement:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn statement_without_an_account_is_a_bad_response() {
+        assert_eq!(
+            statement(Some(IBAN), None, None).belongs_to(&account()),
+            Ok(())
+        );
+        assert_eq!(
+            statement(None, None, None).belongs_to(&account()),
+            Err(BankError::BadResponse)
+        );
+    }
+
+    #[test]
+    fn statement_in_another_currency_is_refused() {
+        let mut statement = statement(Some(IBAN), Some("1000000005"), Some("2010"));
+        statement.currency = "EUR".into();
+        assert_eq!(
+            statement.belongs_to(&account()),
+            Err(BankError::CurrencyMismatch)
+        );
+        let euro = BankAccount {
+            currency: Currency::Eur,
+            ..account()
+        };
+        assert_eq!(statement.belongs_to(&euro), Ok(()));
     }
 }

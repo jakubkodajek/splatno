@@ -159,3 +159,17 @@ Template:
 - State: branch claude/release-0.2.0; CI on main cannot start until
   Actions billing is fixed.
 - Next: once main's push CI run is green, tag v0.2.0 (docs/releasing.md).
+
+## 2026-12-26 - fio-bank-sync
+- Done: plan and API facts in `.work/fio-bank-sync/`, contract skeleton and
+  `splatno-keychain` crate (e144e93), docs slice: `docs/bank-sync.md`,
+  ADR-0003 (Proposed), scope text in the docs.
+- State: branch claude/project-thread-5gtb3e; core, keychain/CLI and desktop
+  slices in progress in parallel, so the docs describe the agreed design, not
+  finished code. No request was made to the real bank and no real keychain
+  was used.
+- Next: finish the slices, then compare `docs/bank-sync.md` with the code.
+- Blockers / open questions: the scope text in `AGENTS.md`,
+  `memory/project-context.md` and `.claude/` still says deferred until the
+  prepared patch is applied; the test with a real read-only token is Jakub's;
+  his answers to the questions in section 14 of the plan.

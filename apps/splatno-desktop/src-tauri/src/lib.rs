@@ -73,6 +73,8 @@ pub fn run() {
                 if let Some(deadlines) = state.obligation_alerts(today) {
                     notify::obligation_alerts(&handle, &deadlines);
                 }
+                // Last, because the bank or a keychain prompt may take long.
+                state.sync_banks();
             });
             Ok(())
         })
@@ -125,7 +127,103 @@ pub fn run() {
             commands::settings::save_obligation_settings,
             commands::obligations::obligations,
             commands::obligations::obligation_alerts,
+            commands::bank::bank_connections,
+            commands::bank::set_bank_provider,
+            commands::bank::save_bank_token,
+            commands::bank::remove_bank_token,
+            commands::bank::verify_bank_connection,
+            commands::bank::sync_bank_account,
+            commands::bank::bank_overview,
+            commands::bank::invoice_bank_payments,
+            commands::bank::assignable_invoices,
+            commands::bank::confirm_bank_payment,
+            commands::bank::reject_bank_match,
+            commands::bank::set_bank_movements_dismissed,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Splatno window");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    /// The text between `start` and the next `end`. The first occurrence is
+    /// the real list; this module comes after it in this file.
+    fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+        let (_, rest) = text.split_once(start).expect("start of the list");
+        rest.split_once(end).expect("end of the list").0
+    }
+
+    /// One trimmed entry per line, without comments and the final comma.
+    fn entries(list: &str) -> Vec<&str> {
+        list.lines()
+            .map(|line| line.trim().trim_end_matches(','))
+            .filter(|line| !line.is_empty() && !line.starts_with("//") && !line.starts_with('#'))
+            .collect()
+    }
+
+    /// As a set, after checking that nothing is listed twice.
+    fn unique(names: Vec<String>) -> BTreeSet<String> {
+        let set: BTreeSet<String> = names.iter().cloned().collect();
+        assert_eq!(set.len(), names.len(), "duplicate in {names:?}");
+        set
+    }
+
+    fn registered() -> BTreeSet<String> {
+        let list = between(include_str!("lib.rs"), "tauri::generate_handler![", "]");
+        unique(
+            entries(list)
+                .iter()
+                .map(|path| path.rsplit("::").next().unwrap_or(path).to_owned())
+                .collect(),
+        )
+    }
+
+    /// Tauri refuses a registered command that the manifest or the
+    /// permission set does not name, and only at run time.
+    #[test]
+    fn the_three_command_lists_agree() {
+        let registered = registered();
+        assert!(registered.contains("app_info"));
+
+        let build = include_str!("../build.rs");
+        let manifest = unique(
+            entries(between(build, "const COMMANDS: &[&str] = &[", "];"))
+                .iter()
+                .map(|name| name.trim_matches('"').to_owned())
+                .collect(),
+        );
+        assert_eq!(registered, manifest, "generate_handler! and build.rs");
+
+        let toml = include_str!("../permissions/app.toml");
+        let allowed = unique(
+            entries(between(toml, "permissions = [", "]"))
+                .iter()
+                .map(|name| {
+                    let name = name.trim_matches('"');
+                    let name = name.strip_prefix("allow-").expect("only allow- entries");
+                    name.replace('-', "_")
+                })
+                .collect(),
+        );
+        assert_eq!(registered, allowed, "generate_handler! and app.toml");
+    }
+
+    /// Every command the window calls exists.
+    #[test]
+    fn the_frontend_calls_only_registered_commands() {
+        let api = include_str!("../../src/lib/api.ts");
+        let object = between(api, "export const api = {", "\n};");
+        let called: Vec<&str> = object
+            .split("call<")
+            .skip(1)
+            .map(|rest| between(rest, ">(\"", "\""))
+            .collect();
+        assert!(called.len() > 40, "found only {}", called.len());
+        let registered = registered();
+        for name in called {
+            assert!(registered.contains(name), "{name} is not registered");
+        }
+    }
 }

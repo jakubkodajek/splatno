@@ -1,5 +1,6 @@
 <script lang="ts">
   import AiConnect from "../components/AiConnect.svelte";
+  import BankConnection from "../components/BankConnection.svelte";
   import DesignsSection from "../components/DesignsSection.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import TagManager from "../components/TagManager.svelte";
@@ -7,10 +8,12 @@
   import { api } from "../lib/api";
   import { date, localToday, minorToInput } from "../lib/format";
   import { i18n, issueMessage } from "../lib/i18n/index.svelte";
+  import type { SettingsSection } from "../lib/router.svelte";
   import type {
     ExpenseRate,
     AppInfo,
     CommandError,
+    ConnectionView,
     Issue,
     NewBankAccount,
     ObligationSettings,
@@ -21,7 +24,7 @@
     VatModeChange,
   } from "../lib/types";
 
-  let { info, section }: { info: AppInfo; section?: "obligations" } = $props();
+  let { info, section }: { info: AppInfo; section?: SettingsSection } = $props();
 
   const vatModes: VatMode[] = ["non_payer", "identified", "payer"];
   const expenseRates: ExpenseRate[] = ["80", "60", "40", "30"];
@@ -30,6 +33,7 @@
   let profile = $state<Profile | null>(null);
   let account = $state<NewBankAccount>(blankAccount());
   let vatChange = $state<VatModeChange>({ mode: "non_payer", effective_from: localToday() });
+  let connections = $state<ConnectionView[] | null>(null);
   let obligations = $state<ObligationSettingsForm | null>(null);
   let errors = $state<Record<string, CommandError | null>>({});
   let notices = $state<Record<string, boolean>>({});
@@ -78,9 +82,17 @@
     }
   }
 
+  async function loadConnections(): Promise<void> {
+    try {
+      connections = await api.bankConnections();
+      errors.bank = null;
+    } catch (e) {
+      errors.bank = e as CommandError;
+    }
+  }
+
   $effect(() => {
-    load();
-    loadObligations().then(() => {
+    Promise.all([load(), loadConnections(), loadObligations()]).then(() => {
       if (section) {
         // Wait for the section to render, bring it into view and move the
         // keyboard focus to its heading, so Tab continues inside it.
@@ -124,6 +136,7 @@
       const a = $state.snapshot(account);
       await api.addBankAccount({ ...a, iban: opt(a.iban) });
       account = blankAccount();
+      await loadConnections();
     });
 
   const saveObligations = () =>
@@ -297,6 +310,18 @@
         </label>
       </div>
       <div><button onclick={addAccount}>{m.addAccount}</button></div>
+    </section>
+
+    <section id="settings-bank">
+      <h2 id="settings-bank-title" tabindex="-1">{i18n.m.bank.title}</h2>
+      <p class="hint">{i18n.m.bank.intro}</p>
+      <ErrorBox error={errors.bank ?? null} />
+      {#if connections && connections.length === 0}
+        <p class="muted">{i18n.m.bank.noAccounts}</p>
+      {/if}
+      {#each connections ?? [] as connection (connection.bank_account_id)}
+        <BankConnection {connection} onchanged={loadConnections} />
+      {/each}
     </section>
 
     <section>

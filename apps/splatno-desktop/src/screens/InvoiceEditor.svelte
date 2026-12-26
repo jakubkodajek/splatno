@@ -2,6 +2,8 @@
   // Draft editor on the left, PDF preview on the right. Issued invoices
   // open read-only. Totals come from core (preview_totals) as the user types.
   import ErrorBox from "../components/ErrorBox.svelte";
+  import MovementInfo from "../components/MovementInfo.svelte";
+  import PaymentSuggestions from "../components/PaymentSuggestions.svelte";
   import StatusLabel from "../components/StatusLabel.svelte";
   import TagPicker from "../components/TagPicker.svelte";
   import { blankLine } from "../lib/actions";
@@ -16,6 +18,7 @@
     DraftForm,
     EmailText,
     InvoiceDetail,
+    InvoicePayments,
     Issue,
     Tag,
     TotalsPreview,
@@ -48,6 +51,8 @@
   let reminder = $state<EmailText | null>(null);
   let deliveredOn = $state(localToday());
   let notice = $state<string | null>(null);
+  let payments = $state<InvoicePayments | null>(null);
+  let paymentsError = $state<CommandError | null>(null);
   let trip = $state<TripForm | null>(null);
   let tripError = $state<CommandError | null>(null);
 
@@ -87,8 +92,21 @@
       dirty = false;
       error = null;
       loadPreview();
+      await loadPayments();
     } catch (e) {
       error = e as CommandError;
+    }
+  }
+
+  /** Bank payments of an issued invoice: linked ones and suggestions. */
+  async function loadPayments(): Promise<void> {
+    if (!detail || detail.invoice.status === "draft") return;
+    try {
+      payments = await api.invoiceBankPayments(id);
+      paymentsError = null;
+    } catch (e) {
+      payments = null;
+      paymentsError = e as CommandError;
     }
   }
 
@@ -649,6 +667,29 @@
             </tr>
           </tbody>
         </table>
+      {/if}
+
+      {#if !isDraft}
+        <ErrorBox error={paymentsError} />
+        {#if payments && payments.linked.length > 0}
+          <section class="card">
+            <h2>{i18n.m.payments.linked}</h2>
+            {#each payments.linked as movement (movement.id)}
+              <MovementInfo {movement} />
+            {/each}
+          </section>
+        {/if}
+        {#if payments}
+          <PaymentSuggestions
+            title={i18n.m.payments.suggestedHere}
+            suggestions={payments.suggestions}
+            currentInvoice={id}
+            onchanged={async () => {
+              await load();
+              refresh.bump();
+            }}
+          />
+        {/if}
       {/if}
 
       {#if notice}<p class="muted" role="status">{notice}</p>{/if}

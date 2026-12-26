@@ -5,22 +5,44 @@
 //! not see bank data. Deciding about a payment is for the desktop app only,
 //! because a confirmed payment cannot be taken back.
 //!
-//! Contract skeleton: after the actor check every function returns
-//! `Error::Conflict("bank_not_connected")`.
+//! This file connects accounts; `download` asks the bank, `payments` matches
+//! and confirms. The keychain and the network are never touched inside a
+//! transaction: both can take long (a password prompt, a timeout) and would
+//! hold the write lock.
 
-use chrono::{DateTime, NaiveDate, Utc};
+mod download;
+mod payments;
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use rusqlite::Connection;
 use serde::Serialize;
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::bank::{SecretStore, Transport};
-use crate::db::Database;
+use crate::bank::{BankToken, SecretStore};
+use crate::db::{self, Database};
 use crate::domain::actor::Actor;
-use crate::domain::bank_movement::BankProvider;
+use crate::domain::bank::czech_iban;
+use crate::domain::bank_movement::{BankConnection, BankProvider};
 use crate::domain::invoice::InvoiceStatus;
 use crate::domain::payment_match::{CheckReason, MatchKind};
-use crate::error::{Error, Result};
+use crate::domain::profile::BankAccount;
+use crate::error::{Error, Result, check};
 use crate::money::{Amount, Currency};
-use crate::service::{require_gui, require_not_mcp};
+use crate::service::require_not_mcp;
+
+pub use download::{sync, sync_due, verify};
+pub use payments::{
+    assignable_invoices, confirm_payment, invoice_payments, overview, reject_match, set_dismissed,
+};
+
+/// The bank code of Fio banka; its API serves its own accounts only.
+const FIO_BANK_CODE: &str = "2010";
+
+/// Shortest time between two requests with one token. Fio allows one per 30
+/// seconds (API Bankovnictví v1.9, 5.2 and ch. 8); one more second covers
+/// clocks and transport.
+const MIN_INTERVAL: Duration = Duration::seconds(31);
 
 /// The current time, passed in so tests can set it.
 pub type Clock<'a> = &'a dyn Fn() -> DateTime<Utc>;
@@ -162,150 +184,237 @@ pub struct InvoicePayments {
 /// Chooses where an account's movements come from. Leaving `fio` deletes the
 /// token first; if that fails, nothing changes.
 pub fn set_provider(
-    _db: &mut Database,
+    db: &mut Database,
     actor: Actor,
-    _account_id: i64,
-    _provider: BankProvider,
-    _secrets: &dyn SecretStore,
+    account_id: i64,
+    provider: BankProvider,
+    secrets: &dyn SecretStore,
 ) -> Result<()> {
-    require_not_mcp(actor, "set_provider")?;
-    not_implemented()
+    require_not_mcp(actor, "set_bank_provider")?;
+    let (account, old) = db.read(|tx| {
+        let account = load_account(tx, account_id)?;
+        check_provider(tx, &account, provider)?;
+        Ok((account, db::bank::connection(tx, account_id)?))
+    })?;
+    if old.as_ref().map_or(BankProvider::None, |c| c.provider) == provider {
+        return Ok(());
+    }
+    if let Some(old) = old.filter(|c| c.provider == BankProvider::Fio) {
+        // Without a saved token there is most likely no entry. Try anyway,
+        // but a computer without a keychain must not get stuck on Fio.
+        match secrets.delete(&token_key(&account)?) {
+            Err(error) if old.token_saved_at.is_some() => return Err(bank_error(error)),
+            _ => {}
+        }
+    }
+    db.write(|tx| {
+        // Another process may have connected the same account meanwhile.
+        check_provider(tx, &account, provider)?;
+        db::bank::set_provider(tx, account_id, provider)?;
+        audit(
+            tx,
+            actor,
+            account_id,
+            "set_provider",
+            &json!({ "provider": provider }),
+        )
+    })
 }
 
 /// Stores the token in the keychain. The account must use provider `fio`.
 pub fn save_token(
-    _db: &mut Database,
+    db: &mut Database,
     actor: Actor,
-    _account_id: i64,
-    _raw: &str,
-    _secrets: &dyn SecretStore,
+    account_id: i64,
+    raw: &str,
+    secrets: &dyn SecretStore,
 ) -> Result<()> {
-    require_not_mcp(actor, "save_token")?;
-    not_implemented()
+    require_not_mcp(actor, "save_bank_token")?;
+    let token = match BankToken::parse(raw) {
+        Ok(token) => token,
+        Err(issue) => return check(vec![issue]),
+    };
+    let account = db.read(|tx| Ok(load_connected(tx, account_id)?.0))?;
+    let key = token_key(&account)?;
+    secrets.set(&key, &token).map_err(bank_error)?;
+    let saved = db.write(|tx| {
+        load_connected(tx, account_id)?;
+        db::bank::set_token_saved(tx, account_id, Some(db::sql_now()))?;
+        audit(tx, actor, account_id, "save_token", &json!({}))
+    });
+    if matches!(saved, Err(Error::Conflict("bank_not_connected"))) {
+        // Disconnected while the keychain was asking: leave no token behind
+        // that no setting shows.
+        secrets.delete(&key).map_err(bank_error)?;
+        return Err(Error::Conflict("bank_connection_changed"));
+    }
+    saved
 }
 
 /// Deletes the token from the keychain.
 pub fn remove_token(
-    _db: &mut Database,
+    db: &mut Database,
     actor: Actor,
-    _account_id: i64,
-    _secrets: &dyn SecretStore,
+    account_id: i64,
+    secrets: &dyn SecretStore,
 ) -> Result<()> {
-    require_not_mcp(actor, "remove_token")?;
-    not_implemented()
+    require_not_mcp(actor, "remove_bank_token")?;
+    let account = db.read(|tx| Ok(load_connected(tx, account_id)?.0))?;
+    secrets.delete(&token_key(&account)?).map_err(bank_error)?;
+    db.write(|tx| {
+        db::bank::set_token_saved(tx, account_id, None)?;
+        audit(tx, actor, account_id, "remove_token", &json!({}))
+    })
 }
 
-/// Asks the bank for today's movements to check that the token works and
-/// belongs to this account. Stores no movement, but uses up the 30 seconds.
-pub fn verify(
-    _db: &mut Database,
+/// Every bank account with the state of its connection now.
+pub fn connections(db: &mut Database, actor: Actor) -> Result<Vec<ConnectionView>> {
+    connections_at(db, actor, db::sql_now())
+}
+
+/// [`connections`] at a given time, which decides
+/// [`ConnectionView::next_request_at`].
+pub fn connections_at(
+    db: &mut Database,
     actor: Actor,
-    _account_id: i64,
-    _secrets: &dyn SecretStore,
-    _transport: &dyn Transport,
-    _clock: Clock<'_>,
+    now: DateTime<Utc>,
+) -> Result<Vec<ConnectionView>> {
+    require_not_mcp(actor, "bank_connections")?;
+    db.read(|tx| {
+        db::profile::bank_accounts(tx)?
+            .into_iter()
+            .map(|account| {
+                let connection = db::bank::connection(tx, account.id)?;
+                Ok(connection_view(account, connection, now))
+            })
+            .collect()
+    })
+}
+
+fn connection_view(
+    account: BankAccount,
+    connection: Option<BankConnection>,
+    now: DateTime<Utc>,
+) -> ConnectionView {
+    let mut view = ConnectionView {
+        bank_account_id: account.id,
+        label: account.label,
+        account_number: account.account_number,
+        bank_code: account.bank_code,
+        currency: account.currency,
+        provider: BankProvider::None,
+        token_set: false,
+        verified_at: None,
+        last_success_at: None,
+        synced_to: None,
+        last_error: None,
+        last_error_at: None,
+        next_request_at: None,
+    };
+    if let Some(connection) = connection {
+        view.provider = connection.provider;
+        view.token_set = connection.token_saved_at.is_some();
+        view.verified_at = connection.verified_at;
+        view.last_success_at = connection.last_success_at;
+        view.synced_to = connection.synced_to;
+        view.last_error = connection.last_error;
+        view.last_error_at = connection.last_error_at;
+        view.next_request_at = connection
+            .last_request_at
+            .filter(|last| requested_within(Some(*last), now, MIN_INTERVAL))
+            .map(|last| last + MIN_INTERVAL);
+    }
+    view
+}
+
+// --- Shared helpers ----------------------------------------------------------------
+
+/// Whether the last request was less than `interval` ago. One in the future
+/// (the clock was moved back) does not count, or it could block for years;
+/// the bank's own refusal is the backstop.
+fn requested_within(last: Option<DateTime<Utc>>, now: DateTime<Utc>, interval: Duration) -> bool {
+    last.is_some_and(|last| {
+        let elapsed = now - last;
+        elapsed >= Duration::zero() && elapsed < interval
+    })
+}
+
+fn load_account(conn: &Connection, id: i64) -> Result<BankAccount> {
+    db::profile::bank_accounts(conn)?
+        .into_iter()
+        .find(|account| account.id == id)
+        .ok_or_else(|| Error::not_found("bank_account", id))
+}
+
+/// The account and its connection, if the connection can ask a bank.
+fn load_connected(conn: &Connection, id: i64) -> Result<(BankAccount, BankConnection)> {
+    let account = load_account(conn, id)?;
+    let connection =
+        db::bank::connection(conn, id)?.ok_or(Error::Conflict("bank_not_connected"))?;
+    match connection.provider {
+        BankProvider::Fio => Ok((account, connection)),
+        BankProvider::None | BankProvider::Moneta | BankProvider::Other => {
+            Err(Error::Conflict("bank_not_connected"))
+        }
+    }
+}
+
+fn check_provider(conn: &Connection, account: &BankAccount, provider: BankProvider) -> Result<()> {
+    match provider {
+        BankProvider::None | BankProvider::Other => Ok(()),
+        BankProvider::Moneta => Err(Error::Conflict("bank_provider_unavailable")),
+        BankProvider::Fio if account.bank_code != FIO_BANK_CODE => {
+            Err(Error::Conflict("bank_provider_wrong_bank"))
+        }
+        BankProvider::Fio => check_not_connected_twice(conn, account),
+    }
+}
+
+/// One account entered twice would share a token and store every payment
+/// twice.
+fn check_not_connected_twice(conn: &Connection, account: &BankAccount) -> Result<()> {
+    let key = token_key(account)?;
+    for other in db::profile::bank_accounts(conn)? {
+        if other.id == account.id || token_key(&other).ok().as_ref() != Some(&key) {
+            continue;
+        }
+        let connection = db::bank::connection(conn, other.id)?;
+        if connection.is_some_and(|c| c.provider == BankProvider::Fio) {
+            return Err(Error::Conflict("bank_account_duplicate"));
+        }
+    }
+    Ok(())
+}
+
+/// The keychain entry of an account's token. Made of the account number, not
+/// the row id: a demo database has an account 1 too.
+fn token_key(account: &BankAccount) -> Result<String> {
+    // Accounts are checked when they are added, so there is always an IBAN.
+    let iban = czech_iban(&account.account_number, &account.bank_code)
+        .ok_or(Error::Conflict("bank_provider_wrong_bank"))?;
+    Ok(format!("fio:{iban}:{}", account.currency))
+}
+
+/// A keychain failure as a core error.
+fn bank_error(error: crate::bank::SecretError) -> Error {
+    Error::Bank(error.into())
+}
+
+/// Audit entry of a connection. `diff` holds counts, days and codes only:
+/// never a name, amount, symbol or token.
+fn audit(
+    conn: &Connection,
+    actor: Actor,
+    account_id: i64,
+    action: &str,
+    diff: &serde_json::Value,
 ) -> Result<()> {
-    require_not_mcp(actor, "verify")?;
-    not_implemented()
-}
-
-/// Downloads new movements of one account. The request runs between two
-/// transactions, never inside one.
-pub fn sync(
-    _db: &mut Database,
-    actor: Actor,
-    _account_id: i64,
-    _secrets: &dyn SecretStore,
-    _transport: &dyn Transport,
-    _clock: Clock<'_>,
-) -> Result<SyncReport> {
-    require_not_mcp(actor, "sync")?;
-    not_implemented()
-}
-
-/// Syncs every connected account with a token whose last request is older
-/// than an hour. One account's failure does not stop the others.
-pub fn sync_due(
-    _db: &mut Database,
-    actor: Actor,
-    _secrets: &dyn SecretStore,
-    _transport: &dyn Transport,
-    _clock: Clock<'_>,
-) -> Result<Vec<AccountRun>> {
-    require_not_mcp(actor, "sync_due")?;
-    not_implemented()
-}
-
-/// Every bank account with the state of its connection.
-pub fn connections(_db: &mut Database, actor: Actor) -> Result<Vec<ConnectionView>> {
-    require_not_mcp(actor, "connections")?;
-    not_implemented()
-}
-
-/// Suggestions, unmatched and dismissed movements of all accounts.
-pub fn overview(_db: &mut Database, actor: Actor) -> Result<BankOverview> {
-    require_not_mcp(actor, "overview")?;
-    not_implemented()
-}
-
-/// The linked payments of an invoice and the suggestions for it.
-pub fn invoice_payments(
-    _db: &mut Database,
-    actor: Actor,
-    _invoice_id: Uuid,
-) -> Result<InvoicePayments> {
-    require_not_mcp(actor, "invoice_payments")?;
-    not_implemented()
-}
-
-/// Every open or paid invoice, for assigning a movement by hand; best match
-/// first, then by due date.
-pub fn assignable_invoices(
-    _db: &mut Database,
-    actor: Actor,
-    _movement_id: i64,
-) -> Result<Vec<InvoiceCandidate>> {
-    require_not_mcp(actor, "assignable_invoices")?;
-    not_implemented()
-}
-
-/// Links a movement to an invoice and, if the invoice is open, marks it paid
-/// on the booking day. `expected` is the kind the user saw; if it changed
-/// since, nothing happens (`bank_match_changed`).
-pub fn confirm_payment(
-    _db: &mut Database,
-    actor: Actor,
-    _movement_id: i64,
-    _invoice_id: Uuid,
-    _expected: MatchKind,
-) -> Result<()> {
-    require_gui(actor, "confirm_payment")?;
-    not_implemented()
-}
-
-/// Stops suggesting this invoice for this movement.
-pub fn reject_match(
-    _db: &mut Database,
-    actor: Actor,
-    _movement_id: i64,
-    _invoice_id: Uuid,
-) -> Result<()> {
-    require_gui(actor, "reject_match")?;
-    not_implemented()
-}
-
-/// Marks movements as "not an invoice payment", or brings them back.
-pub fn set_dismissed(
-    _db: &mut Database,
-    actor: Actor,
-    _movement_ids: &[i64],
-    _dismissed: bool,
-) -> Result<()> {
-    require_gui(actor, "set_dismissed")?;
-    not_implemented()
-}
-
-/// Placeholder of the contract skeleton; goes away with the last body.
-fn not_implemented<T>() -> Result<T> {
-    Err(Error::Conflict("bank_not_connected"))
+    db::audit::record(
+        conn,
+        actor,
+        "bank_account",
+        &account_id.to_string(),
+        action,
+        diff,
+    )
 }

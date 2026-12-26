@@ -3,10 +3,12 @@
 mod common;
 
 use chrono::{TimeZone, Utc};
+use common::bank::*;
 use common::*;
 use rusqlite::params;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::contact::ContactData;
+use splatno_core::domain::payment_match::MatchKind;
 use splatno_core::export;
 use splatno_core::service;
 
@@ -90,4 +92,52 @@ fn exports_every_table_and_document() {
     assert_eq!(err.code(), "export_exists");
     let err = export::export_all(&mut db, Actor::Mcp, parent.path(), now).expect_err("mcp");
     assert_eq!(err.code(), "gui_only");
+}
+
+/// AC-16: bank data is in the export, and bank text cannot become a formula.
+#[test]
+fn exports_bank_movements_and_links() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("8500.00", date(2026, 12, 1));
+    let vs = invoice.variable_symbol.clone().expect("vs");
+    bench.sync(&[
+        row(1, "2026-12-10", "8500.00").vs(&vs),
+        row(2, "2026-12-11", "50.00")
+            .text(10, "=HYPERLINK(\"http://example.invalid\")")
+            .text(16, "@SUM(A1)"),
+        row(3, "2026-12-12", "-1234.50"),
+    ]);
+    bench
+        .confirm(1, invoice.id, MatchKind::Exact)
+        .expect("confirm");
+    let second = bench.movement(2);
+    service::bank::reject_match(&mut bench.db, Actor::Gui, second, invoice.id).expect("reject");
+
+    let parent = tempfile::tempdir().expect("tempdir");
+    let report =
+        export::export_all(&mut bench.db, Actor::Cli, parent.path(), noon()).expect("export");
+    let json: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(report.path.join("splatno-export.json")).expect("json"),
+    )
+    .expect("parse");
+    assert_eq!(json["format"], 1, "only additions");
+    for (table, rows) in [
+        ("bank_connections", 1),
+        ("bank_movements", 3),
+        ("bank_payment_links", 1),
+        ("bank_match_rejections", 1),
+    ] {
+        assert_eq!(json[table].as_array().map(Vec::len), Some(rows), "{table}");
+    }
+    assert_eq!(json["bank_movements"][0]["bank_ref"], "1");
+    assert_eq!(json["bank_movements"][0]["amount"], 850_000);
+    assert_eq!(json["bank_connections"][0]["provider"], "fio");
+
+    let csv = std::fs::read_to_string(report.path.join("bank_movements.csv")).expect("csv");
+    assert_eq!(csv.lines().count(), 4, "{csv}");
+    assert!(csv.contains("8500.00"), "{csv}");
+    assert!(csv.contains("'=HYPERLINK"), "{csv}");
+    assert!(csv.contains("'@SUM"), "{csv}");
+    // Numbers stay numbers.
+    assert!(csv.contains(",-1234.50"), "{csv}");
 }

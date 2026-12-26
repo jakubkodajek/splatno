@@ -7,6 +7,7 @@
 //!   contacts.csv          spreadsheet views of the main tables
 //!   invoices.csv
 //!   invoice_lines.csv
+//!   bank_movements.csv
 //!   audit_log.csv
 //!   documents/20260001.pdf
 //! ```
@@ -26,6 +27,7 @@ use crate::backup::{BackupProblem, files, snapshot_name};
 use crate::db::{self, Database, create_private_dir};
 use crate::domain::actor::Actor;
 use crate::domain::audit::AuditEntry;
+use crate::domain::bank_movement::{BankConnection, MatchRejection, MovementRecord, PaymentLink};
 use crate::domain::contact::Contact;
 use crate::domain::invoice::Invoice;
 use crate::domain::pending::PendingAction;
@@ -66,6 +68,12 @@ pub struct ExportData {
     /// Which design each issued invoice was printed with (invoices with the
     /// built-in look are not listed).
     pub invoice_designs: Vec<InvoiceDesign>,
+    /// Added with schema 9, like the next three. The bank token is not in the
+    /// database, so it is not here either.
+    pub bank_connections: Vec<BankConnection>,
+    pub bank_movements: Vec<MovementRecord>,
+    pub bank_payment_links: Vec<PaymentLink>,
+    pub bank_match_rejections: Vec<MatchRejection>,
 }
 
 /// One issued invoice and the design it was printed with.
@@ -197,6 +205,10 @@ pub fn export_all(
                     design_id,
                 })
                 .collect(),
+            bank_connections: db::bank::connections(tx)?,
+            bank_movements: db::bank::movement_records(tx)?,
+            bank_payment_links: db::bank::links(tx)?,
+            bank_match_rejections: db::bank::rejections(tx)?,
         })
     })?;
 

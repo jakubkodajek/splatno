@@ -1,16 +1,43 @@
 <script lang="ts">
   import ErrorBox from "../components/ErrorBox.svelte";
   import Meter from "../components/Meter.svelte";
+  import PaymentSuggestions from "../components/PaymentSuggestions.svelte";
   import { api } from "../lib/api";
   import { date, money } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
   import { router } from "../lib/router.svelte";
-  import type { CommandError, Dashboard, PaymentAlerts } from "../lib/types";
+  import type { BankOverview, CommandError, Dashboard, PaymentAlerts } from "../lib/types";
 
   let data = $state<Dashboard | null>(null);
   let alerts = $state<PaymentAlerts | null>(null);
   let error = $state<CommandError | null>(null);
+
+  /** The app downloads payments in the background after it starts and has
+   *  no way to tell the window, so the local data is read again. */
+  const BANK_RELOAD_MS = 30_000;
+  let bank = $state<BankOverview | null>(null);
+
+  const exact = $derived(
+    (bank?.suggestions ?? []).filter((s) => s.candidates.some((c) => c.kind === "exact")),
+  );
+  const toCheck = $derived((bank?.suggestions.length ?? 0) - exact.length);
+
+  async function loadBank(): Promise<void> {
+    try {
+      bank = await api.bankOverview();
+    } catch {
+      // An extra on this screen: Platby shows the error.
+      bank = null;
+    }
+  }
+
+  $effect(() => {
+    void refresh.tick;
+    loadBank();
+    const timer = setInterval(loadBank, BANK_RELOAD_MS);
+    return () => clearInterval(timer);
+  });
 
   $effect(() => {
     void refresh.tick;
@@ -29,6 +56,14 @@
 
   const m = $derived(i18n.m.dashboard);
 </script>
+
+{#snippet morePayments()}
+  <div>
+    <button class="link" onclick={() => router.go({ name: "payments" })}>
+      {i18n.m.payments.more(toCheck)}
+    </button>
+  </div>
+{/snippet}
 
 <div class="screen">
   <div class="screen-header">
@@ -78,6 +113,18 @@
           </button>
         {/if}
       </div>
+    {/if}
+
+    {#if bank?.connected}
+      <PaymentSuggestions
+        title={i18n.m.payments.dashboardTitle}
+        suggestions={exact}
+        onchanged={async () => {
+          await loadBank();
+          refresh.bump();
+        }}
+        footer={toCheck > 0 ? morePayments : undefined}
+      />
     {/if}
 
     {#if data.send_deadlines.length > 0}

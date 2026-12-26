@@ -19,7 +19,8 @@ are in `docs/architecture.md`.
    non-test code, a write that is not one transaction with one audit entry.
 4. **Security:** actor checks missing or in a front end, untrusted text
    reaching Typst source or SPAYD unescaped, path traversal, wider Tauri
-   capabilities or CSP, secrets or personal data in code, logs or fixtures.
+   capabilities or CSP, secrets or personal data in code, logs or fixtures,
+   the bank token anywhere but the OS keychain, bank data reachable over MCP.
 5. **Data safety:** an edited shipped migration, a table rebuild that drops
    triggers, a restore that can overwrite good data.
 6. **Tests:** changed behaviour without a test that fails on the old code;
@@ -35,7 +36,8 @@ are in `docs/architecture.md`.
 - Formatting and anything clippy with `-D warnings` already enforces.
 - Personal style preferences.
 - Speculative issues without a concrete failing input.
-- Deferred scope (bank sync) being absent.
+- Deferred scope (Moneta, statement-file import, payment orders) being absent.
+  Read-only Fio sync is in scope since 2026-12-26 (`docs/bank-sync.md`).
 - The accepted risk that an AI client with shell access could edit the
   SQLite file directly (triggers are the last line), unless the diff makes
   it worse.

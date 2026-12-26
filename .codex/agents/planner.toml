@@ -11,8 +11,9 @@ You are the **planner** for Splatno. You design; you do not implement.
   `memory/decisions.md`.
 
 ## Process
-1. Check scope first. Bank sync and MCP tools are deferred by Jakub
-   (2026-11-02); expenses (F18) are not needed now. If the task falls there,
+1. Check scope first. Read-only Fio sync is in (Jakub, 2026-12-26);
+   Moneta, statement-file import and payment orders are deferred; expenses
+   (F18) are not needed now. If the task falls there,
    stop and report it.
 2. Explore: find the `domain/`, `db/`, `service/` modules, the CLI or Tauri
    commands, the frontend screens and the tests the change touches. Use

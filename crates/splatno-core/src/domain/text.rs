@@ -1,4 +1,5 @@
-//! Checks for free text that ends up printed on invoices.
+//! Checks for free text that ends up printed on invoices, and cleaning of
+//! text that comes from a bank.
 //!
 //! Text may come from AI clients, so besides a length cap it must not hold
 //! control characters or Unicode bidirectional overrides, which can make the
@@ -32,9 +33,64 @@ fn is_forbidden(c: char, multiline: bool) -> bool {
     (c.is_control() && !allowed_whitespace) || bidi_control
 }
 
+/// Cleans text from a source that cannot be asked to correct it (a bank), so
+/// that the result always passes [`check`] with `max_chars`, single-line:
+/// control characters and line separators become spaces, bidirectional
+/// controls and zero-width characters are removed, the rest is trimmed and
+/// cut to `max_chars` characters. Empty text is `None`.
+pub fn sanitize(value: &str, max_chars: usize) -> Option<String> {
+    let cleaned: String = value
+        .chars()
+        .filter(|c| !is_invisible(*c))
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cut: String = cleaned.trim().chars().take(max_chars).collect();
+    let cut = cut.trim_end();
+    (!cut.is_empty()).then(|| cut.to_owned())
+}
+
+/// Characters that show nothing but can reorder or disguise the text around
+/// them: bidirectional controls, zero-width characters, the byte order mark.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitized_text_always_passes_the_check() {
+        for value in [
+            "Příliš žluťoučký kůň",
+            "a\u{0007}b\nc\u{0085}d\u{2028}e",
+            "\u{FEFF}x\u{202E}y\u{2066}z\u{2069}\u{200B}\u{061C}",
+            "abcd efgh",
+        ] {
+            let clean = sanitize(value, 5).expect("text");
+            assert_eq!(check(&clean, 5, false), None, "{clean:?}");
+            assert_eq!(clean, clean.trim());
+        }
+        assert_eq!(sanitize("a\u{0007}b\nc", 20).as_deref(), Some("a b c"));
+        // The cut may end in a space.
+        assert_eq!(sanitize("abcd efgh", 5).as_deref(), Some("abcd"));
+        assert_eq!(sanitize(" \u{200B}\u{0000} ", 20), None);
+        assert_eq!(sanitize("", 20), None);
+    }
 
     #[test]
     fn accepts_normal_text() {

@@ -21,6 +21,10 @@ desktop app.
 | create, edit and duplicate drafts | backups, restore, export, files on disk |
 | **request** that a draft be issued | |
 
+The AI has no access to [bank sync](bank-sync.md): no tool lists movements,
+counterparties or suggested matches, and core refuses `Actor::Mcp` there. It
+sees only that an invoice is paid and since when.
+
 The rule is enforced in `splatno-core` for `Actor::Mcp`, not in the server,
 so a modified client cannot get around it (`service::require_gui`,
 `service::require_not_mcp`). Everything the AI changes is in the audit log
@@ -38,7 +42,8 @@ A typical flow:
    approval is refused, so you always approve exactly what you saw.
 4. Later: "Who hasn't paid yet?" The AI calls `list_overdue_invoices` and
    `get_reminder_text`, and gives you the reminder text to send.
-5. When the money arrives, you mark the invoice paid in the desktop app.
+5. When the money arrives, you mark the invoice paid in the desktop app, or
+   confirm the payment that bank sync suggests.
 
 The AI only sees what is in Splatno, and anything it reads is sent to the
 AI provider as part of the conversation, like any other text you paste.

@@ -106,8 +106,8 @@ with a key that a GitHub environment guards behind a required reviewer.
 Splatno has neither:
 
 - It has no auto-updater, so there is no key whose theft would let anyone
-  push an update to an installed app. An updater would also be a second
-  network call, and the project allows only ARES.
+  push an update to an installed app. An updater would also be another
+  network call, and the project allows only ARES and the Fio API.
 - The workflow was written while the repository was private, where GitHub
   Free and Pro give environments no required reviewers ([GitHub docs:
   Deployments and

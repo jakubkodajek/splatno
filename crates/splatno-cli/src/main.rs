@@ -1,8 +1,8 @@
 //! `splatno` command-line tool.
 //!
 //! Creates and inspects the database, exports issued invoices (PDF, e-mail
-//! text), manages recurring templates, invoice designs, backups and full
-//! exports, and runs scheduled work (`run-due`). `splatno mcp` is a local MCP
+//! text), manages recurring templates, invoice designs, bank connections,
+//! backups and full exports, and runs scheduled work (`run-due`). `splatno mcp` is a local MCP
 //! server for AI clients (the `splatno-mcp` crate, `docs/mcp.md`); the
 //! desktop app serves the same with `Splatno mcp`.
 //!
@@ -12,19 +12,23 @@
 //! notice.
 
 mod backup_cmd;
+mod bank_cmd;
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use chrono::{Datelike, Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate, Utc};
 use clap::{Args, Parser, Subcommand};
 use splatno_core::Database;
+use splatno_core::bank::fio::HttpTransport;
 use splatno_core::db::migrations::LATEST_VERSION;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::recurring::{RecurringTemplate, Schedule, TemplateData};
 use splatno_core::output::email::EmailText;
 use splatno_core::service;
 use splatno_core::service::recurring;
+use splatno_keychain::OsKeychain;
 
 /// Every change made through this tool is recorded with this actor.
 const ACTOR: Actor = Actor::Cli;
@@ -95,7 +99,8 @@ enum Command {
         to: PathBuf,
     },
     /// Do all scheduled work that is due: create drafts from recurring
-    /// templates, back up, then list overdue and soon-due invoices and tax and
+    /// templates, download movements of connected bank accounts (at most once
+    /// an hour), back up, then list overdue and soon-due invoices and tax and
     /// insurance deadlines of the next 7 days. Meant for the OS scheduler (cron, launchd,
     /// Task Scheduler; see docs/scheduling.md); safe to run as often as you
     /// like. Exits with status 1 if any step failed.
@@ -121,6 +126,11 @@ enum Command {
     /// format is described in docs/invoice-designs.md.
     #[command(subcommand)]
     Design(DesignCommand),
+    /// Connect bank accounts (Fio) and download their movements; see
+    /// docs/bank-sync.md. Deciding which invoice a payment belongs to stays
+    /// in the desktop app.
+    #[command(subcommand)]
+    Bank(bank_cmd::BankCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -267,6 +277,15 @@ fn main() -> Result<()> {
             out(format_args!("{}", serde_json::to_string_pretty(&report)?));
         }
         Command::Design(command) => run_design(&mut open(&path)?, command)?,
+        Command::Bank(command) => {
+            let mut db = open(&path)?;
+            let stdin = std::io::stdin();
+            let input = bank_cmd::TokenInput {
+                is_terminal: stdin.is_terminal(),
+                reader: &mut stdin.lock(),
+            };
+            with_bank_io(|io| bank_cmd::run(&mut db, command, io, input))?;
+        }
     }
     Ok(())
 }
@@ -290,9 +309,21 @@ pub(crate) fn open(path: &Path) -> Result<Database> {
     Database::open(path).with_context(|| format!("cannot open {}", path.display()))
 }
 
+/// Calls `f` with the real keychain, bank and clock. The clock is always the
+/// real one, also under `SPLATNO_TEST_TODAY`: the bank's 30 seconds are.
+fn with_bank_io<T>(f: impl FnOnce(&bank_cmd::Io<'_>) -> T) -> T {
+    f(&bank_cmd::Io {
+        secrets: &OsKeychain::new(),
+        transport: &HttpTransport::new(),
+        clock: &Utc::now,
+        out: &out,
+        err: &|line| eprintln!("{line}"),
+    })
+}
+
 /// Every scheduled step, in order. Each step runs even if an earlier one
 /// failed; the command fails if any step did. The backup runs last so it
-/// includes the drafts created before it.
+/// includes the drafts and bank movements that came before it.
 fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
     let mut failed = false;
 
@@ -303,6 +334,8 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
             failed = true;
         }
     }
+
+    failed |= with_bank_io(|io| bank_cmd::run_due_step(db, io));
 
     if let Err(error) = backup_cmd::run_due_step(db) {
         eprintln!("backup: {error:#}");

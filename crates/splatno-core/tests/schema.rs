@@ -301,3 +301,220 @@ fn version_4_file_migrates_to_obligation_settings() {
         splatno_core::domain::obligations::ObligationSettings::default()
     );
 }
+
+// --- 0009: bank sync (AC-13) ---------------------------------------------------
+
+const BANK_TABLES: [&str; 4] = [
+    "bank_connections",
+    "bank_movements",
+    "bank_payment_links",
+    "bank_match_rejections",
+];
+
+/// Inserts a movement of account 1 directly.
+fn insert_movement(db: &Database, id: i64, amount_minor: i64) -> rusqlite::Result<usize> {
+    db.conn().execute(
+        "INSERT INTO bank_movements (id, bank_account_id, provider, bank_ref, booked_on,
+                                     amount_minor, currency, downloaded_at)
+         VALUES (?1, 1, 'fio', ?1, '2026-11-20', ?2, 'CZK', '2026-11-20T10:00:00Z')",
+        params![id, amount_minor],
+    )
+}
+
+fn link(db: &Database, movement: i64, invoice: &str) -> rusqlite::Result<usize> {
+    db.conn().execute(
+        "INSERT INTO bank_payment_links (movement_id, invoice_id, match_kind, created_by,
+                                         created_at)
+         VALUES (?1, ?2, 'exact', 'gui', '2026-11-20T10:00:00Z')",
+        params![movement, invoice],
+    )
+}
+
+fn assert_refused(result: rusqlite::Result<usize>, code: &str) {
+    let err = result.expect_err("must be refused");
+    assert!(err.to_string().contains(code), "{err}");
+}
+
+#[test]
+fn stored_movements_are_immutable() {
+    let (db, id) = issued_invoice();
+    insert_movement(&db, 1, 850_000).expect("movement");
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT name FROM pragma_table_info('bank_movements')")
+        .expect("prepare");
+    let columns: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("columns");
+    assert_eq!(columns.len(), 20);
+    for column in columns.iter().filter(|c| *c != "dismissed_at") {
+        // A changed value that satisfies the type and the checks, so only
+        // the trigger can refuse it.
+        let value = match column.as_str() {
+            "id" | "amount_minor" => "77",
+            "bank_account_id" => "bank_account_id + 1",
+            "provider" => "'moneta'",
+            "booked_on" => "'2026-11-21'",
+            "currency" => "'EUR'",
+            _ => "'changed'",
+        };
+        assert_refused(
+            db.conn()
+                .execute(&format!("UPDATE bank_movements SET {column} = {value}"), []),
+            "bank_movement_immutable",
+        );
+    }
+    // Dismissing is the one change, there and back.
+    for value in ["'2026-11-21T10:00:00Z'", "NULL"] {
+        db.conn()
+            .execute(
+                &format!("UPDATE bank_movements SET dismissed_at = {value}"),
+                [],
+            )
+            .expect("dismissed_at may change");
+    }
+
+    link(&db, 1, &id).expect("link");
+    assert!(
+        db.conn().execute("DELETE FROM bank_movements", []).is_err(),
+        "a linked movement stays"
+    );
+}
+
+#[test]
+fn payment_links_are_final() {
+    let (db, id) = issued_invoice();
+    insert_movement(&db, 1, 850_000).expect("movement");
+    link(&db, 1, &id).expect("link");
+    for sql in [
+        "UPDATE bank_payment_links SET match_kind = 'manual'",
+        "UPDATE bank_payment_links SET created_at = 'x'",
+        "DELETE FROM bank_payment_links",
+    ] {
+        assert_refused(db.conn().execute(sql, []), "bank_link_immutable");
+    }
+    // One movement pays one invoice.
+    assert!(link(&db, 1, &id).is_err());
+}
+
+#[test]
+fn only_incoming_payments_of_issued_invoices_can_be_linked() {
+    let (mut db, id) = issued_invoice();
+    let customer = db::contacts::get(db.conn(), 1)
+        .expect("get")
+        .expect("contact");
+    let draft = demo_draft(&mut db, Actor::Gui, &customer).id.to_string();
+    insert_movement(&db, 1, 850_000).expect("incoming");
+    insert_movement(&db, 2, -850_000).expect("outgoing");
+    insert_movement(&db, 3, 0).expect("zero");
+    assert_refused(link(&db, 1, &draft), "bank_link_invalid");
+    assert_refused(link(&db, 2, &id), "bank_link_invalid");
+    assert_refused(link(&db, 3, &id), "bank_link_invalid");
+
+    // A credit note, copied from the invoice because core cannot issue one
+    // yet.
+    db.conn()
+        .execute_batch(
+            "CREATE TEMP TABLE copy AS SELECT * FROM invoices WHERE number = '20260001';
+             UPDATE copy SET id = 'credit', number = 'D1', kind = 'credit_note',
+                             original_invoice_id = id;
+             INSERT INTO main.invoices SELECT * FROM copy;
+             DROP TABLE copy;",
+        )
+        .expect("credit note");
+    assert_refused(link(&db, 1, "credit"), "bank_link_invalid");
+    db.conn()
+        .execute(
+            "UPDATE invoices SET status = 'cancelled' WHERE id = ?1",
+            params![id],
+        )
+        .expect("cancel");
+    assert_refused(link(&db, 1, &id), "bank_link_invalid");
+    assert!(link(&db, 1, "missing").is_err(), "foreign key");
+}
+
+#[test]
+fn bank_rows_are_checked() {
+    let (db, _) = issued_invoice();
+    let conn = db.conn();
+    insert_movement(&db, 1, 100).expect("movement");
+    // The bank's ID is unique per account and provider.
+    let twin = conn.execute(
+        "INSERT INTO bank_movements (bank_account_id, provider, bank_ref, booked_on,
+                                     amount_minor, currency, downloaded_at)
+         VALUES (1, 'fio', '1', '2026-11-21', 5, 'CZK', 'x')",
+        [],
+    );
+    assert_refused(twin, "UNIQUE");
+    let movement = |provider: &str, bank_ref: &str, day: &str, currency: &str| {
+        conn.execute(
+            "INSERT INTO bank_movements (bank_account_id, provider, bank_ref, booked_on,
+                                         amount_minor, currency, downloaded_at)
+             VALUES (1, ?1, ?2, ?3, 5, ?4, 'x')",
+            params![provider, bank_ref, day, currency],
+        )
+    };
+    assert_refused(movement("none", "2", "2026-11-21", "CZK"), "CHECK");
+    assert_refused(movement("fio", "", "2026-11-21", "CZK"), "CHECK");
+    assert_refused(movement("fio", "2", "21. 11. 2026", "CZK"), "CHECK");
+    assert_refused(movement("fio", "2", "2026-11-21", "CZKK"), "CHECK");
+    movement("fio", "2", "2026-11-21", "USD").expect("any currency code");
+
+    let connection = |columns: &str, values: &str| {
+        conn.execute(
+            &format!(
+                "INSERT INTO bank_connections (bank_account_id, updated_at, provider{columns})
+                 VALUES (1, 'x', {values})"
+            ),
+            [],
+        )
+    };
+    for (columns, values) in [
+        ("", "'kb'"),
+        (", token_saved_at", "'none', 'x'"),
+        (", token_saved_at", "'other', 'x'"),
+        (", last_error", "'fio', 'bank_busy'"),
+        (", last_error_at", "'fio', 'x'"),
+        (", synced_to", "'fio', 'yesterday'"),
+    ] {
+        assert_refused(connection(columns, values), "CHECK");
+    }
+    connection(
+        ", token_saved_at, last_error, last_error_at, synced_to",
+        "'fio', 'x', 'bank_busy', 'x', '2026-11-21'",
+    )
+    .expect("valid row");
+}
+
+/// A file at version 8 (before the bank sync) gains the bank tables and
+/// keeps its invoices.
+#[test]
+fn version_8_file_migrates_to_bank_sync() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("splatno.db");
+    {
+        let conn = rusqlite::Connection::open(&path).expect("raw");
+        for migration in db::migrations::MIGRATIONS.iter().filter(|m| m.version <= 8) {
+            conn.execute_batch(migration.sql).expect("old migration");
+        }
+        conn.execute(
+            "INSERT INTO contacts (name, created_at, updated_at) VALUES ('Jan Demo', 'x', 'x')",
+            [],
+        )
+        .expect("old data");
+        conn.pragma_update(None, "user_version", 8)
+            .expect("version");
+    }
+    let db = Database::open(&path).expect("migrate");
+    assert_eq!(db.schema_version().expect("version"), LATEST_VERSION);
+    let count = |table: &str| -> rusqlite::Result<i64> {
+        db.conn()
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+    };
+    assert_eq!(count("contacts").expect("contacts"), 1);
+    for table in BANK_TABLES {
+        assert_eq!(count(table).expect(table), 0);
+    }
+}

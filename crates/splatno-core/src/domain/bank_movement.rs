@@ -1,8 +1,12 @@
-//! Movements downloaded from a bank account.
+//! Bank connections, the movements downloaded through them, and what the
+//! user decided about the movements.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
+use crate::domain::actor::Actor;
+use crate::domain::payment_match::MatchKind;
 use crate::money::Amount;
 
 text_enum! {
@@ -51,6 +55,15 @@ pub struct NewMovement {
     pub kind_text: String,
 }
 
+impl NewMovement {
+    /// Whether two reports of one movement agree on the facts that matter.
+    /// Texts may differ; the first one is kept.
+    pub fn same_money(&self, other: &NewMovement) -> bool {
+        (self.booked_on, self.amount, &self.currency)
+            == (other.booked_on, other.amount, &other.currency)
+    }
+}
+
 /// A stored movement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BankMovement {
@@ -60,4 +73,52 @@ pub struct BankMovement {
     pub data: NewMovement,
     /// The user marked it as "not an invoice payment".
     pub dismissed: bool,
+}
+
+/// The connection of a bank account, as stored. The token is not here; it
+/// lives in the OS keychain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BankConnection {
+    pub bank_account_id: i64,
+    pub provider: BankProvider,
+    /// When a token was last put in the keychain; `None` if none is there.
+    pub token_saved_at: Option<DateTime<Utc>>,
+    pub verified_at: Option<DateTime<Utc>>,
+    /// Start or end of the last request, whichever is later.
+    pub last_request_at: Option<DateTime<Utc>>,
+    pub last_success_at: Option<DateTime<Utc>>,
+    /// Movements up to and including this day were downloaded.
+    pub synced_to: Option<NaiveDate>,
+    /// An error code.
+    pub last_error: Option<String>,
+    pub last_error_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A stored movement with its timestamps, for exports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MovementRecord {
+    #[serde(flatten)]
+    pub movement: BankMovement,
+    pub downloaded_at: DateTime<Utc>,
+    pub dismissed_at: Option<DateTime<Utc>>,
+}
+
+/// A confirmed payment. The database refuses updates and deletes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentLink {
+    pub movement_id: i64,
+    pub invoice_id: Uuid,
+    /// What the user confirmed.
+    pub match_kind: MatchKind,
+    pub created_by: Actor,
+    pub created_at: DateTime<Utc>,
+}
+
+/// An invoice the user does not want suggested for a movement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchRejection {
+    pub movement_id: i64,
+    pub invoice_id: Uuid,
+    pub created_at: DateTime<Utc>,
 }

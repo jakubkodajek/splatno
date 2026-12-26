@@ -1,0 +1,424 @@
+<script lang="ts">
+  // The bank connection of one account: where its movements come from, the
+  // token, checking the connection and downloading. The token only goes in:
+  // the field is emptied once it is saved, and core never sends it back.
+  import { onDestroy, tick } from "svelte";
+  import ErrorBox from "./ErrorBox.svelte";
+  import { api } from "../lib/api";
+  import { date, timestamp } from "../lib/format";
+  import { errorMessage, i18n } from "../lib/i18n/index.svelte";
+  import { refresh } from "../lib/refresh.svelte";
+  import { router } from "../lib/router.svelte";
+  import type { BankProvider, CommandError, ConnectionView, SyncReport } from "../lib/types";
+
+  let {
+    connection,
+    onchanged,
+  }: { connection: ConnectionView; onchanged: () => Promise<void> } = $props();
+
+  type Action = "provider" | "token" | "remove" | "verify" | "sync";
+
+  const providers: BankProvider[] = ["none", "fio", "moneta", "other"];
+  const FIO_BANK_CODE = "2010";
+  /** Longer waits only come from a clock that was moved back; core ignores
+   *  them too. The rule itself (31 s) is in core. */
+  const MAX_WAIT_S = 35;
+
+  /** The unsaved choice; null = as stored. */
+  let choice = $state<BankProvider | null>(null);
+  let token = $state("");
+  let replacing = $state(false);
+  let removing = $state(false);
+  let running = $state<Action | null>(null);
+  let error = $state<CommandError | null>(null);
+  let failed = $state<Action | null>(null);
+  let notice = $state<string | null>(null);
+  let report = $state<SyncReport | null>(null);
+  let now = $state(Date.now());
+  let tokenInput: HTMLInputElement | undefined = $state();
+  let result: HTMLDivElement | undefined = $state();
+
+  const timer = setInterval(() => (now = Date.now()), 1000);
+  onDestroy(() => clearInterval(timer));
+
+  const m = $derived(i18n.m.bank);
+  const uid = $derived(`bank-${connection.bank_account_id}`);
+  const isFioAccount = $derived(connection.bank_code === FIO_BANK_CODE);
+  const selected = $derived(choice ?? connection.provider);
+  const deletesToken = $derived(
+    connection.token_set && connection.provider === "fio" && selected !== "fio",
+  );
+  const wait = $derived.by(() => {
+    if (!connection.next_request_at) return 0;
+    const seconds = Math.ceil((new Date(connection.next_request_at).getTime() - now) / 1000);
+    return seconds > 0 && seconds <= MAX_WAIT_S ? seconds : 0;
+  });
+  const blocked = $derived(running !== null || wait > 0);
+  const tokenError = $derived(failed === "token" && error?.code === "validation_failed");
+
+  function available(provider: BankProvider): boolean {
+    if (provider === "moneta") return false;
+    return provider !== "fio" || isFioAccount;
+  }
+
+  /** Runs one action and reloads the connection, also after a failure: that
+   *  is stored with it, and so is the time of the next allowed request. */
+  async function run(action: Action, work: () => Promise<string | null>): Promise<void> {
+    if (running) return;
+    running = action;
+    error = null;
+    failed = null;
+    notice = null;
+    report = null;
+    try {
+      notice = await work();
+    } catch (e) {
+      error = e as CommandError;
+      failed = action;
+    }
+    await onchanged();
+    now = Date.now();
+    running = null;
+    // The pressed button may be gone or was disabled. The two request
+    // buttons keep the focus themselves.
+    await tick();
+    if (failed === "token") tokenInput?.focus();
+    else if (action !== "verify" && action !== "sync" && !failed) result?.focus();
+  }
+
+  const saveProvider = () =>
+    run("provider", async () => {
+      await api.setBankProvider(connection.bank_account_id, selected);
+      choice = null;
+      token = "";
+      replacing = false;
+      removing = false;
+      return i18n.m.common.saved;
+    });
+
+  const saveToken = () =>
+    run("token", async () => {
+      await api.saveBankToken(connection.bank_account_id, token);
+      token = "";
+      replacing = false;
+      return m.tokenSavedNotice;
+    });
+
+  const removeToken = () =>
+    run("remove", async () => {
+      await api.removeBankToken(connection.bank_account_id);
+      removing = false;
+      return m.removed;
+    });
+
+  function verify(): void {
+    if (blocked) return;
+    run("verify", async () => {
+      await api.verifyBankConnection(connection.bank_account_id);
+      return m.verified;
+    });
+  }
+
+  function sync(): void {
+    if (blocked) return;
+    run("sync", async () => {
+      report = await api.syncBankAccount(connection.bank_account_id);
+      refresh.bump();
+      return null;
+    });
+  }
+
+  function toggleReplace(): void {
+    token = "";
+    replacing = !replacing;
+    removing = false;
+    if (failed === "token") error = null;
+  }
+
+  function toggleRemove(): void {
+    token = "";
+    removing = !removing;
+    replacing = false;
+  }
+</script>
+
+<div class="connection" role="group" aria-labelledby="{uid}-title">
+  <h3 id="{uid}-title">
+    {connection.label}
+    <span class="muted mono">
+      {connection.account_number}/{connection.bank_code} · {connection.currency}
+    </span>
+  </h3>
+
+  <fieldset disabled={running !== null}>
+    <legend>{m.source}</legend>
+    <div class="choices">
+      {#each providers as provider (provider)}
+        <label class="check" class:muted={!available(provider)}>
+          <input
+            type="radio"
+            name="{uid}-provider"
+            value={provider}
+            checked={selected === provider}
+            disabled={!available(provider)}
+            onchange={() => (choice = provider)}
+          />
+          {m.provider[provider]}
+        </label>
+      {/each}
+    </div>
+    {#if !isFioAccount}<p class="hint">{m.fioWrongBank(connection.bank_code)}</p>{/if}
+    {#if selected === "other"}<p class="hint">{m.otherHint}</p>{/if}
+  </fieldset>
+
+  {#if selected !== connection.provider}
+    {#if deletesToken}<p class="warning">{m.deletesToken}</p>{/if}
+    <div class="row">
+      <button class="primary" disabled={running !== null} onclick={saveProvider}>
+        {deletesToken ? m.saveProviderDeletes : m.saveProvider}
+      </button>
+      <button disabled={running !== null} onclick={() => (choice = null)}>
+        {i18n.m.common.cancel}
+      </button>
+    </div>
+  {:else if connection.provider === "fio"}
+    <div class="row">
+      <span class="pill" class:positive={connection.token_set}>
+        <span class="dot" aria-hidden="true"></span>
+        {connection.token_set ? m.tokenSaved : m.tokenMissing}
+      </span>
+      {#if connection.token_set}
+        <button disabled={running !== null} aria-expanded={replacing} onclick={toggleReplace}>
+          {m.replaceToken}
+        </button>
+        <button
+          class="danger"
+          disabled={running !== null}
+          aria-expanded={removing}
+          onclick={toggleRemove}
+        >
+          {m.removeToken}
+        </button>
+      {/if}
+    </div>
+
+    {#if removing && connection.token_set}
+      <p>{m.removeConfirm}</p>
+      <div class="row">
+        <button class="danger" disabled={running !== null} onclick={removeToken}>
+          {m.removeYes}
+        </button>
+      </div>
+    {/if}
+
+    {#if !connection.token_set || replacing}
+      <form
+        onsubmit={(event) => {
+          event.preventDefault();
+          saveToken();
+        }}
+      >
+        <label class="field">
+          {connection.token_set ? m.newToken : m.token}
+          <input
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            bind:this={tokenInput}
+            bind:value={token}
+            readonly={running !== null}
+            aria-invalid={tokenError}
+            aria-describedby="{uid}-help"
+          />
+        </label>
+        <div class="hint help" id="{uid}-help">
+          <p>{m.tokenHelp}</p>
+          <p>{m.tokenStorage}</p>
+        </div>
+        <div class="row">
+          <button class="primary" type="submit" disabled={running !== null || !token.trim()}>
+            {running === "token" ? m.savingToken : m.saveToken}
+          </button>
+        </div>
+      </form>
+    {/if}
+
+    {#if connection.token_set}
+      <!-- aria-disabled, not disabled: the pressed button keeps the focus. -->
+      <div class="row">
+        <button aria-disabled={blocked} aria-describedby="{uid}-wait" onclick={sync}>
+          {m.sync}
+        </button>
+        <button aria-disabled={blocked} aria-describedby="{uid}-wait" onclick={verify}>
+          {m.verify}
+        </button>
+        <span class="hint" id="{uid}-wait">
+          {#if running === null && wait > 0}{m.wait(wait)}{/if}
+        </span>
+      </div>
+    {/if}
+  {/if}
+
+  <div class="result" role="status" tabindex="-1" bind:this={result}>
+    {#if running === "sync"}
+      <p class="muted">{m.syncing}</p>
+    {:else if running === "verify"}
+      <p class="muted">{m.verifying}</p>
+    {:else if report}
+      <p class="positive-text">
+        {m.synced(date(report.from), date(report.to), report.received, report.inserted)}
+      </p>
+      {#if report.exact > 0 || report.to_check > 0}
+        <p>{m.syncedMatches(report.exact, report.to_check)}</p>
+      {/if}
+      {#if report.gap}
+        <p class="warning">{m.gap(date(report.gap.from), date(report.gap.to))}</p>
+      {/if}
+    {:else if notice}
+      <p class="positive-text">{notice}</p>
+    {/if}
+  </div>
+  {#if report}
+    <div>
+      <button class="link" onclick={() => router.go({ name: "payments" })}>
+        {m.openPayments}
+      </button>
+    </div>
+  {/if}
+  <ErrorBox {error} />
+
+  {#if connection.provider === "fio" && selected === "fio"}
+    {#if !error && !running && connection.last_error}
+      <div>
+        <p class="hint">{m.lastError(timestamp(connection.last_error_at))}</p>
+        <p class="error-text">
+          {errorMessage({ code: connection.last_error, issues: [] })}
+        </p>
+      </div>
+    {/if}
+    <dl>
+      <dt>{m.lastSuccess}</dt>
+      <dd>{connection.last_success_at ? timestamp(connection.last_success_at) : m.never}</dd>
+      {#if connection.synced_to}
+        <dt>{m.syncedTo}</dt>
+        <dd>{date(connection.synced_to)}</dd>
+      {/if}
+      {#if connection.verified_at}
+        <dt>{m.verifiedAt}</dt>
+        <dd>{timestamp(connection.verified_at)}</dd>
+      {/if}
+    </dl>
+  {/if}
+</div>
+
+<style>
+  .connection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+  }
+  h3 {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    overflow-wrap: anywhere;
+  }
+  h3 .muted {
+    font-weight: var(--weight-regular);
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  legend {
+    padding: 0;
+    margin-bottom: var(--space-2);
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    color: var(--text-muted);
+  }
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-6);
+  }
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  form input {
+    max-width: 480px;
+  }
+  .help {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    max-width: 72ch;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .result {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  button[aria-disabled="true"] {
+    color: var(--text-muted);
+    cursor: default;
+    opacity: 0.6;
+  }
+  button[aria-disabled="true"]:hover {
+    background: var(--surface);
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    height: 24px;
+    padding: 0 var(--space-2);
+    border-radius: 12px;
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    background: var(--surface-subtle);
+    color: var(--text-muted);
+  }
+  .pill.positive {
+    background: var(--positive-subtle);
+    color: var(--positive);
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: currentColor;
+  }
+  .positive-text {
+    color: var(--positive);
+  }
+  .warning {
+    color: var(--warning);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--space-1) var(--space-6);
+    margin: 0;
+  }
+  dt {
+    color: var(--text-muted);
+  }
+  dd {
+    margin: 0;
+  }
+</style>

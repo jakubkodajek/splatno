@@ -23,7 +23,7 @@ src/                  frontend
   lib/theme.svelte.ts system / light / dark choice (per machine, localStorage)
   lib/icons.ts        Phosphor icon paths (MIT)
   screens/            Dashboard, Invoices, InvoiceEditor, Contacts, Approvals,
-                      Obligations (Hlídač), Settings
+                      Obligations (Hlídač), Payments (Platby), Settings
 scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 ```
 
@@ -34,7 +34,7 @@ scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 - Commands always act as `Actor::Gui`; this crate is the only one that does.
 - Adding a command takes three edits: `build.rs`, `generate_handler!` in
   `src/lib.rs`, and `permissions/app.toml`. Without the permission the window
-  cannot call it.
+  cannot call it. A test in `src/lib.rs` compares the lists.
 - No `{@html}`, no inline `style="…"` attributes (the CSP blocks them); use
   `style:` directives, which go through CSSOM.
 - Colours, spacing and radius only from `tokens.css`; both themes must pass
@@ -79,6 +79,21 @@ inputs (main or secondary activity, health minimum, tax regime, advances)
 are in Settings, section "Odvody a daně". Deadlines in the next 7 days are
 highlighted and get a start-up notification next to the payment one.
 
+## Bank payments (Platby)
+
+Settings, section "Napojení na banku", connects an account to Fio; Platby,
+the dashboard and the invoice detail show which invoice a payment may belong
+to ([docs/bank-sync.md](../../docs/bank-sync.md)). The commands in
+`src/commands/bank.rs` that wait for the bank or the keychain run on a second
+database connection (`AppState::with_own_db`), so the window stays usable. The
+app also downloads once at start, last of the start-up work.
+
+The token goes from the window to the keychain and never back. Text from the
+bank is untrusted: `MovementInfo.svelte` shows it as plain text.
+
+`demo_db` fills the demo account from a fake bank. Its token is not in your
+keychain, so on demo data the app asks for one instead of contacting Fio.
+
 ## Security settings
 
 - CSP (`tauri.conf.json`): `default-src 'self'`, scripts and styles only from
@@ -89,7 +104,8 @@ highlighted and get a start-up notification next to the payment one.
   from Rust only (to open an issued PDF in the system viewer).
 - `withGlobalTauri` is off and `freezePrototype` is on.
 - The ARES lookup runs in Rust; the IČO is checksum-validated before it is
-  put into the URL.
+  put into the URL. The requests to Fio run in Rust too, so the CSP needs
+  no exception.
 
 ## Not done yet
 

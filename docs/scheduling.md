@@ -1,8 +1,10 @@
 # Scheduling `splatno run-due`
 
 `splatno run-due` runs whatever is due and exits: first it creates drafts
-from recurring templates, then the daily backup (once per UTC day, only if a
-backup folder is set), so the backup includes the new drafts. Last it lists
+from recurring templates, then it downloads new movements of connected bank
+accounts (at most once an hour per account, see [bank-sync.md](bank-sync.md)),
+then the daily backup (once per UTC day, only if a backup folder is set), so
+the backup includes the new drafts and movements. Last it lists
 invoices that are overdue or due today or tomorrow (`payments: ...` lines)
 and the tax and insurance deadlines of the next 7 days from the obligations
 watchdog (`obligations: <kind> for <period> due <date> [amount]` lines, where
@@ -23,6 +25,21 @@ default data folder.
 
 `run-due` prints what it did; it exits non-zero if a step failed, which every
 scheduler below records.
+
+## Bank sync and the keychain
+
+Only if a Fio account is connected: the scheduled run reads its token from the
+system keychain, so it must run as your user while the keychain is unlocked.
+Otherwise the bank step fails with `keychain_unavailable` or `keychain_locked`
+and the run exits non-zero.
+
+- **Linux:** use the systemd user timer below. A cron job usually has no
+  desktop session, so it cannot reach the Secret Service.
+- **macOS:** the CLI is a different program from the app, so macOS may ask for
+  access on the first scheduled run and again after an update.
+- **Windows:** run the task as your own user.
+
+This has not been tested on real systems yet.
 
 ## Linux: systemd user timer (recommended for laptops)
 

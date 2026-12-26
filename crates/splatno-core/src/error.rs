@@ -89,7 +89,6 @@ impl Error {
             Error::SchemaTooNew { .. } => "schema_too_new",
             Error::BackupInvalid(_) => "backup_invalid",
             Error::Bank(error) => error.code(),
-
             Error::Render(_) => "render_failed",
             Error::DocumentCorrupted { .. } => "document_corrupted",
             Error::Database(_) => "database_error",

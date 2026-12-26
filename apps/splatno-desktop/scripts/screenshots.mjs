@@ -22,7 +22,7 @@ await page.addInitScript((fx) => {
     unregisterCallback: () => {},
     convertFileSrc: (p) => p,
     invoke: async (cmd, args = {}) => {
-      const arg = args.id ?? args.year;
+      const arg = args.id ?? args.year ?? args.movement_id;
       const key = arg !== undefined && arg !== null ? `${cmd}:${arg}` : cmd;
       if (key in fx) return structuredClone(fx[key]);
       if (cmd in fx) return structuredClone(fx[cmd]);
@@ -75,9 +75,25 @@ await shot("5-kontakty");
 await nav(/Ke schválení/);
 await page.waitForTimeout(1200);
 await shot("6-ke-schvaleni");
+if (fixtures.bank_overview) {
+  await nav(/Platby/);
+  await shot("8-platby");
+  await page.screenshot({ path: path.join(outDir, "8b-platby-cele.png"), fullPage: true });
+  const assign = page.getByRole("button", { name: /^Přiřadit k faktuře/ }).first();
+  if (await assign.count()) {
+    await assign.click();
+    await page.getByRole("button", { name: /^Vybrat/ }).first().click();
+    await shot("8c-platby-prirazeni");
+  }
+}
 await nav(/Nastavení/);
 await shot("7-nastaveni");
 await page.screenshot({ path: path.join(outDir, "7b-nastaveni-cele.png"), fullPage: true });
+const bankSection = page.locator("#settings-bank");
+if (await bankSection.count()) {
+  await bankSection.screenshot({ path: path.join(outDir, "7d-nastaveni-banka.png") });
+  console.log("saved 7d-nastaveni-banka");
+}
 const tagsSection = page.locator("#tags");
 if (await tagsSection.count()) {
   await tagsSection.scrollIntoViewIfNeeded();

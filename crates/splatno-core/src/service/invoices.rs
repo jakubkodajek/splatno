@@ -244,22 +244,28 @@ pub fn delete_draft(db: &mut Database, actor: Actor, id: Uuid) -> Result<()> {
 pub fn mark_paid(db: &mut Database, actor: Actor, id: Uuid, paid_on: NaiveDate) -> Result<Invoice> {
     require_gui(actor, "mark_paid")?;
     db.write(|tx| {
-        if !db::invoices::mark_paid(tx, id, paid_on)? {
-            return match db::invoices::get(tx, id)? {
-                None => Err(Error::not_found("invoice", id)),
-                Some(_) => Err(Error::Conflict("invoice_not_payable")),
-            };
-        }
-        db::audit::record(
-            tx,
-            actor,
-            "invoice",
-            &id.to_string(),
-            "mark_paid",
-            &json!({ "paid_on": paid_on }),
-        )?;
+        mark_paid_in(tx, actor, id, paid_on, &json!({ "paid_on": paid_on }))?;
         db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))
     })
+}
+
+/// The payment step inside an open write transaction, with its audit entry
+/// (`diff` says where the payment came from). The caller has checked that the
+/// actor is the desktop app.
+pub(crate) fn mark_paid_in(
+    tx: &Connection,
+    actor: Actor,
+    id: Uuid,
+    paid_on: NaiveDate,
+    diff: &serde_json::Value,
+) -> Result<()> {
+    if !db::invoices::mark_paid(tx, id, paid_on)? {
+        return match db::invoices::get(tx, id)? {
+            None => Err(Error::not_found("invoice", id)),
+            Some(_) => Err(Error::Conflict("invoice_not_payable")),
+        };
+    }
+    db::audit::record(tx, actor, "invoice", &id.to_string(), "mark_paid", diff)
 }
 
 /// Records the day an issued invoice was delivered to the customer (sent to

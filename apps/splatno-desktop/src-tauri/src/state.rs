@@ -4,12 +4,15 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use splatno_core::backup::{self, DueBackup};
+use splatno_core::bank::fio::HttpTransport;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::obligations::deadlines::Deadline;
+use splatno_core::service::bank;
 use splatno_core::service::obligations;
 use splatno_core::service::overview::{self, PaymentAlerts};
 use splatno_core::service::recurring;
 use splatno_core::{Database, paths};
+use splatno_keychain::OsKeychain;
 
 use crate::error::{CommandError, CommandResult};
 
@@ -36,7 +39,10 @@ pub fn database_path() -> Option<PathBuf> {
 impl AppState {
     /// Opens [`database_path`].
     pub fn open_default() -> Self {
-        let db_path = database_path();
+        Self::open(database_path())
+    }
+
+    fn open(db_path: Option<PathBuf>) -> Self {
         let db = match &db_path {
             None => Err("no_data_dir".to_owned()),
             Some(path) => Database::open(path).map_err(|error| {
@@ -68,6 +74,54 @@ impl AppState {
         match guard.as_mut() {
             Ok(db) => f(db),
             Err(code) => Err(CommandError::code(code)),
+        }
+    }
+
+    /// Runs `f` on a second connection to the same file, for work that waits
+    /// for the bank or for a keychain prompt: the shared connection stays
+    /// free for the other commands. Two connections are safe (WAL and the
+    /// busy timeout), as with the CLI next to the window. A database the
+    /// window could not open is refused with the same code.
+    pub fn with_own_db<T>(
+        &self,
+        f: impl FnOnce(&mut Database) -> CommandResult<T>,
+    ) -> CommandResult<T> {
+        if let Some(code) = self.open_error() {
+            return Err(CommandError::code(&code));
+        }
+        let path = self
+            .db_path
+            .as_ref()
+            .ok_or_else(|| CommandError::code("no_data_dir"))?;
+        f(&mut Database::open(path)?)
+    }
+
+    /// Downloads new movements of the connected accounts when the app
+    /// starts, at most once an hour per account (core's rule). Failures are
+    /// logged as codes; Settings shows the last one per account.
+    pub fn sync_banks(&self) {
+        let result = self.with_own_db(|db| {
+            Ok(bank::sync_due(
+                db,
+                Actor::Gui,
+                &OsKeychain::new(),
+                &HttpTransport::new(),
+                &chrono::Utc::now,
+            )?)
+        });
+        match result {
+            Ok(runs) => {
+                for run in runs {
+                    if let Err(error) = run.result {
+                        eprintln!(
+                            "splatno: bank account {} not synced ({})",
+                            run.bank_account_id,
+                            error.code()
+                        );
+                    }
+                }
+            }
+            Err(error) => eprintln!("splatno: bank sync skipped ({})", error.code),
         }
     }
 
@@ -132,5 +186,58 @@ impl AppState {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new folder in the system's temporary folder, removed at the end.
+    struct TempFolder(PathBuf);
+
+    impl TempFolder {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("splatno-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&path).expect("temporary folder");
+            TempFolder(path)
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// While a sync waits for the bank, the other commands can read and
+    /// write.
+    #[test]
+    fn the_shared_connection_is_free_during_own_db_work() {
+        let folder = TempFolder::new();
+        let state = AppState::open(Some(folder.0.join("splatno.db")));
+        let profile = state
+            .with_own_db(|_waiting| {
+                state.with_db(|db| {
+                    let profile = splatno_core::domain::profile::Profile::default();
+                    Ok(splatno_core::service::profile::save_profile(
+                        db,
+                        Actor::Gui,
+                        splatno_core::domain::profile::Profile {
+                            name: "Jan Demo".into(),
+                            ..profile
+                        },
+                    )?)
+                })
+            })
+            .expect("both connections work");
+        assert_eq!(profile.name, "Jan Demo");
+    }
+
+    #[test]
+    fn own_db_work_reports_why_the_database_is_closed() {
+        let state = AppState::open(None);
+        let error = state.with_own_db(|_| Ok(())).expect_err("no database");
+        assert_eq!(error.code, "no_data_dir");
     }
 }

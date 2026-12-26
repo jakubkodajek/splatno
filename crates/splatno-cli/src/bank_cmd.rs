@@ -1,0 +1,723 @@
+//! `splatno bank ...` and the bank step of `run-due`.
+//!
+//! ```text
+//! splatno bank status
+//! splatno bank set-provider ACCOUNT_ID none|fio|other
+//! splatno bank set-token ACCOUNT_ID < token.txt
+//! splatno bank remove-token ACCOUNT_ID
+//! splatno bank verify ACCOUNT_ID
+//! splatno bank sync [ACCOUNT_ID]
+//! ```
+//!
+//! The token is read from stdin only: arguments and environment variables
+//! show up in the shell history and in process lists. It is never printed.
+//! Output holds counts and dates, no names or amounts, because a scheduler
+//! keeps it in its log.
+//!
+//! Confirming payments is missing on purpose; core allows it only in the
+//! desktop app.
+
+use std::fmt::Arguments;
+use std::io::{BufRead, Read};
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::{DateTime, Local, Utc};
+use clap::{Subcommand, ValueEnum};
+use splatno_core::bank::{BankError, SecretStore, Transport};
+use splatno_core::domain::actor::Actor;
+use splatno_core::domain::bank_movement::BankProvider;
+use splatno_core::service::bank::{self, Clock, ConnectionView, SyncReport};
+use splatno_core::{Database, Error};
+
+const ACTOR: Actor = Actor::Cli;
+
+/// Longest line read from stdin. A token has 64 characters; the limit only
+/// stops a wrong file from being read whole.
+const MAX_INPUT_BYTES: u64 = 4096;
+
+#[derive(Debug, Subcommand)]
+pub enum BankCommand {
+    /// List bank accounts with their id and the state of their connection.
+    Status,
+    /// Choose where an account's movements come from. Leaving fio also
+    /// deletes the saved token.
+    SetProvider {
+        /// Account id, see `splatno bank status`.
+        account_id: i64,
+        provider: ProviderArg,
+    },
+    /// Save the bank's API token in the system keychain. The token is read
+    /// from stdin (one line); there is no argument for it, because arguments
+    /// end up in the shell history.
+    SetToken {
+        /// Account id, see `splatno bank status`.
+        account_id: i64,
+    },
+    /// Delete the saved token from the system keychain.
+    RemoveToken {
+        /// Account id, see `splatno bank status`.
+        account_id: i64,
+    },
+    /// Ask the bank whether the token works and belongs to the account.
+    /// Counts as a request; the bank allows one per 30 seconds.
+    Verify {
+        /// Account id, see `splatno bank status`.
+        account_id: i64,
+    },
+    /// Download new movements. Payments are matched to invoices in the
+    /// desktop app.
+    Sync {
+        /// Account id; without it, every account connected to a bank.
+        account_id: Option<i64>,
+    },
+}
+
+/// The providers that can be chosen. Moneta is known to core but not
+/// available yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ProviderArg {
+    /// Not connected.
+    None,
+    /// Fio banka (bank code 2010).
+    Fio,
+    /// A bank Splatno cannot connect to.
+    Other,
+}
+
+impl From<ProviderArg> for BankProvider {
+    fn from(provider: ProviderArg) -> Self {
+        match provider {
+            ProviderArg::None => BankProvider::None,
+            ProviderArg::Fio => BankProvider::Fio,
+            ProviderArg::Other => BankProvider::Other,
+        }
+    }
+}
+
+/// The outside world, passed in so tests need no keychain, network or
+/// terminal.
+pub struct Io<'a> {
+    pub secrets: &'a dyn SecretStore,
+    pub transport: &'a dyn Transport,
+    pub clock: Clock<'a>,
+    /// Prints one line of results (stdout).
+    pub out: &'a dyn Fn(Arguments<'_>),
+    /// Prints one line of diagnostics (stderr).
+    pub err: &'a dyn Fn(Arguments<'_>),
+}
+
+/// Where `set-token` reads the token from.
+pub struct TokenInput<'a> {
+    pub reader: &'a mut dyn BufRead,
+    /// The user types it, so it shows on the screen.
+    pub is_terminal: bool,
+}
+
+pub fn run(
+    db: &mut Database,
+    command: BankCommand,
+    io: &Io<'_>,
+    input: TokenInput<'_>,
+) -> Result<()> {
+    match command {
+        BankCommand::Status => status(db, io),
+        BankCommand::SetProvider {
+            account_id,
+            provider,
+        } => {
+            let provider = BankProvider::from(provider);
+            bank::set_provider(db, ACTOR, account_id, provider, io.secrets)
+                .map_err(|error| failure("cannot set the provider of", account_id, &error))?;
+            (io.out)(format_args!("account {account_id}: provider {provider}"));
+            Ok(())
+        }
+        BankCommand::SetToken { account_id } => {
+            let raw = read_token(input, io)?;
+            bank::save_token(db, ACTOR, account_id, &raw, io.secrets)
+                .map_err(|error| failure("cannot save the token of", account_id, &error))?;
+            (io.out)(format_args!(
+                "account {account_id}: token saved in the system keychain"
+            ));
+            (io.err)(format_args!(
+                "check it with `splatno bank verify {account_id}`; the bank accepts a new token \
+                 about 5 minutes after you confirm it"
+            ));
+            Ok(())
+        }
+        BankCommand::RemoveToken { account_id } => {
+            bank::remove_token(db, ACTOR, account_id, io.secrets)
+                .map_err(|error| failure("cannot remove the token of", account_id, &error))?;
+            (io.out)(format_args!("account {account_id}: token removed"));
+            Ok(())
+        }
+        BankCommand::Verify { account_id } => {
+            bank::verify(db, ACTOR, account_id, io.secrets, io.transport, io.clock)
+                .map_err(|error| failure("cannot verify", account_id, &error))?;
+            (io.out)(format_args!(
+                "account {account_id}: the token works and belongs to this account"
+            ));
+            Ok(())
+        }
+        BankCommand::Sync {
+            account_id: Some(id),
+        } => {
+            let report = bank::sync(db, ACTOR, id, io.secrets, io.transport, io.clock)
+                .map_err(|error| failure("cannot sync", id, &error))?;
+            print_report(&format!("account {id}"), &report, io);
+            Ok(())
+        }
+        BankCommand::Sync { account_id: None } => sync_all(db, io),
+    }
+}
+
+/// The bank step of `run-due`: every connected account that was not asked
+/// within the last hour. Returns true if any account failed. Prints nothing
+/// when no account is connected.
+pub fn run_due_step(db: &mut Database, io: &Io<'_>) -> bool {
+    let runs = match bank::sync_due(db, ACTOR, io.secrets, io.transport, io.clock) {
+        Ok(runs) => runs,
+        Err(error) => {
+            (io.err)(format_args!("bank: {}", describe(&error)));
+            return true;
+        }
+    };
+    let mut failed = false;
+    for run in &runs {
+        let who = format!("bank: account {} ({})", run.bank_account_id, run.label);
+        match &run.result {
+            Ok(report) => print_report(&who, report, io),
+            // Another program (the desktop app) asked a moment ago, so the
+            // movements are being downloaded anyway.
+            Err(Error::Bank(BankError::TooSoon)) => {
+                (io.out)(format_args!(
+                    "{who}: asked less than 30 seconds ago, skipped"
+                ));
+            }
+            Err(error) => {
+                (io.err)(format_args!("{who}: {}", describe(error)));
+                failed = true;
+            }
+        }
+    }
+    failed
+}
+
+/// One account's failure does not stop the others.
+fn sync_all(db: &mut Database, io: &Io<'_>) -> Result<()> {
+    let connected: Vec<ConnectionView> = bank::connections(db, ACTOR)?
+        .into_iter()
+        .filter(|view| view.provider == BankProvider::Fio)
+        .collect();
+    if connected.is_empty() {
+        bail!("no account is connected to a bank; see `splatno bank set-provider --help`");
+    }
+    let mut failed = false;
+    for view in &connected {
+        let id = view.bank_account_id;
+        let who = format!("account {id} ({})", view.label);
+        match bank::sync(db, ACTOR, id, io.secrets, io.transport, io.clock) {
+            Ok(report) => print_report(&who, &report, io),
+            Err(error) => {
+                (io.err)(format_args!("{who}: {}", describe(&error)));
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        bail!("some accounts could not be synced; see the messages above");
+    }
+    Ok(())
+}
+
+fn status(db: &mut Database, io: &Io<'_>) -> Result<()> {
+    let views = bank::connections(db, ACTOR)?;
+    if views.is_empty() {
+        (io.out)(format_args!("no bank accounts"));
+    }
+    for view in &views {
+        let mut line = format!(
+            "{}\t{}\t{}/{} {}\tprovider: {}\ttoken: {}",
+            view.bank_account_id,
+            view.label,
+            view.account_number,
+            view.bank_code,
+            view.currency,
+            view.provider,
+            if view.token_set { "saved" } else { "none" },
+        );
+        if let Some(at) = view.verified_at {
+            line += &format!("\tverified: {}", local(at));
+        }
+        if let Some(at) = view.last_success_at {
+            line += &format!("\tlast sync: {}", local(at));
+        }
+        if let Some(day) = view.synced_to {
+            line += &format!("\tmovements to: {day}");
+        }
+        if let (Some(code), Some(at)) = (&view.last_error, view.last_error_at) {
+            line += &format!("\tlast error: {code} ({})", local(at));
+        }
+        (io.out)(format_args!("{line}"));
+    }
+    Ok(())
+}
+
+fn print_report(who: &str, report: &SyncReport, io: &Io<'_>) {
+    (io.out)(format_args!(
+        "{who}: {} to {}, movements received: {}, new: {}, payments matching an invoice: {}, \
+         to check: {}",
+        report.from, report.to, report.received, report.inserted, report.exact, report.to_check
+    ));
+    if let Some(gap) = report.gap {
+        (io.out)(format_args!(
+            "{who}: {} to {} can no longer be downloaded; check these days in internet banking",
+            gap.from, gap.to
+        ));
+    }
+}
+
+/// Reads one line. Whether it is a token is decided in core; the text itself
+/// must not get into any message here.
+fn read_token(input: TokenInput<'_>, io: &Io<'_>) -> Result<String> {
+    if input.is_terminal {
+        (io.err)(format_args!(
+            "warning: the token will be visible as you type; to avoid that, use \
+             `splatno bank set-token ACCOUNT_ID < FILE` and delete the file"
+        ));
+        (io.err)(format_args!("paste the token and press Enter:"));
+    }
+    let mut line = String::new();
+    input
+        .reader
+        .take(MAX_INPUT_BYTES)
+        .read_line(&mut line)
+        .context("cannot read the token from stdin")?;
+    // Windows editors may start a text file with a byte order mark.
+    if let Some(rest) = line.strip_prefix('\u{feff}') {
+        return Ok(rest.to_owned());
+    }
+    Ok(line)
+}
+
+fn failure(what: &str, account_id: i64, error: &Error) -> anyhow::Error {
+    anyhow!("{what} account {account_id}: {}", describe(error))
+}
+
+/// The message with the code that `docs/bank-sync.md` explains.
+fn describe(error: &Error) -> String {
+    match error {
+        Error::Bank(bank) => format!("{bank} ({})", bank.code()),
+        other => other.to_string(),
+    }
+}
+
+fn local(at: DateTime<Utc>) -> impl std::fmt::Display {
+    at.with_timezone(&Local).format("%Y-%m-%d %H:%M")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
+
+    use chrono::{Duration, TimeZone};
+    use splatno_core::bank::fio::FioRequest;
+    use splatno_core::bank::{BankToken, MemorySecretStore, Reply, SecretError, TransportFailure};
+    use splatno_core::domain::profile::NewBankAccount;
+    use splatno_core::money::Currency;
+    use splatno_core::service;
+
+    use super::*;
+
+    /// 64 characters, obviously not a real token.
+    const TOKEN: &str = "FakeTokenFakeTokenFakeTokenFakeTokenFakeTokenFakeTokenFakeTokenF";
+
+    /// Hands out queued answers and counts requests; an unexpected request
+    /// fails the test.
+    #[derive(Default)]
+    struct FakeBank {
+        replies: RefCell<VecDeque<Reply>>,
+        calls: Cell<usize>,
+    }
+
+    impl Transport for FakeBank {
+        fn get(&self, _request: &FioRequest) -> Result<Reply, TransportFailure> {
+            self.calls.set(self.calls.get() + 1);
+            Ok(self
+                .replies
+                .borrow_mut()
+                .pop_front()
+                .expect("unexpected request"))
+        }
+    }
+
+    /// A keychain that is locked.
+    struct Locked;
+
+    impl SecretStore for Locked {
+        fn get(&self, _key: &str) -> Result<Option<BankToken>, SecretError> {
+            Err(SecretError::Locked)
+        }
+        fn set(&self, _key: &str, _token: &BankToken) -> Result<(), SecretError> {
+            Err(SecretError::Locked)
+        }
+        fn delete(&self, _key: &str) -> Result<(), SecretError> {
+            Err(SecretError::Locked)
+        }
+    }
+
+    /// What one call printed.
+    struct Printed<T> {
+        result: T,
+        out: String,
+        err: String,
+    }
+
+    struct Bench {
+        db: Database,
+        secrets: Box<dyn SecretStore>,
+        bank: FakeBank,
+        now: DateTime<Utc>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Bench {
+        /// The demo account `1000000005/2010`, not connected.
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let mut bench = Bench {
+                db: Database::open(&dir.path().join("splatno.db")).expect("open"),
+                secrets: Box::new(MemorySecretStore::new()),
+                bank: FakeBank::default(),
+                now: Utc
+                    .with_ymd_and_hms(2026, 12, 15, 12, 0, 0)
+                    .single()
+                    .expect("time"),
+                _dir: dir,
+            };
+            assert_eq!(bench.add_account("Main", "1000000005"), 1);
+            bench
+        }
+
+        fn connected() -> Self {
+            let mut bench = Bench::new();
+            bench.connect(1);
+            bench
+        }
+
+        fn connect(&mut self, account_id: i64) {
+            let provider = ProviderArg::Fio;
+            self.run(BankCommand::SetProvider {
+                account_id,
+                provider,
+            })
+            .result
+            .expect("set provider");
+            self.set_token(account_id, &format!("{TOKEN}\n"), false)
+                .result
+                .expect("set token");
+        }
+
+        fn add_account(&mut self, label: &str, number: &str) -> i64 {
+            let account = NewBankAccount {
+                label: label.into(),
+                account_number: number.into(),
+                bank_code: "2010".into(),
+                iban: None,
+                currency: Currency::Czk,
+                is_default: false,
+            };
+            service::profile::add_bank_account(&mut self.db, Actor::Gui, account).expect("account")
+        }
+
+        fn reply(&self, status: u16, body: String) {
+            let body = body.into_bytes();
+            self.bank
+                .replies
+                .borrow_mut()
+                .push_back(Reply { status, body });
+        }
+
+        fn call<T>(&mut self, f: impl FnOnce(&mut Database, &Io<'_>) -> T) -> Printed<T> {
+            let (out, err) = (RefCell::new(String::new()), RefCell::new(String::new()));
+            let now = self.now;
+            let result = f(
+                &mut self.db,
+                &Io {
+                    secrets: &*self.secrets,
+                    transport: &self.bank,
+                    clock: &|| now,
+                    out: &|line| *out.borrow_mut() += &format!("{line}\n"),
+                    err: &|line| *err.borrow_mut() += &format!("{line}\n"),
+                },
+            );
+            let (out, err) = (out.into_inner(), err.into_inner());
+            for text in [&out, &err] {
+                assert!(!text.contains("FakeToken"), "{text}");
+            }
+            Printed { result, out, err }
+        }
+
+        fn run_with(
+            &mut self,
+            command: BankCommand,
+            mut stdin: &[u8],
+            is_terminal: bool,
+        ) -> Printed<Result<()>> {
+            let printed = self.call(|db, io| {
+                let reader = &mut stdin;
+                run(
+                    db,
+                    command,
+                    io,
+                    TokenInput {
+                        reader,
+                        is_terminal,
+                    },
+                )
+            });
+            if let Err(error) = &printed.result {
+                assert!(!format!("{error:?}").contains("FakeToken"), "{error:?}");
+            }
+            printed
+        }
+
+        fn run(&mut self, command: BankCommand) -> Printed<Result<()>> {
+            self.run_with(command, b"", false)
+        }
+
+        fn set_token(
+            &mut self,
+            account_id: i64,
+            stdin: &str,
+            is_terminal: bool,
+        ) -> Printed<Result<()>> {
+            let command = BankCommand::SetToken { account_id };
+            self.run_with(command, stdin.as_bytes(), is_terminal)
+        }
+
+        fn sync(&mut self, account_id: Option<i64>) -> Printed<Result<()>> {
+            self.run(BankCommand::Sync { account_id })
+        }
+
+        fn run_due(&mut self) -> Printed<bool> {
+            self.call(run_due_step)
+        }
+
+        fn token_set(&mut self) -> bool {
+            bank::connections(&mut self.db, ACTOR).expect("connections")[0].token_set
+        }
+    }
+
+    /// The bank's answer for an account, with one incoming payment.
+    fn answer(account: &str, iban: &str) -> String {
+        format!(
+            r#"{{"accountStatement":{{"info":{{"accountId":"{account}","bankId":"2010",
+            "currency":"CZK","iban":"{iban}"}},"transactionList":{{"transaction":[{{
+            "column22":{{"value":26000000001,"name":"ID pohybu","id":22}},
+            "column0":{{"value":"2026-12-10+0100","name":"Datum","id":0}},
+            "column1":{{"value":1234.50,"name":"Objem","id":1}},
+            "column14":{{"value":"CZK","name":"Měna","id":14}},
+            "column10":{{"value":"Jan Demo","name":"Název protiúčtu","id":10}}
+            }}]}}}}}}"#
+        )
+    }
+
+    fn main_answer() -> String {
+        answer("1000000005", "CZ8920100000001000000005")
+    }
+
+    fn message(result: Result<()>) -> String {
+        format!("{:#}", result.expect_err("the command must fail"))
+    }
+
+    #[test]
+    fn the_first_line_of_stdin_is_the_token() {
+        for input in [
+            TOKEN.to_owned(),
+            format!("{TOKEN}\n"),
+            format!("{TOKEN}\r\nsecond line\r\n"),
+            format!("\u{feff}{TOKEN}\r\n"),
+        ] {
+            let mut bench = Bench::connected();
+            bench
+                .run(BankCommand::RemoveToken { account_id: 1 })
+                .result
+                .expect("remove");
+            assert!(!bench.token_set());
+            let printed = bench.set_token(1, &input, false);
+            printed.result.expect("set token");
+            assert_eq!(
+                printed.out,
+                "account 1: token saved in the system keychain\n"
+            );
+            assert!(!printed.err.contains("visible"), "{}", printed.err);
+            assert!(bench.token_set());
+            let stored = bench.secrets.get("fio:CZ8920100000001000000005:CZK");
+            assert_eq!(stored, Ok(Some(BankToken::parse(TOKEN).expect("token"))));
+        }
+    }
+
+    #[test]
+    fn typing_the_token_in_a_terminal_warns() {
+        let mut bench = Bench::connected();
+        let printed = bench.set_token(1, &format!("{TOKEN}\n"), true);
+        printed.result.expect("set token");
+        assert!(printed.err.contains("visible"), "{}", printed.err);
+    }
+
+    #[test]
+    fn unreadable_input_is_refused_without_repeating_it() {
+        let mut bench = Bench::connected();
+        let mut not_text = TOKEN.as_bytes().to_vec();
+        not_text.push(0xff);
+        for input in [not_text, TOKEN.repeat(1000).into_bytes()] {
+            let command = BankCommand::SetToken { account_id: 1 };
+            let printed = bench.run_with(command, &input, false);
+            assert!(printed.result.is_err());
+            assert_eq!(printed.out, "");
+        }
+    }
+
+    #[test]
+    fn a_locked_keychain_is_named() {
+        let mut bench = Bench::connected();
+        bench.secrets = Box::new(Locked);
+        let text = message(bench.set_token(1, TOKEN, false).result);
+        assert!(text.contains("keychain_locked"), "{text}");
+        let printed = bench.run_due();
+        assert!(printed.result, "a locked keychain fails the scheduled run");
+        assert!(printed.err.contains("keychain_locked"), "{}", printed.err);
+        assert_eq!(bench.bank.calls.get(), 0);
+    }
+
+    #[test]
+    fn verify_reports_success_and_the_bank_s_refusal() {
+        let mut bench = Bench::connected();
+        bench.reply(200, main_answer());
+        let printed = bench.run(BankCommand::Verify { account_id: 1 });
+        printed.result.expect("verify");
+        assert!(printed.out.contains("the token works"), "{}", printed.out);
+
+        bench.now += Duration::minutes(1);
+        bench.reply(500, "FakeToken".into());
+        let printed = bench.run(BankCommand::Verify { account_id: 1 });
+        assert_eq!(printed.out, "");
+        let text = message(printed.result);
+        assert!(text.contains("bank_token_rejected"), "{text}");
+    }
+
+    #[test]
+    fn sync_prints_counts_but_no_bank_data() {
+        let mut bench = Bench::connected();
+        bench.reply(200, main_answer());
+        let printed = bench.sync(Some(1));
+        printed.result.expect("sync");
+        assert_eq!(
+            printed.out,
+            "account 1: 2026-09-17 to 2026-12-15, movements received: 1, new: 1, \
+             payments matching an invoice: 0, to check: 0\n"
+        );
+        let status = bench.run(BankCommand::Status).out;
+        assert!(status.contains("token: saved"), "{status}");
+        assert!(status.contains("movements to: 2026-12-15"), "{status}");
+        for text in [printed.out, status] {
+            assert!(!text.contains("Demo") && !text.contains("1234"), "{text}");
+        }
+
+        // The 30-second rule is an error when asked for by hand.
+        let text = message(bench.sync(Some(1)).result);
+        assert!(text.contains("bank_too_soon"), "{text}");
+        assert_eq!(bench.bank.calls.get(), 1);
+    }
+
+    #[test]
+    fn a_long_pause_names_the_days_to_check() {
+        let mut bench = Bench::connected();
+        bench.reply(200, main_answer());
+        bench.sync(Some(1)).result.expect("sync");
+        bench.now += Duration::days(200);
+        bench.reply(200, main_answer());
+        let printed = bench.sync(Some(1));
+        printed.result.expect("sync");
+        assert!(
+            printed.out.contains("can no longer be downloaded"),
+            "{}",
+            printed.out
+        );
+    }
+
+    #[test]
+    fn sync_without_an_id_goes_on_after_a_failure() {
+        let mut bench = Bench::new();
+        let text = message(bench.sync(None).result);
+        assert!(text.contains("no account is connected"), "{text}");
+
+        bench.connect(1);
+        let second = bench.add_account("Second", "1000000013");
+        bench.connect(second);
+        bench.reply(503, String::new());
+        bench.reply(200, answer("1000000013", "CZ6720100000001000000013"));
+        let printed = bench.sync(None);
+        assert!(printed.result.is_err());
+        assert!(printed.err.contains("account 1 (Main)"), "{}", printed.err);
+        assert!(printed.err.contains("bank_unavailable"), "{}", printed.err);
+        assert!(printed.out.contains("(Second): 20"), "{}", printed.out);
+        assert_eq!(bench.bank.calls.get(), 2);
+    }
+
+    #[test]
+    fn run_due_syncs_at_most_once_an_hour() {
+        let mut bench = Bench::connected();
+        bench.reply(200, main_answer());
+        let printed = bench.run_due();
+        assert!(!printed.result);
+        assert!(
+            printed.out.starts_with("bank: account 1 (Main): "),
+            "{}",
+            printed.out
+        );
+        assert_eq!(printed.err, "");
+
+        bench.now += Duration::minutes(10);
+        let printed = bench.run_due();
+        assert!(!printed.result);
+        assert_eq!((printed.out.as_str(), printed.err.as_str()), ("", ""));
+        assert_eq!(bench.bank.calls.get(), 1);
+    }
+
+    #[test]
+    fn run_due_reports_a_failed_account() {
+        let mut bench = Bench::connected();
+        bench.reply(503, String::new());
+        let printed = bench.run_due();
+        assert!(printed.result);
+        assert_eq!(printed.out, "");
+        assert!(printed.err.contains("bank_unavailable"), "{}", printed.err);
+    }
+
+    #[test]
+    fn run_due_without_a_connection_is_silent() {
+        let mut bench = Bench::new();
+        bench.secrets = Box::new(Locked);
+        let printed = bench.run_due();
+        assert!(!printed.result);
+        assert_eq!((printed.out.as_str(), printed.err.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn leaving_fio_removes_the_token() {
+        let mut bench = Bench::connected();
+        let provider = ProviderArg::None;
+        let printed = bench.run(BankCommand::SetProvider {
+            account_id: 1,
+            provider,
+        });
+        printed.result.expect("set provider");
+        assert_eq!(printed.out, "account 1: provider none\n");
+        assert_eq!(
+            bench.secrets.get("fio:CZ8920100000001000000005:CZK"),
+            Ok(None)
+        );
+    }
+}

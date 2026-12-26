@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-invoice-bank-payments"
+description = "Enables the invoice_bank_payments command without any pre-configured scope."
+commands.allow = ["invoice_bank_payments"]
+
+[[permission]]
+identifier = "deny-invoice-bank-payments"
+description = "Denies the invoice_bank_payments command without any pre-configured scope."
+commands.deny = ["invoice_bank_payments"]
