@@ -1,7 +1,7 @@
 # Releasing
 
 A release is a set of installers for the desktop app in a GitHub release of
-this (private) repository: a `.dmg` for macOS (one universal build for Apple
+this repository: a `.dmg` for macOS (one universal build for Apple
 silicon and Intel), an NSIS `-setup.exe` for Windows and a `.deb` for
 Linux, with a `SHA256SUMS` file. `.github/workflows/release.yml` builds them
 when a version tag is pushed. The workflow follows the release workflow of
@@ -108,17 +108,18 @@ Splatno has neither:
 - It has no auto-updater, so there is no key whose theft would let anyone
   push an update to an installed app. An updater would also be a second
   network call, and the project allows only ARES.
-- On a private repository on GitHub Free or Pro, environments cannot have
-  required reviewers ([GitHub docs: Deployments and
+- The workflow was written while the repository was private, where GitHub
+  Free and Pro give environments no required reviewers ([GitHub docs:
+  Deployments and
   environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
   The draft release is the approval step instead: nothing is published
   until you publish it.
 
-- GitHub's artifact attestations (signed build provenance) need GitHub
-  Enterprise Cloud in a private repository ([GitHub docs: Use artifact
+- GitHub's artifact attestations (signed build provenance) were not
+  available while the repository was private ([GitHub docs: Use artifact
   attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)).
-  If the repository becomes public (MIT), add them to the job `publish`
-  with `actions/attest-build-provenance`.
+  The repository is public now, so adding them to the job `publish` with
+  `actions/attest-build-provenance` is an open follow-up.
 
 If Splatno ever gets an updater, add a separate signing job like
 Buzzdome's `sign`: on its own runner, with the key in an environment, and
@@ -149,7 +150,6 @@ files are in `target/release/bundle/` at the repository root.
 ## One-time setup (optional)
 
 - **Who may push tags.** A ruleset for tags `v*` (Settings > Rules >
-  Rulesets) can restrict who creates them. In a private repository this
-  needs GitHub Pro or higher ([GitHub docs: About
+  Rulesets) can restrict who creates them ([GitHub docs: About
   rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)). Claude sessions act as you, so the real check is
   step 4: a draft you did not expect is deleted, not published.

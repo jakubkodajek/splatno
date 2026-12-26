@@ -2,7 +2,7 @@
 
 - **Status:** Accepted on merge of the PR that adds it (Jakub asked for this setup on 2026-11-07)
 - **Date:** 2026-11-07
-- **Deciders:** Jakub (setup adopted from `jakubkodajek/dev_template`)
+- **Deciders:** Jakub (setup adopted from his project template)
 
 ## Context
 Splatno is developed with several coding agents. Each tool reads a different

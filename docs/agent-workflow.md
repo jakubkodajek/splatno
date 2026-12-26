@@ -1,8 +1,7 @@
 # Multi-agent workflow
 
 How the AI agents in Splatno divide work, hand it off, and check each other.
-The setup comes from `jakubkodajek/dev_template` (its `docs/research.md` lists
-the sources) and is tailored to this codebase: Rust core with strict
+The setup comes from the owner's project template and is tailored to this codebase: Rust core with strict
 invariants, Czech legal rules, a Tauri desktop app.
 
 ## Principles
@@ -76,9 +75,9 @@ and macOS, the frontend checks, MSRV, cargo-deny and the `agent-config` job.
 A pull request that changes only Markdown, `docs/`, `memory/` or agent
 configuration runs `agent-config` alone; a new push to a pull request
 cancels its older run. Only main saves Rust caches, so a branch build
-starts from main's; a weekly run on main keeps them fresh. The repository
-is private and every CI minute is billed (macOS costs about ten times
-Linux), so push finished work in batches rather than commit by commit.
+starts from main's; a weekly run on main keeps them fresh. A cold run
+takes close to an hour on Windows, so push finished work in batches rather
+than commit by commit.
 An optional independent AI review (`.github/workflows/claude-review.yml`) can
 be switched on per repository. Jakub makes the merge decision; agents never
 approve or merge.

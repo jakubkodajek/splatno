@@ -25,5 +25,5 @@ Format: `- YYYY-MM-DD: <decision> - <reason> [ADR-NNNN]`
 - 2026-11-03: CI builds tests with `line-tables-only` debug info - full debug info for Typst and Tauri filled the Linux runner's disk
 - 2026-12-26: CI cancels superseded PR runs, skips Rust jobs on docs-only PRs, saves Rust caches only from main (plus a weekly main run) - the private repo pays per minute and a cold run cost ~57 min on Windows; per-branch caches (~1 GB each) would overflow the 10 GB quota
 - 2026-11-07: `AGENTS.md` is the canonical agent instruction file, imported by `CLAUDE.md`; agent and skill sources in `.claude/`, Codex/Copilot copies generated - one set of rules for every tool [ADR-0001]
-- 2026-11-07: Multi-agent workflow (plan → tests → implement → parallel review → verifier) from `jakubkodajek/dev_template`, tailored to Splatno - separation of duties, evidence over claims
+- 2026-11-07: Multi-agent workflow (plan → tests → implement → parallel review → verifier) from the owner's project template, tailored to Splatno - separation of duties, evidence over claims
 - 2026-11-28: Invoice tags (name, icon, colour) live in `tags` + `invoice_tags` outside the immutability triggers - never printed, so issued invoices can be (re)tagged; tagging does not bump `revision` or touch the approval fingerprint; managing tags is a setting (no MCP), tagging is open to all actors

@@ -138,7 +138,7 @@ jobs:
   build:
     needs: prepare
     permissions:
-      contents: read # the repository is private, so checking out needs it
+      contents: read # checkout only
     strategy:
       fail-fast: true
       matrix:

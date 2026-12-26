@@ -18,7 +18,7 @@ crates/splatno-core/      domain model, validation, numbering, money, SQLite sto
   src/service/            use cases: one transaction + audit entry each
   src/backup/             snapshots, retention, verify, restore
   src/export/             full export to JSON, CSV and document files
-  assets/fonts/           Inter (SIL OFL 1.1), embedded in the PDF
+  assets/fonts/           Inter, Source Serif 4, IBM Plex Mono (SIL OFL 1.1), embedded in the PDF
   examples/               sample_invoice: writes a demo PDF
   tests/                  integration tests against real SQLite
 crates/splatno-cli/       the `splatno` binary
@@ -138,4 +138,11 @@ subagents described in [docs/agent-workflow.md](docs/agent-workflow.md).
 
 ## License
 
-MIT
+[MIT](LICENSE). Fonts, icons and other third-party material keep their own
+licences, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Contributing and security
+
+Splatno is a personal tool published as open source. See
+[CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request and
+[SECURITY.md](SECURITY.md) to report a vulnerability.
