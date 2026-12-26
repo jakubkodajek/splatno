@@ -12,6 +12,8 @@
 //! | create / update / duplicate drafts        | yes | yes | yes |
 //! | request issue (pending action)            | yes | yes | yes |
 //! | recurring templates, run due templates    | yes | yes | no  |
+//! | create / update / delete tags             | yes | yes | no  |
+//! | set an invoice's tags (draft or issued)   | yes | yes | yes |
 //! | issue, approve, reject, delete draft, pay | yes | no  | no  |
 //! | read PDF, preview, export, e-mail text    | yes | yes | yes |
 //!
@@ -28,6 +30,7 @@ pub mod profile;
 pub mod queries;
 pub mod recurring;
 pub mod settings;
+pub mod tags;
 
 use crate::domain::actor::Actor;
 use crate::error::{Error, Result};

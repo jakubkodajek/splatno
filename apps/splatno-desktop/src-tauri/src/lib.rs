@@ -60,6 +60,11 @@ pub fn run() {
             commands::settings::save_profile,
             commands::settings::add_bank_account,
             commands::settings::set_vat_mode,
+            commands::tags::list_tags,
+            commands::tags::create_tag,
+            commands::tags::update_tag,
+            commands::tags::delete_tag,
+            commands::tags::set_invoice_tags,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Splatno window");

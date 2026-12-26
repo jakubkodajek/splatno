@@ -1,3 +1,5 @@
+import type { TagIconName } from "./tagIcons";
+
 // TypeScript mirrors of the Rust types the commands return. Field names are
 // the serde names on the Rust side (snake_case). Keep in step with
 // crates/splatno-core/src/domain and src-tauri/src/commands.
@@ -158,6 +160,7 @@ export interface InvoiceRow {
   total: Minor;
   currency: Currency;
   created_by: Actor;
+  tags: Tag[];
 }
 
 export interface InvoiceDetail {
@@ -166,6 +169,48 @@ export interface InvoiceDetail {
   requests: PendingAction[];
   overdue: boolean;
   charges_vat: boolean;
+  tags: Tag[];
+}
+
+/** Mirrors `TagColor` in crates/splatno-core/src/domain/tag.rs. */
+export type TagColor =
+  | "gray"
+  | "red"
+  | "orange"
+  | "amber"
+  | "green"
+  | "teal"
+  | "blue"
+  | "violet"
+  | "pink";
+
+export const tagColors: TagColor[] = [
+  "gray",
+  "red",
+  "orange",
+  "amber",
+  "green",
+  "teal",
+  "blue",
+  "violet",
+  "pink",
+];
+
+/** The editable part of a tag; `icon` is a `TagIcon` (see lib/tagIcons.ts). */
+export interface TagData {
+  name: string;
+  icon: TagIconName;
+  color: TagColor;
+}
+
+export interface Tag extends TagData {
+  id: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TagUsage extends Tag {
+  invoice_count: number;
 }
 
 export interface LineForm {
@@ -202,6 +247,7 @@ export interface ListFilter {
   status: InvoiceStatus | null;
   contact_id: number | null;
   year: number | null;
+  tag_id: number | null;
   offset: number;
 }
 

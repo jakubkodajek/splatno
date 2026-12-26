@@ -16,7 +16,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 use splatno_core::Database;
 use splatno_core::db::invoices::{InvoiceFilter, MAX_PAGE_SIZE};
-use splatno_core::service::{documents, overview, queries};
+use splatno_core::service::{documents, overview, queries, tags};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         contact_id: None,
         issued_from: None,
         issued_to: None,
+        tag_id: None,
         limit: MAX_PAGE_SIZE,
         offset: 0,
     };
@@ -76,6 +77,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     f.insert(
         "get_settings".into(),
         serde_json::to_value(queries::settings(&mut db)?)?,
+    );
+
+    f.insert(
+        "list_tags".into(),
+        serde_json::to_value(tags::list_tags(&mut db)?)?,
     );
 
     std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;

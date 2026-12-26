@@ -20,6 +20,7 @@ use splatno_core::domain::address::Address;
 use splatno_core::domain::contact::ContactData;
 use splatno_core::domain::invoice::{DraftInput, LineInput};
 use splatno_core::domain::profile::{NewBankAccount, Profile};
+use splatno_core::domain::tag::{TagColor, TagData, TagIcon};
 use splatno_core::money::{Amount, Currency};
 use splatno_core::service;
 
@@ -84,6 +85,23 @@ fn main() -> AnyResult<()> {
         },
     )?;
 
+    let tag = |db: &mut Database, name: &str, icon: TagIcon, color: TagColor| {
+        let data = TagData {
+            name: name.into(),
+            icon,
+            color,
+        };
+        service::tags::create_tag(db, gui, data)
+    };
+    let software = tag(
+        &mut db,
+        "Odběratel Software",
+        TagIcon::Buildings,
+        TagColor::Teal,
+    )?;
+    let backend = tag(&mut db, "Backend", TagIcon::Code, TagColor::Violet)?;
+    let consulting = tag(&mut db, "Konzultace", TagIcon::Coffee, TagColor::Amber)?;
+
     let work = |hours: &str, price: &str| -> AnyResult<Vec<LineInput>> {
         Ok(vec![LineInput {
             description: "Vývoj software".into(),
@@ -110,6 +128,13 @@ fn main() -> AnyResult<()> {
             issued_on,
         )?;
         let invoice = service::issuing::issue_invoice(&mut db, gui, draft.id, issued_on)?;
+        // The overdue one shows the most tags an invoice can carry (three).
+        let tag_ids = if paid {
+            vec![software.id, backend.id]
+        } else {
+            vec![software.id, backend.id, consulting.id]
+        };
+        service::tags::set_invoice_tags(&mut db, gui, invoice.id, &tag_ids)?;
         if paid {
             let paid_on = issued_on.checked_add_days(Days::new(10)).ok_or("date")?;
             service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on)?;
@@ -128,6 +153,7 @@ fn main() -> AnyResult<()> {
         },
         today,
     )?;
+    service::tags::set_invoice_tags(&mut db, gui, draft.id, &[consulting.id])?;
     service::approvals::request_issue(&mut db, Actor::Mcp, draft.id, today)?;
 
     eprintln!("demo database written to {}", path.display());

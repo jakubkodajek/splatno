@@ -12,6 +12,7 @@ use crate::domain::contact::Contact;
 use crate::domain::invoice::{Invoice, InvoiceStatus};
 use crate::domain::pending::{PendingAction, PendingState};
 use crate::domain::profile::{BankAccount, Profile, VatModeChange};
+use crate::domain::tag::Tag;
 use crate::error::{Error, Result};
 use crate::money::{Amount, Currency};
 use crate::service::approvals;
@@ -32,6 +33,8 @@ pub struct InvoiceSummary {
     pub total: Amount,
     pub currency: Currency,
     pub created_by: Actor,
+    /// The invoice's tags, by name.
+    pub tags: Vec<Tag>,
 }
 
 /// Invoices matching `filter`, newest first, one page.
@@ -63,6 +66,7 @@ pub fn invoice_summaries(
                     total: invoice.totals.total,
                     currency: invoice.currency,
                     created_by: invoice.created_by,
+                    tags: db::tags::for_invoice(tx, invoice.id)?,
                 })
             })
             .collect()
@@ -80,6 +84,8 @@ pub struct InvoiceDetail {
     /// Whether lines carry a VAT rate in the VAT mode that applies on the
     /// invoice's issue date (or `today` for an undated draft).
     pub charges_vat: bool,
+    /// The invoice's tags, by name. Never printed.
+    pub tags: Vec<Tag>,
 }
 
 pub fn invoice_detail(db: &mut Database, id: Uuid, today: NaiveDate) -> Result<InvoiceDetail> {
@@ -100,6 +106,7 @@ fn detail_in(conn: &rusqlite::Connection, id: Uuid, today: NaiveDate) -> Result<
         overdue: invoice.is_overdue(today),
         requests: db::pending::for_invoice(conn, id)?,
         charges_vat: mode.charges_vat(),
+        tags: db::tags::for_invoice(conn, id)?,
         contact,
         invoice,
     })

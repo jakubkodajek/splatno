@@ -30,6 +30,7 @@ use crate::domain::contact::Contact;
 use crate::domain::invoice::Invoice;
 use crate::domain::pending::PendingAction;
 use crate::domain::profile::{BankAccount, Profile, VatModeChange};
+use crate::domain::tag::{InvoiceTag, Tag};
 use crate::error::{Error, Result};
 use crate::service::require_not_mcp;
 
@@ -53,6 +54,9 @@ pub struct ExportData {
     pub contacts: Vec<Contact>,
     pub invoices: Vec<Invoice>,
     pub pending_actions: Vec<PendingAction>,
+    /// Added with schema 5; readers of format 1 that predate it ignore it.
+    pub tags: Vec<Tag>,
+    pub invoice_tags: Vec<InvoiceTag>,
     pub audit_log: Vec<AuditEntry>,
     pub documents: Vec<ExportedDocument>,
 }
@@ -143,6 +147,8 @@ pub fn export_all(
             contacts: db::contacts::all(tx)?,
             invoices: db::invoices::all(tx)?,
             pending_actions: db::pending::all(tx)?,
+            tags: db::tags::all(tx)?,
+            invoice_tags: db::tags::all_pairings(tx)?,
             audit_log: db::audit::all(tx)?,
             documents,
         })

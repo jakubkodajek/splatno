@@ -22,6 +22,18 @@ Template:
 - Next: remaining M1 items in `features.json` with `"passes": false`.
 - Blockers / open questions: none recorded.
 
+## 2026-11-28 - invoice-tags
+- Done: user-defined invoice tags (migration 0005_tags.sql, `domain::tag`,
+  `db::tags`, `service::tags`, tag filter in `InvoiceFilter`, tags in
+  `InvoiceSummary`/`InvoiceDetail`, duplicate copies tags); desktop: tag
+  manager in Settings, tag picker in the invoice view, chips and a tag
+  filter in the invoice list, tag palette tokens checked for contrast.
+- State: fmt, clippy, workspace tests, svelte-check and contrast green
+  locally; branch claude/project-thread-zdx18d, based on claude/redesign-ui.
+- Next: recurring templates could carry tags for the drafts they create;
+  the CLI (`splatno invoices --tag`) and MCP could list tags.
+- Blockers / open questions: none.
+
 ## 2026-12-26 - secure-releases
 - Done: tag-triggered `release.yml` modelled on Buzzdome (build jobs with a
   read-only token and no cache; prepare/publish jobs build nothing and use

@@ -1,12 +1,15 @@
 <script lang="ts">
   import ErrorBox from "../components/ErrorBox.svelte";
   import StatusLabel from "../components/StatusLabel.svelte";
+  import TagChip from "../components/TagChip.svelte";
+  import TagPicker from "../components/TagPicker.svelte";
   import { newDraft } from "../lib/actions";
   import { api } from "../lib/api";
   import { date, money } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
   import { router } from "../lib/router.svelte";
-  import type { CommandError, Contact, InvoiceRow, InvoiceStatus } from "../lib/types";
+  import { refresh } from "../lib/refresh.svelte";
+  import type { CommandError, Contact, InvoiceRow, InvoiceStatus, Tag } from "../lib/types";
 
   let { focusSearch = false }: { focusSearch?: boolean } = $props();
 
@@ -18,6 +21,8 @@
   let status = $state<InvoiceStatus | "">("");
   let year = $state<number | "">("");
   let contactId = $state<number | "">("");
+  let tagId = $state<number | null>(null);
+  let tags = $state<Tag[]>([]);
   let query = $state("");
   let rows = $state<InvoiceRow[]>([]);
   let hasMore = $state(false);
@@ -33,12 +38,25 @@
     api.listContacts("").then((c) => (contacts = c)).catch((e: CommandError) => (error = e));
   });
 
+  $effect(() => {
+    void refresh.tick;
+    api
+      .listTags()
+      .then((t) => {
+        tags = t;
+        // A deleted tag can no longer filter.
+        if (tagId !== null && !t.some((tag) => tag.id === tagId)) tagId = null;
+      })
+      .catch((e: CommandError) => (error = e));
+  });
+
   async function load(offset: number): Promise<void> {
     try {
       const page = await api.listInvoices({
         status: status || null,
         year: year || null,
         contact_id: contactId || null,
+        tag_id: tagId,
         offset,
       });
       rows = offset === 0 ? page : [...rows, ...page];
@@ -51,7 +69,7 @@
 
   // Reload from the first page whenever a filter changes.
   $effect(() => {
-    void [status, year, contactId];
+    void [status, year, contactId, tagId];
     load(0);
   });
 
@@ -114,6 +132,19 @@
     </label>
   </div>
 
+  {#if tags.length > 0}
+    <div class="tag-filter">
+      <span class="filter-label">{m.filterTag}</span>
+      <TagPicker
+        {tags}
+        selected={tagId === null ? [] : [tagId]}
+        multiple={false}
+        label={m.filterTag}
+        onchange={(ids) => (tagId = ids[0] ?? null)}
+      />
+    </div>
+  {/if}
+
   <ErrorBox {error} />
 
   {#if visible.length === 0}
@@ -124,6 +155,7 @@
         <tr>
           <th>{m.number}</th>
           <th>{m.customer}</th>
+          <th>{m.tags}</th>
           <th>{m.issueDate}</th>
           <th>{m.dueDate}</th>
           <th>{m.status}</th>
@@ -139,7 +171,18 @@
                 {row.number ?? m.draftNumber}
               </button>
             </td>
-            <td>{row.customer_name || i18n.m.common.none}</td>
+            <td class="customer">{row.customer_name || i18n.m.common.none}</td>
+            <td class="tags-cell">
+              {#if row.tags.length > 0}
+                <div class="row-tags">
+                  {#each row.tags as tag (tag.id)}
+                    <span class="row-tag" title={tag.name}><TagChip {tag} /></span>
+                  {/each}
+                </div>
+              {:else}
+                <span class="muted">{i18n.m.common.none}</span>
+              {/if}
+            </td>
             <td>{date(row.issue_date)}</td>
             <td>{date(row.due_date)}</td>
             <td><StatusLabel status={row.status} overdue={row.overdue} /></td>
@@ -154,3 +197,42 @@
     {/if}
   {/if}
 </div>
+
+<style>
+  .tag-filter {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+  .filter-label {
+    font-size: var(--size-caption);
+    font-weight: var(--weight-bold);
+    color: var(--text-muted);
+  }
+  .customer {
+    min-width: 140px;
+  }
+  /* Up to three tags (core's limit) in a fixed-width column. Chips wrap
+     onto a second line rather than widening the table, and a long name
+     ends in an ellipsis (the full name is in the tooltip). */
+  .tags-cell {
+    width: 220px;
+    max-width: 220px;
+  }
+  .row-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) 0;
+  }
+  .row-tag {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .row-tag :global(.chip) {
+    min-width: 0;
+  }
+</style>

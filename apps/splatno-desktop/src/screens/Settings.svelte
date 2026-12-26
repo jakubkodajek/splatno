@@ -1,5 +1,6 @@
 <script lang="ts">
   import ErrorBox from "../components/ErrorBox.svelte";
+  import TagManager from "../components/TagManager.svelte";
   import ThemeSwitch from "../components/ThemeSwitch.svelte";
   import { api } from "../lib/api";
   import { date, localToday } from "../lib/format";
@@ -280,6 +281,11 @@
       </div>
     </section>
   {/if}
+
+  <section id="tags">
+    <h2>{i18n.m.tags.title}</h2>
+    <TagManager />
+  </section>
 
   <section>
     <h2>{m.appearance}</h2>

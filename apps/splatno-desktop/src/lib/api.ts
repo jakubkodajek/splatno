@@ -22,6 +22,9 @@ import type {
   PendingAction,
   Profile,
   Settings,
+  Tag,
+  TagData,
+  TagUsage,
   TotalsPreview,
   Uuid,
   VatModeChange,
@@ -80,4 +83,11 @@ export const api = {
   saveProfile: (profile: Profile) => call<Profile>("save_profile", { profile }),
   addBankAccount: (account: NewBankAccount) => call<number>("add_bank_account", { account }),
   setVatMode: (change: VatModeChange) => call<void>("set_vat_mode", { change }),
+
+  listTags: () => call<TagUsage[]>("list_tags"),
+  createTag: (data: TagData) => call<Tag>("create_tag", { data }),
+  updateTag: (id: number, data: TagData) => call<Tag>("update_tag", { id, data }),
+  deleteTag: (id: number) => call<void>("delete_tag", { id }),
+  setInvoiceTags: (id: Uuid, tagIds: number[]) =>
+    call<Tag[]>("set_invoice_tags", { id, tag_ids: tagIds }),
 };

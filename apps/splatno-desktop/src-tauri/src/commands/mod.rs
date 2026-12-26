@@ -11,6 +11,7 @@ pub mod dashboard;
 pub mod documents;
 pub mod invoices;
 pub mod settings;
+pub mod tags;
 
 use chrono::NaiveDate;
 

@@ -179,13 +179,19 @@ pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) ->
             lines: source.lines.iter().map(line_input).collect(),
         };
         let copy = create_draft_in(tx, actor, &input, today)?;
+        // Tags describe what the work is for, which a copy shares.
+        let tag_ids: Vec<i64> = db::tags::for_invoice(tx, id)?
+            .iter()
+            .map(|tag| tag.id)
+            .collect();
+        db::tags::replace_for_invoice(tx, copy.id, &tag_ids)?;
         db::audit::record(
             tx,
             actor,
             "invoice",
             &copy.id.to_string(),
             "duplicate",
-            &json!({ "source": id }),
+            &json!({ "source": id, "tag_ids": tag_ids }),
         )?;
         Ok(copy)
     })
