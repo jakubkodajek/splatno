@@ -4,6 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly run on main: refreshes main's Rust caches before GitHub evicts
+  # them (7 days unused) or a new stable Rust makes them stale, and catches
+  # new RustSec advisories and clippy lints when nothing was pushed.
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older, now useless run. Runs on
+# main (push, schedule, manual) each get their own group and are never
+# cancelled: release.yml gates on main's push run for the tagged commit.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -22,6 +35,45 @@ env:
 # it there. npm runs no install scripts (apps/splatno-desktop/.npmrc).
 
 jobs:
+  # Decides whether the Rust and frontend jobs need to run. A pull request
+  # that changes only documentation, project memory or agent configuration
+  # skips them (GitHub reports skipped jobs as passed); agent-config still
+  # checks those files. Everything that is not a pull request runs in full.
+  changes:
+    name: changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Files the PR branch changed since it left its base (three dots).
+          # --no-renames lists both sides of a move, so moving code into
+          # docs/ still runs full CI. A failing git diff fails this step,
+          # and the jobs below then run anyway (they skip only on "false").
+          files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
+          code=false
+          while IFS= read -r f; do
+            case "$f" in
+              ''|*.md|docs/*|memory/*|.claude/*|.codex/*|.agents/*|.github/agents/*|LICENSE*) ;;
+              *) echo "needs full CI: $f"; code=true; break ;;
+            esac
+          done <<< "$files"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   agent-config:
     name: AI agent configuration
     runs-on: ubuntu-latest
@@ -48,6 +100,9 @@ jobs:
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +115,9 @@ jobs:
   frontend:
     name: frontend (svelte-check, contrast, build, audit)
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: apps/splatno-desktop
@@ -85,6 +143,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    # A cold Windows build (no cache) took 57 minutes on 2026-12-26.
+    timeout-minutes: 90
     env:
       # Typst and Tauri test binaries with full debug info filled the Linux
       # runner's disk. Line tables still give file:line in backtraces
@@ -109,13 +171,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
+      # Only main saves Rust caches (about 1 GB per job); pull requests
+      # restore main's. If every PR saved its own, a few open PRs would pass
+      # the repository's 10 GB cache quota and evict main's caches.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
 
   msrv:
     name: minimum Rust version
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,12 +203,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.92"
+      # Only main saves Rust caches (about 1 GB per job); pull requests
+      # restore main's. If every PR saved its own, a few open PRs would pass
+      # the repository's 10 GB cache quota and evict main's caches.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check --workspace --all-targets --locked
 
   deny:
     name: dependency audit (cargo-deny)
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

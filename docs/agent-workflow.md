@@ -73,6 +73,12 @@ flowchart TD
 
 CI (`.github/workflows/ci.yml`) runs fmt, clippy and tests on Linux, Windows
 and macOS, the frontend checks, MSRV, cargo-deny and the `agent-config` job.
+A pull request that changes only Markdown, `docs/`, `memory/` or agent
+configuration runs `agent-config` alone; a new push to a pull request
+cancels its older run. Only main saves Rust caches, so a branch build
+starts from main's; a weekly run on main keeps them fresh. The repository
+is private and every CI minute is billed (macOS costs about ten times
+Linux), so push finished work in batches rather than commit by commit.
 An optional independent AI review (`.github/workflows/claude-review.yml`) can
 be switched on per repository. Jakub makes the merge decision; agents never
 approve or merge.

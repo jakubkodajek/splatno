@@ -34,3 +34,16 @@ Template:
 - Next: first release v0.1.0 once main's CI is green.
 - Blockers / open questions: private repo on Free/Pro has no required
   reviewers or attestations, so the draft release is the approval step.
+
+## 2026-12-26 - ci-speed
+- Done: `ci.yml` cancels superseded PR runs (never runs on main), a
+  `changes` job skips the Rust and frontend jobs on PRs that touch only
+  docs, memory or agent config, rust-cache saves only on main, weekly
+  scheduled + manual run on main, `timeout-minutes` on every job.
+- Baseline (PR #19 run, all cold, no cache hit): Windows 57 min (clippy 17,
+  test 36 compile, tests run in ~10 s), Ubuntu 36, macOS 7, MSRV 9.
+- State: branch claude/project-thread-t5prcy, based on the secure-releases
+  branch (claude/project-thread-0q8a5z); merge that PR first.
+- Next: measure a warm run after the first push to main. Possible follow-up:
+  one integration-test binary per crate (fewer Typst links on Windows), not
+  done now because the open stacked PRs add test files.

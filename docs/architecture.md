@@ -85,7 +85,7 @@ transaction and refuses a draft that changed since the request
 | `apps/splatno-desktop/src-tauri` | Tauri 2 commands, one module per screen in `src/commands/`; `forms.rs` parses typed text into core input | Always `Actor::Gui`. A command needs `build.rs`, `generate_handler!` and `permissions/app.toml`. |
 | `apps/splatno-desktop/src` | Svelte 5 + TypeScript screens; `lib/api.ts` is the only `invoke` caller; `lib/i18n/cs.ts` holds every string and the wording of core error codes | No business logic; colours from `styles/tokens.css`; strict CSP. |
 | `deny.toml` | allowed licences, sources, advisories | `cargo deny check`. |
-| `.github/workflows/ci.yml` | fmt, clippy + test on 3 OS, MSRV, cargo-deny | Actions pinned to SHAs. |
+| `.github/workflows/ci.yml` | fmt, clippy + test on 3 OS, MSRV, cargo-deny; weekly on main | Actions pinned to SHAs; docs-only PRs skip the Rust jobs; only main saves caches. |
 
 ## Invariants (do not break these)
 
@@ -143,8 +143,9 @@ load skills can read them as plain checklists.
   and its text extracted with `pdf-extract`, preview, export, e-mail text.
 - Desktop frontend: `svelte-check --fail-on-warnings`, the WCAG contrast
   check of the design tokens, the production build (CI `frontend` job).
-- CI on every push and PR: rustfmt, clippy with `-D warnings`, tests on
-  Linux, Windows and macOS, MSRV check, cargo-deny.
+- CI on every push to main, every PR (except docs-only ones) and weekly:
+  rustfmt, clippy with `-D warnings`, tests on Linux, Windows and macOS,
+  MSRV check, cargo-deny.
 
 ## Boundaries
 
