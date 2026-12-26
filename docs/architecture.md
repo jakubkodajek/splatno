@@ -85,13 +85,14 @@ setting an invoice's tags is open to every actor.
 | `crates/splatno-core/src/service/` | use cases, actor checks, audit | The only API front ends call. |
 | `crates/splatno-core/src/error.rs` | `Error` with `code()`, `Issue { code, field, line }`, `IssueCode` | Codes are a contract with the GUI. |
 | `crates/splatno-core/src/paths.rs` | default data directory and database path | Per-user local data dir on each OS. |
-| `crates/splatno-core/src/output/` | SPAYD string (`spayd.rs`), QR SVG (`qr.rs`), PDF (`pdf/`), e-mail text, invoice-language formatting | `pdf/invoice.typ` is the one template; data arrives as JSON through `sys.inputs` (`pdf/view.rs`). |
+| `crates/splatno-core/src/output/` | SPAYD string (`spayd.rs`), QR SVG (`qr.rs`), PDF (`pdf/`), e-mail text, invoice-language formatting | `pdf/invoice.typ` is the one template; data arrives as JSON through `sys.inputs` (`pdf/view.rs`), and so does the customer's invoice design (`DesignView`, logo as bytes). A design picks layout, font, colours, logo and two texts, never which fields print (`docs/invoice-designs.md`). |
 | `crates/splatno-core/src/backup/` | snapshots, manifest, retention, verify, restore | See `docs/backups.md`. |
 | `crates/splatno-core/src/export/` | full export: JSON per table, CSV, document files | F22. |
 | `crates/splatno-core/src/ares.rs` | ARES response parsing; HTTPS client (blocking `ureq`) behind the `ares-client` feature | The only network call; never inside a write transaction. |
-| `crates/splatno-core/assets/fonts/` | Inter (SIL OFL 1.1), embedded in the PDF | No system fonts, so rendering is deterministic. |
+| `crates/splatno-core/assets/fonts/` | Inter, Source Serif 4 and IBM Plex Mono (SIL OFL 1.1), embedded in the PDF | No system fonts, so rendering is deterministic. |
 | `crates/splatno-core/tests/` | integration tests on real SQLite files | `common/mod.rs` builds a demo profile and contact. |
-| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring`, `obligations` (JSON) | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
+| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring`, `obligations` (JSON), `design` | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
+
 | `apps/splatno-desktop/src-tauri` | Tauri 2 commands, one module per screen in `src/commands/`; `forms.rs` parses typed text into core input | Always `Actor::Gui`. A command needs `build.rs`, `generate_handler!` and `permissions/app.toml`. |
 | `apps/splatno-desktop/src` | Svelte 5 + TypeScript screens; `lib/api.ts` is the only `invoke` caller; `lib/i18n/cs.ts` holds every string and the wording of core error codes | No business logic; colours from `styles/tokens.css`; strict CSP. |
 | `deny.toml` | allowed licences, sources, advisories | `cargo deny check`. |
@@ -137,7 +138,7 @@ setting an invoice's tags is open to every actor.
 | Tax and insurance figures of a new year (obligations watchdog) | `domain/obligations/params.rs` ("How to add a year") | |
 | Review a pull request (architecture and security) | the diff | `splatno-review`, or `review` for the multi-agent version |
 | Build a whole feature with planning, tests and review | `memory/features.json` | `feature` |
-| Change the invoice layout | `output/pdf/invoice.typ`, `output/pdf/view.rs` | `splatno-legal-rules` for any printed text |
+| Change the invoice layout | `output/pdf/invoice.typ`, `output/pdf/view.rs`; per-customer looks in `domain/design.rs` (every layout must keep printing the legal fields, `tests/designs.rs`) | `splatno-legal-rules` for any printed text |
 | Add a desktop screen or command | `apps/splatno-desktop/` (see its README) | `ux-audit` afterwards |
 
 The skills are in `.claude/skills/<name>/SKILL.md`. Assistants that do not

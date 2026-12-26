@@ -6,6 +6,7 @@ pub mod audit;
 pub mod backup;
 pub mod bank;
 pub mod contact;
+pub mod design;
 pub mod expenses;
 pub mod holidays;
 pub mod invoice;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import AiConnect from "../components/AiConnect.svelte";
+  import DesignsSection from "../components/DesignsSection.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import TagManager from "../components/TagManager.svelte";
   import ThemeSwitch from "../components/ThemeSwitch.svelte";
@@ -461,6 +462,7 @@
       </div>
     </section>
   {/if}
+  <DesignsSection />
 
   <section>
     <h2>{m.appearance}</h2>

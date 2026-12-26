@@ -31,8 +31,8 @@ pub fn issued_pdf(db: &mut Database, invoice_id: Uuid) -> Result<Vec<u8>> {
 /// Renders a draft as it would look if issued `today`, marked as a preview
 /// and without a number. Nothing is stored.
 pub fn render_preview(db: &mut Database, invoice_id: Uuid, today: NaiveDate) -> Result<Vec<u8>> {
-    let invoice = db.read(|tx| issuing::preview_in(tx, invoice_id, today))?;
-    pdf::render(&invoice, RenderKind::Preview)
+    let (invoice, design) = db.read(|tx| issuing::preview_in(tx, invoice_id, today))?;
+    pdf::render(&invoice, &design, RenderKind::Preview)
 }
 
 /// [`render_preview`] as PNG images, one per page, for web views that cannot
@@ -43,8 +43,8 @@ pub fn render_preview_png(
     today: NaiveDate,
     pixel_per_pt: f64,
 ) -> Result<Vec<Vec<u8>>> {
-    let invoice = db.read(|tx| issuing::preview_in(tx, invoice_id, today))?;
-    pdf::render_png(&invoice, RenderKind::Preview, pixel_per_pt)
+    let (invoice, design) = db.read(|tx| issuing::preview_in(tx, invoice_id, today))?;
+    pdf::render_png(&invoice, &design, RenderKind::Preview, pixel_per_pt)
 }
 
 /// Writes the stored PDF to `dest` (after the hash check). Not for the MCP

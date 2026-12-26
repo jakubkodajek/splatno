@@ -1,6 +1,7 @@
 <script lang="ts">
   // Contact list on the left, the selected or new contact on the right.
   // "Load from ARES" fills the form; nothing is saved until Save.
+  import DesignPicker from "../components/DesignPicker.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import { api } from "../lib/api";
   import { minorToInput, timestamp } from "../lib/format";
@@ -30,6 +31,7 @@
   let query = $state("");
   let contacts = $state<Contact[]>([]);
   let selectedId = $state<number | null>(null);
+  let selectedDesign = $state<number | null>(null);
   let form = $state<ContactForm | null>(null);
   let error = $state<CommandError | null>(null);
   let notice = $state<string | null>(null);
@@ -57,6 +59,7 @@
     try {
       const contact = await api.getContact(id);
       selectedId = id;
+      selectedDesign = contact.design_id;
       form = toForm(contact);
       error = null;
       notice = null;
@@ -140,6 +143,7 @@
           ? await api.createContact(data)
           : await api.updateContact(selectedId, data);
       selectedId = saved.id;
+      selectedDesign = saved.design_id;
       form = toForm(saved);
       notice = i18n.m.common.saved;
       error = null;
@@ -258,6 +262,18 @@
       <div>
         <button class="primary" disabled={busy} onclick={save}>{i18n.m.common.save}</button>
       </div>
+      {#if selectedId !== null}
+        {#key selectedId}
+          <DesignPicker
+            contactId={selectedId}
+            designId={selectedDesign}
+            language={form.language}
+            onsaved={(id) => (selectedDesign = id)}
+          />
+        {/key}
+      {:else}
+        <p class="hint">{m.designAfterSave}</p>
+      {/if}
     {:else}
       <p class="muted">{m.pickToEdit}</p>
     {/if}

@@ -124,3 +124,17 @@ Template:
   0005; whichever merges second must be renumbered to 0006 first. Not
   modelled: a year that is partly main and partly secondary activity,
   recorded payments, other income.
+
+## 2026-12-26 - invoice-designs
+- Done: importable invoice designs per customer (JSON format
+  `splatno-invoice-design` v1, `docs/invoice-designs.md`): 4 layouts, 3
+  embedded fonts, colours with contrast checks, logo, tagline/footer.
+  Migration 0008_invoice_designs (renumbered from 0005 at merge: 0005 is also used by
+  PRs #13, #17 and the client-rules branch), design frozen on issue,
+  approval fingerprint includes the design, CLI `design`, desktop Settings
+  section and contact picker. Branch claude/project-thread-1d3uie on
+  claude/overdue-reminders.
+- State: fmt, clippy, all workspace tests, svelte-check green locally;
+  cargo-deny advisories red as on the base branch (PR #19 fixes the stack).
+- Next: merge-order renumbering of migration 0005.
+- Blockers / open questions: none.

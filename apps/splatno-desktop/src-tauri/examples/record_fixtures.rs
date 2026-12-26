@@ -21,7 +21,10 @@ use chrono::Datelike;
 use serde_json::{Value, json};
 use splatno_core::Database;
 use splatno_core::db::invoices::{InvoiceFilter, MAX_PAGE_SIZE};
-use splatno_core::service::{documents, obligations, overview, queries, settings, tags};
+use splatno_core::domain::language::Language;
+use splatno_core::service::{
+    designs, documents, obligations, overview, queries, settings, tags,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -121,6 +124,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::to_value(obligations::obligations(&mut db, today, year)?)?,
         );
     }
+    let design_list = designs::list_designs(&mut db)?;
+    let ids: Vec<Option<i64>> = std::iter::once(None)
+        .chain(design_list.iter().map(|d| Some(d.id)))
+        .collect();
+    for id in ids {
+        let key = id.map_or_else(|| "null".to_owned(), |id| id.to_string());
+        let pages: Vec<String> = designs::preview_design_png(&mut db, id, Language::Czech, 1.5)?
+            .iter()
+            .map(|png| format!("data:image/png;base64,{}", BASE64.encode(png)))
+            .collect();
+        f.insert(format!("preview_design:{key}"), json!(pages));
+        f.insert(
+            format!("design_file:{key}"),
+            json!(designs::design_file(&mut db, id)?),
+        );
+    }
+    f.insert("list_designs".into(), serde_json::to_value(&design_list)?);
 
     std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
     eprintln!("{} fixtures written to {}", f.len(), out.display());

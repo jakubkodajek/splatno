@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::domain::address::Address;
 use crate::domain::bank;
+use crate::domain::design::{Colors, Design, Layout};
 use crate::domain::invoice::{BankAccountSnapshot, CustomerSnapshot, Invoice, SupplierSnapshot};
 use crate::domain::language::Language;
 use crate::domain::totals;
@@ -254,5 +255,38 @@ pub(crate) fn payment_message(language: Language, number: &str) -> String {
     match language {
         Language::Czech => format!("Faktura {number}"),
         Language::English => format!("Invoice {number}"),
+    }
+}
+
+/// The look, as the template reads it from `sys.inputs.design`. Texts are
+/// those of the invoice language only.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DesignView {
+    pub layout: Layout,
+    /// Font family name.
+    pub font: &'static str,
+    pub colors: Colors,
+    pub radius_mm: f64,
+    /// `png`, `jpg` or `svg` when a logo is passed in `sys.inputs.logo`.
+    pub logo_format: Option<&'static str>,
+    pub logo_height_mm: f64,
+    pub tagline: String,
+    pub footer: String,
+}
+
+impl DesignView {
+    pub fn new(design: &Design, language: Language) -> DesignView {
+        let spec = &design.spec;
+        let texts = spec.texts.get(language);
+        DesignView {
+            layout: spec.layout,
+            font: spec.font.family(),
+            colors: spec.colors.clone(),
+            radius_mm: spec.corner_radius_mm,
+            logo_format: design.logo.as_ref().map(|logo| logo.format.as_str()),
+            logo_height_mm: spec.logo_height_mm,
+            tagline: texts.tagline.clone(),
+            footer: texts.footer.clone(),
+        }
     }
 }

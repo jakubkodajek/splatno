@@ -2,8 +2,11 @@
 //! the template after editing `src/output/pdf/invoice.typ`.
 //!
 //! ```text
-//! cargo run -p splatno-core --example sample_invoice -- sample.pdf [en]
+//! cargo run -p splatno-core --example sample_invoice -- sample.pdf [cs|en] [design.json]
 //! ```
+//!
+//! With a design file, the demo customer gets that design (see
+//! `docs/invoice-designs.md`), which is a quick way to try one out.
 
 use std::path::PathBuf;
 
@@ -25,6 +28,7 @@ fn main() -> Result<()> {
         Some("en") => Language::English,
         _ => Language::Czech,
     };
+    let design_file = args.next().map(PathBuf::from);
     let today = NaiveDate::from_ymd_opt(2026, 11, 2).unwrap_or_default();
 
     let mut db = Database::open_in_memory()?;
@@ -70,6 +74,10 @@ fn main() -> Result<()> {
             ..ContactData::default()
         },
     )?;
+    if let Some(path) = design_file {
+        let imported = service::designs::import_design(&mut db, Actor::Gui, &std::fs::read(path)?)?;
+        service::designs::set_contact_design(&mut db, Actor::Gui, customer.id, Some(imported.id))?;
+    }
     let line = |description: &str, quantity: Decimal, unit: &str, price: i64| LineInput {
         description: description.into(),
         quantity,

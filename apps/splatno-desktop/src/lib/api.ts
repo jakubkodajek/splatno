@@ -14,6 +14,9 @@ import type {
   ContactData,
   ContactForm,
   Dashboard,
+  DesignSummary,
+  ImportedDesign,
+  Language,
   EmailText,
   PaymentAlerts,
   Deadline,
@@ -94,6 +97,15 @@ export const api = {
   createContact: (data: ContactForm) => call<Contact>("create_contact", { data }),
   updateContact: (id: number, data: ContactForm) => call<Contact>("update_contact", { id, data }),
   lookupAres: (ico: string) => call<ContactData>("lookup_ares", { ico }),
+  setContactDesign: (contactId: number, designId: number | null) =>
+    call<void>("set_contact_design", { contact_id: contactId, design_id: designId }),
+
+  listDesigns: () => call<DesignSummary[]>("list_designs"),
+  importDesign: (content: string) => call<ImportedDesign>("import_design", { content }),
+  deleteDesign: (id: number) => call<void>("delete_design", { id }),
+  designFile: (id: number | null) => call<string>("design_file", { id }),
+  previewDesign: (id: number | null, language: Language) =>
+    call<string[]>("preview_design", { id, language }),
 
   listApprovals: () => call<ApprovalItem[]>("list_approvals"),
   approve: (id: Uuid) => call<PendingAction>("approve_request", { id }),

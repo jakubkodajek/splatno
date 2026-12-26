@@ -1,0 +1,20 @@
+{
+  "format": "splatno-invoice-design",
+  "version": 1,
+  "name": "Klasika vínová",
+  "layout": "classic",
+  "font": "serif",
+  "colors": {
+    "accent": "#9F1239",
+    "on_accent": "#FFFFFF",
+    "text": "#1C1917",
+    "muted": "#57534E",
+    "rule": "#E7E5E4",
+    "panel": "#FAF5F5"
+  },
+  "corner_radius_mm": 3,
+  "logo": {
+    "data": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiM5RjEyMzkiLz48cGF0aCBkPSJNMjAgMTRoMThsMTAgMTB2MjZIMjB6IiBmaWxsPSJub25lIiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxwYXRoIGQ9Ik0yNyAzMmgxNE0yNyA0MGgxMCIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==",
+    "height_mm": 13
+  }
+}

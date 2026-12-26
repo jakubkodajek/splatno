@@ -40,6 +40,8 @@ pub const EXPORT_FORMAT_VERSION: u32 = 1;
 pub const JSON_FILE: &str = "splatno-export.json";
 /// Sub-folder for document files.
 pub const DOCUMENTS_DIR: &str = "documents";
+/// Sub-folder for invoice design files (importable again).
+pub const DESIGNS_DIR: &str = "designs";
 
 /// Everything in the database, as written to `splatno-export.json`.
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +61,28 @@ pub struct ExportData {
     pub invoice_tags: Vec<InvoiceTag>,
     pub audit_log: Vec<AuditEntry>,
     pub documents: Vec<ExportedDocument>,
+    /// Invoice designs, each as an importable design file.
+    pub designs: Vec<ExportedDesign>,
+    /// Which design each issued invoice was printed with (invoices with the
+    /// built-in look are not listed).
+    pub invoice_designs: Vec<InvoiceDesign>,
+}
+
+/// One issued invoice and the design it was printed with.
+#[derive(Debug, Clone, Serialize)]
+pub struct InvoiceDesign {
+    pub invoice_id: uuid::Uuid,
+    pub design_id: i64,
+}
+
+/// An invoice design file in the export (`contacts[].design_id` and the
+/// invoices' designs refer to `id`).
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportedDesign {
+    pub id: i64,
+    pub name: String,
+    /// Path relative to the export folder.
+    pub file: String,
 }
 
 /// A document file in the export.
@@ -105,6 +129,7 @@ pub fn export_all(
         std::fs::remove_dir_all(&tmp_dir)?;
     }
     create_private_dir(&tmp_dir.join(DOCUMENTS_DIR))?;
+    create_private_dir(&tmp_dir.join(DESIGNS_DIR))?;
 
     let schema_version = db.schema_version()?;
     let mut problems = Vec::new();
@@ -136,6 +161,19 @@ pub fn export_all(
             });
             Ok(())
         })?;
+        let mut designs = Vec::new();
+        for summary in db::designs::list(tx)? {
+            if let Some(design) = db::designs::get(tx, summary.id)? {
+                let file = format!("{DESIGNS_DIR}/{}.json", summary.id);
+                let content = crate::domain::design::to_file(&design);
+                files::write_atomic(&tmp_dir.join(&file), content.as_bytes())?;
+                designs.push(ExportedDesign {
+                    id: summary.id,
+                    name: summary.name,
+                    file,
+                });
+            }
+        }
         Ok(ExportData {
             format: EXPORT_FORMAT_VERSION,
             exported_at: now,
@@ -151,6 +189,14 @@ pub fn export_all(
             invoice_tags: db::tags::all_pairings(tx)?,
             audit_log: db::audit::all(tx)?,
             documents,
+            designs,
+            invoice_designs: db::designs::invoice_links(tx)?
+                .into_iter()
+                .map(|(invoice_id, design_id)| InvoiceDesign {
+                    invoice_id,
+                    design_id,
+                })
+                .collect(),
         })
     })?;
 

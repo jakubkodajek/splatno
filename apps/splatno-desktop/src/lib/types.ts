@@ -59,6 +59,8 @@ export interface ContactForm extends ContactData {
 
 export interface Contact extends ContactData {
   id: number;
+  /** Invoice design for this customer; null is the built-in look. */
+  design_id: number | null;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -425,7 +427,8 @@ export type IssueCode =
   | "out_of_range"
   | "not_allowed_for_vat_mode"
   | "date_order"
-  | "sequence_exhausted";
+  | "sequence_exhausted"
+  | "not_allowed_in_design";
 
 export interface Issue {
   code: IssueCode;
@@ -461,6 +464,7 @@ export interface AiSetup {
 }
 
 export type AiConnectChange = "added" | "updated" | "unchanged";
+
 // ---- Obligations watchdog (Hlídač) ------------------------------------------
 
 export type Activity = "main" | "secondary";
@@ -611,4 +615,28 @@ export interface ObligationsReport {
   /** How many days ahead counts as soon (and is notified). */
   alert_days: number;
   vat: Dashboard["vat"];
+}
+
+export type DesignLayout = "classic" | "band" | "stripe" | "minimal";
+export type DesignFont = "sans" | "serif" | "mono";
+
+export interface DesignSummary {
+  id: number;
+  name: string;
+  layout: DesignLayout;
+  font: DesignFont;
+  /** `#RRGGBB` */
+  accent: string;
+  has_logo: boolean;
+  /** Printed texts per invoice language, shown in full before use. */
+  texts: Record<Language, { tagline: string; footer: string }>;
+  contacts: number;
+  issued_invoices: number;
+  created_at: Timestamp;
+}
+
+export interface ImportedDesign {
+  id: number;
+  /** false when the same design was already imported. */
+  created: boolean;
 }
