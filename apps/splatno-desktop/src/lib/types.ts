@@ -461,3 +461,154 @@ export interface AiSetup {
 }
 
 export type AiConnectChange = "added" | "updated" | "unchanged";
+// ---- Obligations watchdog (Hlídač) ------------------------------------------
+
+export type Activity = "main" | "secondary";
+export type TaxRegime = "standard" | "flat_tax";
+export type DeadlineKind =
+  | "social_advance"
+  | "health_advance"
+  | "tax_return"
+  | "tax_return_electronic"
+  | "social_overview"
+  | "health_overview"
+  | "income_tax_advance"
+  | "flat_tax_advance"
+  | "flat_tax_registration";
+
+export interface ObligationSettings {
+  activity: Activity;
+  health_minimum: boolean;
+  tax_regime: TaxRegime;
+  flat_tax_band: number;
+  student: boolean;
+  started_on: IsoDate | null;
+  reduced_start: boolean;
+  social_advance: Minor | null;
+  health_advance: Minor | null;
+  last_tax: Minor | null;
+}
+
+/** What the settings form sends: the money fields as typed text. */
+export interface ObligationSettingsForm {
+  activity: Activity;
+  health_minimum: boolean;
+  tax_regime: TaxRegime;
+  flat_tax_band: number;
+  student: boolean;
+  started_on: IsoDate | null;
+  reduced_start: boolean;
+  social_advance: string;
+  health_advance: string;
+  last_tax: string;
+}
+
+export interface IncomeTaxEstimate {
+  base_rounded: Minor;
+  tax_before_credits: Minor;
+  credits: Minor;
+  tax: Minor;
+  /** The basic taxpayer credit counted in `credits`. */
+  basic_credit: Minor;
+  /** The student credit counted in `credits`; 0 when not claimed or the year has none. */
+  student_credit: Minor;
+  /** The year has a student credit at all. */
+  student_credit_available: boolean;
+}
+
+export interface SocialEstimate {
+  base: Minor;
+  minimum_base: Minor;
+  minimum_applied: boolean;
+  maximum_applied: boolean;
+  decisive_amount: Minor | null;
+  below_decisive_amount: boolean;
+  insurance: Minor;
+  advances_paid: Minor;
+  advances_known: boolean;
+  balance: Minor;
+  next_advance: Minor;
+}
+
+export interface HealthEstimate {
+  base: Minor;
+  minimum_base: Minor;
+  minimum_applied: boolean;
+  insurance: Minor;
+  advances_paid: Minor;
+  advances_known: boolean;
+  balance: Minor;
+  next_advance: Minor;
+}
+
+export interface FlatTaxEstimate {
+  band: number;
+  monthly: Minor | null;
+  yearly: Minor | null;
+  income_limit: Minor;
+  within_limit: boolean;
+}
+
+export interface FlatTaxOption {
+  band: number;
+  income_limit: Minor;
+  monthly: Minor | null;
+  yearly: Minor | null;
+}
+
+export interface YearEstimate {
+  year: number;
+  tax_regime: TaxRegime;
+  activity: Activity;
+  active_months: number;
+  /** The next year (for the new advances) has no parameters of its own. */
+  next_params_estimated: boolean;
+  income: Minor;
+  expense_rate: ExpenseRate;
+  expenses: Minor;
+  expense_cap: Minor;
+  tax_base: Minor;
+  income_tax: IncomeTaxEstimate;
+  social: SocialEstimate;
+  health: HealthEstimate;
+  flat_tax: FlatTaxEstimate | null;
+  flat_tax_comparison: { options: FlatTaxOption[]; lowest_band: number | null } | null;
+  total: Minor;
+  /** Percent with one decimal, as a decimal string ("12.3"). */
+  set_aside_share: DecimalText;
+  trackers: {
+    higher_rate_threshold: Minor;
+    expense_cap_income: Minor;
+    decisive_amount: Minor;
+  };
+}
+
+export interface Deadline {
+  kind: DeadlineKind;
+  /** The day to act by, after shifting for weekends and holidays. */
+  date: IsoDate;
+  statutory_date: IsoDate;
+  period: { year: number; month: number | null };
+  amount: Minor | null;
+}
+
+export interface ObligationsReport {
+  today: IsoDate;
+  year: number;
+  settings: ObligationSettings;
+  expense_rate: ExpenseRate;
+  params_year: number;
+  params_estimated: boolean;
+  income: Minor;
+  estimate: YearEstimate;
+  deadlines: Deadline[];
+  /** The entries of `deadlines` due within `alert_days`, to highlight. */
+  due_soon: Deadline[];
+  /** False until obligation settings were saved; the figures use defaults. */
+  settings_saved: boolean;
+  /** How many days ahead `deadlines` reaches. */
+  horizon_days: number;
+  /** How many days ahead counts as soon (and is notified). */
+  alert_days: number;
+  vat: Dashboard["vat"];
+}

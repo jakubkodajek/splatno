@@ -11,6 +11,7 @@ pub mod contacts;
 pub mod dashboard;
 pub mod documents;
 pub mod invoices;
+pub mod obligations;
 pub mod settings;
 pub mod tags;
 

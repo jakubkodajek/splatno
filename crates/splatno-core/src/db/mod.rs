@@ -27,6 +27,7 @@ pub mod documents;
 pub mod invoices;
 pub mod migrations;
 pub mod numbering;
+pub mod obligation_settings;
 pub mod overview;
 pub mod pending;
 pub mod profile;

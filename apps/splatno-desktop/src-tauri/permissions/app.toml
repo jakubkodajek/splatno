@@ -38,4 +38,8 @@ permissions = [
   "allow-set-invoice-tags",
   "allow-ai-setup",
   "allow-connect-ai-assistant",
+  "allow-obligations",
+  "allow-obligation-alerts",
+  "allow-obligation-settings",
+  "allow-save-obligation-settings",
 ]

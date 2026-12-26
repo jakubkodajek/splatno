@@ -70,6 +70,9 @@ pub fn run() {
                 if let Some(alerts) = state.payment_alerts(today) {
                     notify::payment_alerts(&handle, &alerts);
                 }
+                if let Some(deadlines) = state.obligation_alerts(today) {
+                    notify::obligation_alerts(&handle, &deadlines);
+                }
             });
             Ok(())
         })
@@ -112,6 +115,10 @@ pub fn run() {
             commands::tags::set_invoice_tags,
             commands::ai::ai_setup,
             commands::ai::connect_ai_assistant,
+            commands::settings::obligation_settings,
+            commands::settings::save_obligation_settings,
+            commands::obligations::obligations,
+            commands::obligations::obligation_alerts,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Splatno window");

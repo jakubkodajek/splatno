@@ -40,6 +40,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(4, "0004_expense_rate.sql"),
     migration!(5, "0005_tags.sql"),
     migration!(6, "0006_client_invoicing_rules.sql"),
+    migration!(7, "0007_obligation_settings.sql"),
 ];
 
 /// Schema version this build creates and understands.

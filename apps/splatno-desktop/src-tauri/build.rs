@@ -42,6 +42,10 @@ const COMMANDS: &[&str] = &[
     "set_invoice_tags",
     "ai_setup",
     "connect_ai_assistant",
+    "obligations",
+    "obligation_alerts",
+    "obligation_settings",
+    "save_obligation_settings",
 ];
 
 fn main() {

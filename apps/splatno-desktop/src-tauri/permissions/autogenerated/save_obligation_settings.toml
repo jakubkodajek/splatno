@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-obligation-settings"
+description = "Enables the save_obligation_settings command without any pre-configured scope."
+commands.allow = ["save_obligation_settings"]
+
+[[permission]]
+identifier = "deny-save-obligation-settings"
+description = "Denies the save_obligation_settings command without any pre-configured scope."
+commands.deny = ["save_obligation_settings"]

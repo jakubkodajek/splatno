@@ -38,7 +38,10 @@ apps/splatno-desktop (Tauri 2)   crates/splatno-cli (`splatno`)   crates/splatno
 - **`domain` and `money` are pure.** Types, validation (`validation.rs`:
   `check_draft`, `check_issue`), VAT modes (`vat.rs`), IČO/DIČ checks
   (`tax_ids.rs`), bank account checks (`bank.rs`), numbering patterns
-  (`numbering.rs`), text limits (`text.rs`), totals (`totals.rs`). No I/O,
+  (`numbering.rs`), text limits (`text.rs`), totals (`totals.rs`), the
+  obligations watchdog (`obligations/`: yearly tax and insurance parameters
+  with sources, the estimate, the deadline calendar) and Czech public
+  holidays (`holidays.rs`). No I/O,
   no clock: dates come in as arguments (`today: NaiveDate`).
 - **Several processes share the file.** The GUI and the CLI (and later the
   MCP server and the OS scheduler running `splatno run-due`) may write at
@@ -88,7 +91,7 @@ setting an invoice's tags is open to every actor.
 | `crates/splatno-core/src/ares.rs` | ARES response parsing; HTTPS client (blocking `ureq`) behind the `ares-client` feature | The only network call; never inside a write transaction. |
 | `crates/splatno-core/assets/fonts/` | Inter (SIL OFL 1.1), embedded in the PDF | No system fonts, so rendering is deterministic. |
 | `crates/splatno-core/tests/` | integration tests on real SQLite files | `common/mod.rs` builds a demo profile and contact. |
-| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring` | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
+| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring`, `obligations` (JSON) | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
 | `apps/splatno-desktop/src-tauri` | Tauri 2 commands, one module per screen in `src/commands/`; `forms.rs` parses typed text into core input | Always `Actor::Gui`. A command needs `build.rs`, `generate_handler!` and `permissions/app.toml`. |
 | `apps/splatno-desktop/src` | Svelte 5 + TypeScript screens; `lib/api.ts` is the only `invoke` caller; `lib/i18n/cs.ts` holds every string and the wording of core error codes | No business logic; colours from `styles/tokens.css`; strict CSP. |
 | `deny.toml` | allowed licences, sources, advisories | `cargo deny check`. |
@@ -131,6 +134,7 @@ setting an invoice's tags is open to every actor.
 | Add or change a use case (anything that writes) | `service/`, `db/`, `domain/` | `splatno-use-case` |
 | Change the database schema or a trigger | `db/migrations/`, `db/migrations.rs`, `tests/schema.rs` | `splatno-schema-change` |
 | Invoice fields, VAT modes, numbering, dates, QR Platba, PDF text | `domain/validation.rs`, `vat.rs`, `numbering.rs` | `splatno-legal-rules` |
+| Tax and insurance figures of a new year (obligations watchdog) | `domain/obligations/params.rs` ("How to add a year") | |
 | Review a pull request (architecture and security) | the diff | `splatno-review`, or `review` for the multi-agent version |
 | Build a whole feature with planning, tests and review | `memory/features.json` | `feature` |
 | Change the invoice layout | `output/pdf/invoice.typ`, `output/pdf/view.rs` | `splatno-legal-rules` for any printed text |

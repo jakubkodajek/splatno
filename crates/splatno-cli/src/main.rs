@@ -16,7 +16,7 @@ mod backup_cmd;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use chrono::{Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate};
 use clap::{Args, Parser, Subcommand};
 use splatno_core::Database;
 use splatno_core::db::migrations::LATEST_VERSION;
@@ -95,7 +95,8 @@ enum Command {
         to: PathBuf,
     },
     /// Do all scheduled work that is due: create drafts from recurring
-    /// templates, back up, then list overdue and soon-due invoices. Meant for the OS scheduler (cron, launchd,
+    /// templates, back up, then list overdue and soon-due invoices and tax and
+    /// insurance deadlines of the next 7 days. Meant for the OS scheduler (cron, launchd,
     /// Task Scheduler; see docs/scheduling.md); safe to run as often as you
     /// like. Exits with status 1 if any step failed.
     RunDue,
@@ -108,6 +109,14 @@ enum Command {
     /// The AI may read, edit drafts and contacts, and request issuing;
     /// issuing, marking paid and deleting stay in the desktop app.
     Mcp,
+    /// Print the estimate of income tax, social and health insurance for a
+    /// year and the deadlines of the next 120 days, as JSON. Amounts are in
+    /// minor units (haléře). An estimate only, not a tax return.
+    Obligations {
+        /// Calendar year to estimate. Defaults to the current year.
+        #[arg(long, value_name = "YYYY")]
+        year: Option<i32>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -225,6 +234,11 @@ fn main() -> Result<()> {
         // The server asks the clock on every call (`crate::today`, not the
         // date above), so a session left open past midnight stays right.
         Command::Mcp => splatno_mcp::serve(&path, crate::today)?,
+        Command::Obligations { year } => {
+            let year = year.unwrap_or_else(|| today.year());
+            let report = service::obligations::obligations(&mut open(&path)?, today, year)?;
+            out(format_args!("{}", serde_json::to_string_pretty(&report)?));
+        }
     }
     Ok(())
 }
@@ -277,6 +291,14 @@ fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
         }
     }
 
+    match service::obligations::obligation_alerts(db, today).context("obligation alerts") {
+        Ok(alerts) => print_obligation_alerts(&alerts),
+        Err(error) => {
+            eprintln!("obligations: {error:#}");
+            failed = true;
+        }
+    }
+
     if failed {
         bail!("some scheduled work failed; see the messages above");
     }
@@ -316,6 +338,39 @@ fn print_payment_alerts(alerts: &service::overview::PaymentAlerts) {
     if alerts.is_empty() {
         out(format_args!(
             "payments: nothing overdue or due soon, no invoice waiting to be sent"
+        ));
+    }
+}
+
+/// Lists tax and insurance deadlines of the next days. Kinds are the stable
+/// codes of `DeadlineKind` (e.g. `health_advance`); amounts are CZK.
+fn print_obligation_alerts(alerts: &[splatno_core::domain::obligations::deadlines::Deadline]) {
+    use splatno_core::domain::language::Language;
+    use splatno_core::money::Currency;
+    use splatno_core::output::format;
+    for deadline in alerts {
+        let period = match deadline.period.month {
+            Some(month) => format!("{}-{month:02}", deadline.period.year),
+            None => deadline.period.year.to_string(),
+        };
+        let amount = deadline
+            .amount
+            .map(|amount| {
+                format!(
+                    " {}",
+                    format::money(amount, Currency::Czk, Language::Czech).replace('\u{a0}', " ")
+                )
+            })
+            .unwrap_or_default();
+        out(format_args!(
+            "obligations: {} for {period} due {}{amount}",
+            deadline.kind, deadline.date
+        ));
+    }
+    if alerts.is_empty() {
+        out(format_args!(
+            "obligations: nothing due in the next {} days",
+            service::obligations::ALERT_HORIZON_DAYS
         ));
     }
 }

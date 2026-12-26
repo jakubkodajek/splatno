@@ -39,6 +39,8 @@ export function errorMessage(error: CommandError): string {
 /** "Množství (řádek 2): má špatný formát" */
 export function issueMessage(issue: Issue): string {
   const m = i18n.m;
+  const specific = issue.line === undefined ? m.issueText[`${issue.field}.${issue.code}`] : undefined;
+  if (specific) return specific;
   const field = m.fields[issue.field] ?? issue.field;
   const where = issue.line === undefined ? field : `${field} (${m.issues.onLine(issue.line + 1)})`;
   return `${where}: ${m.issues[issue.code] ?? issue.code}`;

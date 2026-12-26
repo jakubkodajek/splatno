@@ -16,6 +16,7 @@ import type {
   Dashboard,
   EmailText,
   PaymentAlerts,
+  Deadline,
   DraftForm,
   Invoice,
   InvoiceDetail,
@@ -24,6 +25,9 @@ import type {
   LineForm,
   ListFilter,
   NewBankAccount,
+  ObligationSettings,
+  ObligationSettingsForm,
+  ObligationsReport,
   PendingAction,
   Profile,
   SavedAttachments,
@@ -109,4 +113,12 @@ export const api = {
   aiSetup: () => call<AiSetup>("ai_setup"),
   connectAiAssistant: (id: AiAssistantId) =>
     call<AiConnectChange>("connect_ai_assistant", { id }),
+  obligationSettings: () => call<ObligationSettings>("obligation_settings"),
+  saveObligationSettings: (form: ObligationSettingsForm) =>
+    call<ObligationSettings>("save_obligation_settings", { form }),
+
+  /** The watchdog report; `null` means the current year. */
+  obligations: (year: number | null) => call<ObligationsReport>("obligations", { year }),
+  /** Deadlines in the next few days, the ones the screen highlights. */
+  obligationAlerts: () => call<Deadline[]>("obligation_alerts"),
 };

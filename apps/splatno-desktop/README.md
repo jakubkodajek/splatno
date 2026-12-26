@@ -22,7 +22,8 @@ src/                  frontend
   styles/tokens.css   design tokens, light and dark themes
   lib/theme.svelte.ts system / light / dark choice (per machine, localStorage)
   lib/icons.ts        Phosphor icon paths (MIT)
-  screens/            Dashboard, Invoices, InvoiceEditor, Contacts, Approvals, Settings
+  screens/            Dashboard, Invoices, InvoiceEditor, Contacts, Approvals,
+                      Obligations (Hlídač), Settings
 scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 ```
 
@@ -68,6 +69,16 @@ only; the window gets no notification permission). The dashboard lists the
 soon-due invoices, and an overdue invoice shows a ready reminder e-mail
 (`reminder_text`) next to the normal e-mail text.
 
+## Obligations watchdog (Hlídač)
+
+The Hlídač screen shows core's estimate of income tax, social and health
+insurance for the current or previous year (`service::obligations`), the
+limits worth watching (decisive amount for a secondary activity, the 23 %
+tax band, VAT registration) and the deadlines of the next 120 days. Its
+inputs (main or secondary activity, health minimum, tax regime, advances)
+are in Settings, section "Odvody a daně". Deadlines in the next 7 days are
+highlighted and get a start-up notification next to the payment one.
+
 ## Security settings
 
 - CSP (`tauri.conf.json`): `default-src 'self'`, scripts and styles only from
@@ -98,7 +109,14 @@ npm install --no-save playwright-core          # uses the installed Chrome
 node scripts/screenshots.mjs /tmp/fixtures.json /tmp/shots light   # or dark
 ```
 
-Writes (saving a draft, issuing) are not recorded, and the editor's live
+The demo database seeds watchdog settings (secondary activity, no health
+minimum, student) and one small invoice paid last year, so the Hlídač
+screen shows a year below and a year above the decisive amount. For a
+main activity with the health minimum and saved advances in a given year,
+pass a date and `main` to `demo_db` and the same date to
+`record_fixtures` (`demo_db /tmp/demo-2027.db 2027-10-15 main`, then
+`record_fixtures /tmp/demo-2027.db /tmp/fixtures-2027.json 2027-10-15`). Writes
+(saving a draft, issuing) are not recorded, and the editor's live
 line totals stay empty.
 
 ## App icon
