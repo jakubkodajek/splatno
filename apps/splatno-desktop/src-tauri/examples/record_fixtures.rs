@@ -22,9 +22,7 @@ use serde_json::{Value, json};
 use splatno_core::Database;
 use splatno_core::db::invoices::{InvoiceFilter, MAX_PAGE_SIZE};
 use splatno_core::domain::language::Language;
-use splatno_core::service::{
-    designs, documents, obligations, overview, queries, settings, tags,
-};
+use splatno_core::service::{designs, documents, obligations, overview, queries, settings, tags};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);

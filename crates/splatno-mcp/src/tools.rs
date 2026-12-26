@@ -444,6 +444,8 @@ fn list_invoices(ctx: &mut Context, arguments: Value) -> Outcome {
         contact_id: a.contact_id,
         issued_from: a.issued_from,
         issued_to: a.issued_to,
+        // The MCP tools offer no tag filter yet (a follow-up of PR #13).
+        tag_id: None,
         limit: page_size(a.limit),
         offset: a.offset,
     };
