@@ -151,3 +151,11 @@ Template:
   and hook tests pass locally on Linux; cargo-deny and MSRV left to CI.
 - Next: MCP tag filter for `list_invoices`; first release v0.2.0.
 - Blockers / open questions: none.
+
+## 2026-12-26 - release-0.2.0
+- Done: version 0.2.0 in Cargo.toml, package.json, tauri.conf.json and both
+  lock files; removed three duplicate, identical @emnapi entries a merge
+  left in package-lock.json.
+- State: branch claude/release-0.2.0; CI on main cannot start until
+  Actions billing is fixed.
+- Next: once main's push CI run is green, tag v0.2.0 (docs/releasing.md).
