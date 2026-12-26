@@ -35,17 +35,8 @@ env:
   # not change compiler on its own; raise it by hand (stable releases:
   # https://releases.rs). Not below rust-version in Cargo.toml.
   RUST_VERSION: "1.100.1"
-  # CI jobs (ci.yml) that must have passed on the tagged commit. Keep in
-  # step with the job names there.
-  REQUIRED_CHECKS: |
-    AI agent configuration
-    rustfmt
-    frontend (svelte-check, contrast, build, audit)
-    clippy + test (ubuntu-latest)
-    clippy + test (windows-latest)
-    clippy + test (macos-latest)
-    minimum Rust version
-    dependency audit (cargo-deny)
+  # The CI workflow whose push run on main must have passed on the tagged commit.
+  CI_WORKFLOW: ci.yml
 
 jobs:
   prepare:
@@ -53,7 +44,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write # creates the draft release
-      checks: read # reads the tagged commit's checks
+      actions: read # reads the tagged commit's CI run
     outputs:
       version: ${{ steps.version.outputs.version }}
     env:
@@ -103,15 +94,14 @@ jobs:
             echo "::error::$TAG is not on main. Tag a commit of main."
             exit 1
           fi
-          while IFS= read -r check; do
-            [ -n "$check" ] || continue
-            passed=$(gh api -X GET "repos/$GH_REPO/commits/$GITHUB_SHA/check-runs" -f check_name="$check" \
-              --jq '[.check_runs[] | select(.conclusion == "success" and .app.slug == "github-actions")] | length')
-            if ! [ "${passed:-0}" -gt 0 ] 2>/dev/null; then
-              echo "::error::The check \"$check\" has not passed on $GITHUB_SHA. Once it has, re-run this workflow."
-              exit 1
-            fi
-          done <<< "$REQUIRED_CHECKS"
+          # The newest CI run for this commit pushed to main, all of its jobs.
+          conclusion=$(gh api -X GET "repos/$GH_REPO/actions/workflows/$CI_WORKFLOW/runs" \
+            -f head_sha="$GITHUB_SHA" -f event=push -f branch=main -f per_page=1 \
+            --jq '.workflow_runs[0].conclusion // "missing"')
+          if [ "$conclusion" != success ]; then
+            echo "::error::CI on main has not passed on $GITHUB_SHA (its newest run: $conclusion). Once it has, re-run this workflow."
+            exit 1
+          fi
 
       - name: Refuse a version no higher than every release
         env:
@@ -255,10 +245,28 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Exactly the three installers, nothing a build step may have added.
       - name: Fetch the built files
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           for os in Linux Windows macOS; do
-            gh run download "$GITHUB_RUN_ID" --name "installer-$os" --dir upload
+            gh run download "$GITHUB_RUN_ID" --name "installer-$os" --dir "artifacts/$os"
+          done
+          expected=("Splatno_${VERSION}_amd64.deb" "Splatno_${VERSION}_x64-setup.exe" "Splatno_${VERSION}_universal.dmg")
+          found=$(find artifacts -type f | sort)
+          if [ "$(wc -l <<< "$found")" != ${#expected[@]} ]; then
+            echo "::error::Expected only ${expected[*]}, found: $found"
+            exit 1
+          fi
+          mkdir upload
+          for name in "${expected[@]}"; do
+            file=$(find artifacts -type f -name "$name")
+            if [ -z "$file" ]; then
+              echo "::error::$name is missing; found: $found"
+              exit 1
+            fi
+            mv "$file" upload/
           done
           ls -l upload
 

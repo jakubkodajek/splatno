@@ -29,10 +29,12 @@ auto-updater, see below).
    Make the tag with git, not on GitHub's Releases page: the workflow makes
    the release itself.
 3. The workflow refuses a tag that does not name the version the commit
-   declares, a commit that is not on `main` or whose CI jobs have not all
-   passed (`REQUIRED_CHECKS` in `release.yml`), and a version that is not
-   higher than every published release. It then builds the three
-   installers and adds them, with `SHA256SUMS`, to a **draft** release.
+   declares, a commit that is not on `main` or whose CI run for the push to
+   `main` has not passed, and a version that is not higher than every
+   published release. It then builds the three installers and adds them,
+   with `SHA256SUMS`, to a **draft** release. These checks catch mistakes,
+   not an attacker: a tag runs the `release.yml` of the commit it points
+   at, so whoever can push a tag can also push a workflow without them.
 4. Look at the draft (Releases > the draft), and publish it by hand. A run
    that failed can be run again from the Actions tab ("Re-run all jobs");
    it starts from a fresh draft.
@@ -71,7 +73,7 @@ What keeps a bad version from getting in at all:
   package against its integrity hash in the lock file.
 - npm runs no install scripts (`ignore-scripts=true` in
   `apps/splatno-desktop/.npmrc`, and `--ignore-scripts` in the workflows).
-  No locked package has one today.
+  The only locked package with one, `fsevents`, ships its binary prebuilt.
 - New versions wait 7 days: Dependabot proposes a version only a week after
   it is published (`cooldown` in `.github/dependabot.yml`), and a local
   `npm install` resolves only versions at least 7 days old
@@ -85,10 +87,17 @@ What keeps a bad version from getting in at all:
   makes a `.deb` only: an AppImage would make Tauri download `linuxdeploy`
   tools that it does not check.
 
-What this does **not** do: code that a dependency's own author shipped in
-a version that is in the lock file is in the app. The defence there is the
-lock file, the 7-day wait, `cargo deny`, and reading the lock-file diff of
-a dependency pull request before merging it.
+What this does **not** do:
+
+- A build leg that runs malicious code with the runner's privileges could,
+  in principle, take the run's internal Actions token from the runner
+  process and replace another leg's artifact. It still cannot write to the
+  repository or the release. The job `publish` accepts exactly the three
+  expected file names and nothing else.
+- Code that a dependency's own author shipped in a version that is in the
+  lock file is in the app. The defence there is the lock file, the 7-day
+  wait, `cargo deny`, and reading the lock-file diff of a dependency pull
+  request before merging it.
 
 ## Why there is no approval step or update signing
 
