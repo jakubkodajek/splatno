@@ -1,7 +1,36 @@
 version: 2
+# Every ecosystem waits 7 days after a version is published before it
+# proposes it (cooldown), so a hijacked release is usually found and pulled
+# before it reaches a pull request. Security updates are not held back:
+# cooldown applies to version updates only.
+# https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference (cooldown)
 updates:
-  # Keeps the SHA-pinned actions in ci.yml current.
+  # Keeps the SHA-pinned actions in the workflows current.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
+
+  # Rust crates (Cargo.lock). One grouped pull request a month.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      cargo:
+        patterns: ["*"]
+
+  # The desktop app's npm packages (package-lock.json).
+  - package-ecosystem: npm
+    directory: /apps/splatno-desktop
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ["*"]

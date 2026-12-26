@@ -74,6 +74,7 @@ Linux, Windows and macOS. The `Makefile` wraps them for Linux and macOS
 | Agent files in sync | `python3 scripts/sync_agents.py --check` |
 | Desktop app on demo data | see `apps/splatno-desktop/README.md` |
 | Demo invoice PDF | `cargo run -p splatno-core --example sample_invoice -- sample.pdf` |
+| Release installers | push a `v*` tag; see `docs/releasing.md` |
 
 `--locked` means `Cargo.lock` must already match; after adding a dependency
 run a plain `cargo build` once and commit the lock file.
@@ -107,7 +108,9 @@ run a plain `cargo build` once and commit the lock file.
   generated demo profile, never a real IČO, name or account number.
 - **Secrets** (later: Fio token, SMTP password) only in the OS keychain.
 - **Dependencies** pass `cargo deny` (licences in `deny.toml`). GitHub
-  Actions are pinned to full commit SHAs with the tag in a comment.
+  Actions are pinned to full commit SHAs with the tag in a comment; checkouts use
+  `persist-credentials: false`; npm runs no install scripts (`.npmrc`).
+  Release jobs that can write never build (`docs/releasing.md`).
 - **Hand-editable code.** Plain SQL, small modules, doc comments that say
   why. Cite the law or doc behind every legal rule; mark conventions
   without a source as such.
