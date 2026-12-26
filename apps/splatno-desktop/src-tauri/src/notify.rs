@@ -7,7 +7,7 @@
 use splatno_core::db::overview::OverdueInvoice;
 use splatno_core::domain::language::Language;
 use splatno_core::output::format;
-use splatno_core::service::overview::PaymentAlerts;
+use splatno_core::service::overview::{PaymentAlerts, SendDeadline};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
@@ -32,18 +32,33 @@ fn text(alerts: &PaymentAlerts) -> Option<(String, String)> {
             format::money(inv.total, inv.currency, Language::Czech)
         )
     };
-    let title = match (alerts.overdue.len(), alerts.due_soon.len()) {
-        (0, 0) => return None,
-        (0, n) => format!("Splatné dnes nebo zítra: {n}"),
-        (n, 0) => format!("Faktury po splatnosti: {n}"),
-        (n, m) => format!("Po splatnosti: {n}, splatné brzy: {m}"),
+    let deadline = |d: &SendDeadline| {
+        format!(
+            "{}: faktura za {}/{} do {}",
+            d.contact_name,
+            d.month,
+            d.year,
+            format::date(d.deadline, Language::Czech)
+        )
+    };
+    let title = match (
+        alerts.overdue.len(),
+        alerts.due_soon.len(),
+        alerts.send_deadlines.len(),
+    ) {
+        (0, 0, 0) => return None,
+        (0, 0, n) => format!("Faktury k odeslání: {n}"),
+        (0, n, _) => format!("Splatné dnes nebo zítra: {n}"),
+        (n, 0, _) => format!("Faktury po splatnosti: {n}"),
+        (n, m, _) => format!("Po splatnosti: {n}, splatné brzy: {m}"),
     };
     let body = alerts
         .overdue
         .iter()
         .chain(&alerts.due_soon)
-        .take(3)
         .map(line)
+        .chain(alerts.send_deadlines.iter().map(deadline))
+        .take(3)
         .collect::<Vec<_>>()
         .join("\n");
     Some((title, body))
@@ -72,6 +87,7 @@ mod tests {
             today: NaiveDate::from_ymd_opt(2026, 11, 2).unwrap_or_default(),
             overdue,
             due_soon,
+            send_deadlines: Vec::new(),
         }
     }
 
@@ -90,5 +106,22 @@ mod tests {
         assert_eq!(title, "Po splatnosti: 1, splatné brzy: 1");
         assert!(body.contains("20260003 Odběratel s.r.o."), "{body}");
         assert!(body.contains("20260004"), "{body}");
+    }
+
+    #[test]
+    fn invoices_to_send_get_their_own_title() {
+        let mut only_deadlines = alerts(vec![], vec![]);
+        only_deadlines.send_deadlines.push(SendDeadline {
+            contact_id: 1,
+            contact_name: "Odběratel s.r.o.".into(),
+            year: 2026,
+            month: 12,
+            deadline: NaiveDate::from_ymd_opt(2027, 1, 5).unwrap_or_default(),
+            state: splatno_core::service::overview::SendState::NotStarted,
+            late: false,
+        });
+        let (title, body) = text(&only_deadlines).unwrap_or_default();
+        assert_eq!(title, "Faktury k odeslání: 1");
+        assert_eq!(body, "Odběratel s.r.o.: faktura za 12/2026 do 5. 1. 2027");
     }
 }

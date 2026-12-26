@@ -11,6 +11,14 @@ use crate::domain::profile::{
 };
 use crate::domain::text;
 use crate::error::{Issue, IssueCode};
+use crate::money::Amount;
+
+/// Latest day of the following month a send deadline may name. 28 exists in
+/// every month, so a deadline never moves.
+pub const MAX_SEND_BY_DAY: u32 = 28;
+/// Highest mileage rate accepted, 100 000 Kč per km: a guard against typos
+/// in minor units, not a legal limit.
+pub const MAX_MILEAGE_RATE: Amount = Amount::from_minor(10_000_000);
 
 /// A stored contact.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,6 +41,20 @@ pub struct ContactData {
     /// Overrides the profile's default due days for this customer.
     pub default_due_days: Option<u32>,
     pub language: Language,
+    /// The customer counts the due days from the day the invoice is
+    /// delivered to them, not from the issue date (a common clause in
+    /// contracts: "splatnost 14 dní od doručení faktury"). Copied into each
+    /// new draft.
+    #[serde(default)]
+    pub due_from_delivery: bool,
+    /// The invoice for a month is to be sent by this day (1–28) of the
+    /// following month. The dashboard reminds about it.
+    #[serde(default)]
+    pub send_by_day: Option<u32>,
+    /// Per-km rate the customer reimburses for approved car travel, used by
+    /// the travel-expense helper. Not a legal rate: each customer sets its own.
+    #[serde(default)]
+    pub mileage_rate: Option<Amount>,
     /// Raw ARES response kept as evidence of where the data came from.
     pub ares_snapshot: Option<serde_json::Value>,
     pub ares_fetched_at: Option<DateTime<Utc>>,
@@ -90,6 +112,18 @@ impl ContactData {
                 "contact.address.country",
             ));
         }
+        if self
+            .send_by_day
+            .is_some_and(|d| !(1..=MAX_SEND_BY_DAY).contains(&d))
+        {
+            issues.push(Issue::new(IssueCode::OutOfRange, "contact.send_by_day"));
+        }
+        if self
+            .mileage_rate
+            .is_some_and(|r| r < Amount::ZERO || r > MAX_MILEAGE_RATE)
+        {
+            issues.push(Issue::new(IssueCode::OutOfRange, "contact.mileage_rate"));
+        }
         if self.default_due_days.is_some_and(|d| d > MAX_DUE_DAYS) {
             issues.push(Issue::new(
                 IssueCode::OutOfRange,
@@ -118,5 +152,24 @@ mod tests {
             issues[1],
             Issue::new(IssueCode::InvalidChecksum, "contact.ico")
         );
+    }
+
+    #[test]
+    fn client_rules_are_range_checked() {
+        let data = ContactData {
+            name: "Odběratel".into(),
+            send_by_day: Some(29),
+            mileage_rate: Some(Amount::from_minor(-1)),
+            ..ContactData::default()
+        };
+        let issues = data.validate();
+        assert!(issues.contains(&Issue::new(IssueCode::OutOfRange, "contact.send_by_day")));
+        assert!(issues.contains(&Issue::new(IssueCode::OutOfRange, "contact.mileage_rate")));
+        let ok = ContactData {
+            send_by_day: Some(5),
+            mileage_rate: Some(Amount::from_minor(400)),
+            ..data
+        };
+        assert!(ok.validate().is_empty());
     }
 }

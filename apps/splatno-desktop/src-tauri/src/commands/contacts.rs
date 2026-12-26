@@ -7,6 +7,7 @@ use splatno_core::service::{self, queries};
 use tauri::State;
 
 use crate::error::{CommandError, CommandResult};
+use crate::forms::ContactForm;
 use crate::state::AppState;
 
 /// How many contacts the list shows at most.
@@ -23,7 +24,8 @@ pub fn get_contact(state: State<'_, AppState>, id: i64) -> CommandResult<Contact
 }
 
 #[tauri::command(async, rename_all = "snake_case")]
-pub fn create_contact(state: State<'_, AppState>, data: ContactData) -> CommandResult<Contact> {
+pub fn create_contact(state: State<'_, AppState>, data: ContactForm) -> CommandResult<Contact> {
+    let data = data.into_data()?;
     state.with_db(|db| Ok(service::contacts::create_contact(db, Actor::Gui, data)?))
 }
 
@@ -31,8 +33,9 @@ pub fn create_contact(state: State<'_, AppState>, data: ContactData) -> CommandR
 pub fn update_contact(
     state: State<'_, AppState>,
     id: i64,
-    data: ContactData,
+    data: ContactForm,
 ) -> CommandResult<Contact> {
+    let data = data.into_data()?;
     state.with_db(|db| Ok(service::contacts::update_contact(db, Actor::Gui, id, data)?))
 }
 

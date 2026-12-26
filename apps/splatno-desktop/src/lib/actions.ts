@@ -22,6 +22,8 @@ export async function newDraft(): Promise<void> {
     currency: null,
     language: null,
     note: "",
+    due_from_delivery: null,
+    email_note: "",
     lines: [],
   });
   router.go({ name: "invoice", id: draft.id });

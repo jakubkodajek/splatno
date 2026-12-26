@@ -293,6 +293,9 @@ pub fn draft_input(data: &TemplateData, occurrence: NaiveDate) -> DraftInput {
         currency: data.currency,
         language: data.language,
         note: fill_placeholders(&data.note, occurrence),
+        // The contact's setting applies.
+        due_from_delivery: None,
+        email_note: String::new(),
         lines: data
             .lines
             .iter()

@@ -10,6 +10,8 @@ use std::str::FromStr;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::Deserialize;
+use splatno_core::domain::contact::ContactData;
+use splatno_core::domain::expenses::Trip;
 use splatno_core::domain::invoice::{DraftInput, DraftPatch, LineInput};
 use splatno_core::domain::language::Language;
 use splatno_core::domain::vat::VatRate;
@@ -42,6 +44,11 @@ pub struct DraftForm {
     pub language: Option<Language>,
     #[serde(default)]
     pub note: String,
+    /// `None` = the contact's setting.
+    #[serde(default)]
+    pub due_from_delivery: Option<bool>,
+    #[serde(default)]
+    pub email_note: String,
     pub lines: Vec<LineForm>,
 }
 
@@ -56,6 +63,8 @@ impl DraftForm {
             currency: self.currency,
             language: self.language,
             note: self.note,
+            due_from_delivery: self.due_from_delivery,
+            email_note: self.email_note,
         })
     }
 
@@ -71,6 +80,69 @@ impl DraftForm {
             currency: self.currency,
             language: self.language,
             note: Some(self.note),
+            due_from_delivery: self.due_from_delivery,
+            email_note: Some(self.email_note),
+        })
+    }
+}
+
+/// The contact form: the contact as core stores it, with the mileage rate
+/// as typed ("4", "4,50"); empty means no rate.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ContactForm {
+    #[serde(flatten)]
+    pub data: ContactData,
+    #[serde(default)]
+    pub mileage_rate_input: String,
+}
+
+impl ContactForm {
+    pub fn into_data(self) -> CommandResult<ContactData> {
+        let mut data = self.data;
+        data.mileage_rate = match self.mileage_rate_input.trim() {
+            "" => None,
+            text => Some(
+                parse_decimal(text)
+                    .and_then(Amount::from_decimal_exact)
+                    .ok_or_else(|| {
+                        CommandError::validation(vec![Issue::new(
+                            IssueCode::InvalidFormat,
+                            "contact.mileage_rate",
+                        )])
+                    })?,
+            ),
+        };
+        Ok(data)
+    }
+}
+
+/// One car trip as typed in the travel helper.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TripForm {
+    pub date: Option<NaiveDate>,
+    #[serde(default)]
+    pub route: String,
+    #[serde(default)]
+    pub purpose: String,
+    pub km: String,
+    #[serde(default)]
+    pub approved_by: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+impl TripForm {
+    pub fn into_trip(self) -> CommandResult<Trip> {
+        let km = parse_decimal(&self.km).ok_or_else(|| {
+            CommandError::validation(vec![Issue::new(IssueCode::InvalidFormat, "trip.km")])
+        })?;
+        Ok(Trip {
+            date: self.date,
+            route: self.route,
+            purpose: self.purpose,
+            km,
+            approved_by: self.approved_by,
+            notes: self.notes,
         })
     }
 }
@@ -151,6 +223,30 @@ mod tests {
             unit_price: price.into(),
             vat_rate: vat.into(),
         }
+    }
+
+    #[test]
+    fn mileage_rate_is_parsed_from_text() {
+        let form: ContactForm = serde_json::from_value(serde_json::json!({
+            "name": "Klient",
+            "ico": null,
+            "dic": null,
+            "address": { "street": "", "city": "", "postal_code": "", "country": "CZ" },
+            "email": null,
+            "default_due_days": null,
+            "language": "cs",
+            "ares_snapshot": null,
+            "ares_fetched_at": null,
+            "due_from_delivery": true,
+            "send_by_day": 5,
+            "mileage_rate": null,
+            "mileage_rate_input": "4,50",
+        }))
+        .expect("form");
+        let data = form.into_data().expect("valid");
+        assert_eq!(data.mileage_rate, Some(Amount::from_minor(450)));
+        assert!(data.due_from_delivery);
+        assert_eq!(data.send_by_day, Some(5));
     }
 
     #[test]

@@ -80,6 +80,29 @@
       </div>
     {/if}
 
+    {#if data.send_deadlines.length > 0}
+      <section class="card">
+        <h2>{m.sendTitle}</h2>
+        <table>
+          <tbody>
+            {#each data.send_deadlines as row (row.contact_id)}
+              <tr
+                class="clickable"
+                onclick={() => router.go({ name: "invoices" })}
+              >
+                <td>{m.sendLine(row.contact_name, row.month, row.year)}</td>
+                <td class="muted">{m.sendState[row.state]}</td>
+                <td class="nowrap" class:negative={row.late} class:warning={!row.late}>
+                  {row.late ? m.sendLate(date(row.deadline)) : m.sendBy(date(row.deadline))}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        <p class="hint">{m.sendNote}</p>
+      </section>
+    {/if}
+
     {#if alerts && alerts.due_soon.length > 0}
       <section class="card">
         <h2>{m.dueSoonTitle}</h2>

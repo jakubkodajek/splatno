@@ -40,8 +40,19 @@ export interface ContactData {
   email: string | null;
   default_due_days: number | null;
   language: Language;
+  /** The customer counts the due days from delivery, not from issue. */
+  due_from_delivery: boolean;
+  /** Last month's invoice is sent by this day (1–28) of the month. */
+  send_by_day: number | null;
+  /** CZK per km for approved car travel. */
+  mileage_rate: Minor | null;
   ares_snapshot: unknown;
   ares_fetched_at: Timestamp | null;
+}
+
+/** The contact form: the mileage rate as typed ("4,50"). */
+export interface ContactForm extends ContactData {
+  mileage_rate_input: string;
 }
 
 export interface Contact extends ContactData {
@@ -130,6 +141,10 @@ export interface Invoice {
   issued_at: Timestamp | null;
   sent_at: Timestamp | null;
   paid_at: IsoDate | null;
+  due_from_delivery: boolean;
+  delivered_on: IsoDate | null;
+  /** Appended to the e-mail text, never printed. */
+  email_note: string;
   lines: InvoiceLine[];
 }
 
@@ -165,6 +180,8 @@ export interface InvoiceDetail {
   contact: Contact | null;
   requests: PendingAction[];
   overdue: boolean;
+  /** When the payment is expected; may be later than the printed due date. */
+  payment_due: IsoDate | null;
   charges_vat: boolean;
 }
 
@@ -185,7 +202,41 @@ export interface DraftForm {
   currency: Currency | null;
   language: Language | null;
   note: string;
+  due_from_delivery: boolean | null;
+  email_note: string;
   lines: LineForm[];
+}
+
+export interface TripForm {
+  date: IsoDate | null;
+  route: string;
+  purpose: string;
+  km: string;
+  approved_by: string;
+  notes: string;
+}
+
+export interface TripExpense {
+  line_description: string;
+  amount: Minor;
+  email_block: string;
+}
+
+export interface SavedAttachments {
+  folder: string;
+  files: string[];
+}
+
+export type SendState = "not_started" | "draft" | "not_sent";
+
+export interface SendDeadline {
+  contact_id: number;
+  contact_name: string;
+  year: number;
+  month: number;
+  deadline: IsoDate;
+  state: SendState;
+  late: boolean;
 }
 
 export interface EmailText {
@@ -284,6 +335,7 @@ export interface PaymentAlerts {
   today: IsoDate;
   overdue: OverdueInvoice[];
   due_soon: OverdueInvoice[];
+  send_deadlines: SendDeadline[];
 }
 
 export interface Dashboard {
@@ -310,6 +362,7 @@ export interface Dashboard {
   };
   draft_count: number;
   pending_approvals: number;
+  send_deadlines: SendDeadline[];
 }
 
 export interface AppInfo {

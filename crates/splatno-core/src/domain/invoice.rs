@@ -3,6 +3,12 @@
 //! Lifecycle: `draft → issued → partially_paid → paid`, and `issued →
 //! cancelled` through a credit note (v1). Only drafts can change. Overdue is
 //! derived from the due date, not stored; "sent" is the `sent_at` timestamp.
+//!
+//! Some customers count the due days from the day the invoice reaches them
+//! (`due_from_delivery`). The printed due date stays issue date + due days,
+//! which is right when the invoice is sent on the day it is issued; when it
+//! is delivered later, [`Invoice::payment_due`] moves the date Splatno waits
+//! for accordingly. The printed date is never changed.
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -100,10 +106,34 @@ pub struct Invoice {
     pub issued_at: Option<DateTime<Utc>>,
     pub sent_at: Option<DateTime<Utc>>,
     pub paid_at: Option<NaiveDate>,
+    /// The due days run from delivery, not from the issue date. Frozen at
+    /// issue.
+    #[serde(default)]
+    pub due_from_delivery: bool,
+    /// The day the invoice was delivered to the customer (set after issue).
+    #[serde(default)]
+    pub delivered_on: Option<NaiveDate>,
+    /// Text appended to the e-mail, never printed on the invoice (for
+    /// example the details of travel billed as cash expenses). Frozen at
+    /// issue.
+    #[serde(default)]
+    pub email_note: String,
     pub lines: Vec<InvoiceLine>,
 }
 
 impl Invoice {
+    /// The day the payment is due. Normally the printed due date. With
+    /// `due_from_delivery` and a recorded delivery it is delivery + due
+    /// days, but never earlier than the printed date.
+    pub fn payment_due(&self) -> Option<NaiveDate> {
+        let printed = self.due_date?;
+        let from_delivery = self
+            .delivered_on
+            .filter(|_| self.due_from_delivery)
+            .and_then(|d| d.checked_add_days(Days::new(u64::from(self.due_days))));
+        Some(from_delivery.map_or(printed, |d| d.max(printed)))
+    }
+
     pub fn is_draft(&self) -> bool {
         self.status == InvoiceStatus::Draft
     }
@@ -113,7 +143,7 @@ impl Invoice {
         matches!(
             self.status,
             InvoiceStatus::Issued | InvoiceStatus::PartiallyPaid
-        ) && self.due_date.is_some_and(|due| today > due)
+        ) && self.payment_due().is_some_and(|due| today > due)
     }
 }
 
@@ -200,6 +230,10 @@ pub struct DraftInput {
     /// Defaults to the contact's language.
     pub language: Option<Language>,
     pub note: String,
+    /// Defaults to the contact's setting.
+    pub due_from_delivery: Option<bool>,
+    /// Never printed; appended to the e-mail text.
+    pub email_note: String,
     pub lines: Vec<LineInput>,
 }
 
@@ -216,6 +250,8 @@ pub struct DraftPatch {
     pub currency: Option<Currency>,
     pub language: Option<Language>,
     pub note: Option<String>,
+    pub due_from_delivery: Option<bool>,
+    pub email_note: Option<String>,
     pub lines: Option<Vec<LineInput>>,
 }
 
@@ -254,6 +290,9 @@ mod tests {
             issued_at: None,
             sent_at: None,
             paid_at: None,
+            due_from_delivery: false,
+            delivered_on: None,
+            email_note: String::new(),
             lines: Vec::new(),
         }
     }
@@ -287,5 +326,35 @@ mod tests {
         assert!(invoice.is_overdue(date(2026, 1, 11)));
         invoice.status = InvoiceStatus::Paid;
         assert!(!invoice.is_overdue(date(2026, 1, 11)));
+    }
+
+    #[test]
+    fn payment_due_counts_from_delivery_when_the_customer_does() {
+        let mut invoice = draft();
+        invoice.status = InvoiceStatus::Issued;
+        invoice.due_days = 14;
+        invoice.due_date = Some(date(2027, 1, 14));
+        invoice.delivered_on = Some(date(2027, 1, 5));
+        assert_eq!(
+            invoice.payment_due(),
+            Some(date(2027, 1, 14)),
+            "without the setting the printed date counts"
+        );
+        invoice.due_from_delivery = true;
+        assert_eq!(invoice.payment_due(), Some(date(2027, 1, 19)));
+        assert!(!invoice.is_overdue(date(2027, 1, 19)));
+        assert!(invoice.is_overdue(date(2027, 1, 20)));
+    }
+
+    #[test]
+    fn payment_due_is_never_before_the_printed_date() {
+        let mut invoice = draft();
+        invoice.due_from_delivery = true;
+        invoice.due_days = 14;
+        invoice.due_date = Some(date(2027, 1, 14));
+        invoice.delivered_on = Some(date(2026, 12, 20));
+        assert_eq!(invoice.payment_due(), Some(date(2027, 1, 14)));
+        invoice.delivered_on = None;
+        assert_eq!(invoice.payment_due(), Some(date(2027, 1, 14)));
     }
 }

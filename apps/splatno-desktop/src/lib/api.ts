@@ -9,6 +9,7 @@ import type {
   CommandError,
   Contact,
   ContactData,
+  ContactForm,
   Dashboard,
   EmailText,
   PaymentAlerts,
@@ -22,6 +23,10 @@ import type {
   NewBankAccount,
   PendingAction,
   Profile,
+  SavedAttachments,
+  TripExpense,
+  TripForm,
+  Language,
   Settings,
   TotalsPreview,
   Uuid,
@@ -63,6 +68,11 @@ export const api = {
   deleteDraft: (id: Uuid) => call<void>("delete_draft", { id }),
   issueInvoice: (id: Uuid) => call<Invoice>("issue_invoice", { id }),
   markPaid: (id: Uuid, paidOn: IsoDate) => call<Invoice>("mark_paid", { id, paid_on: paidOn }),
+  markDelivered: (id: Uuid, deliveredOn: IsoDate) =>
+    call<Invoice>("mark_delivered", { id, delivered_on: deliveredOn }),
+  tripExpense: (contactId: number, trip: TripForm, language: Language) =>
+    call<TripExpense>("trip_expense", { contact_id: contactId, trip, language }),
+  saveAttachments: (id: Uuid) => call<SavedAttachments>("save_attachments", { id }),
   renderPreview: (id: Uuid) => call<string[]>("render_preview", { id }),
   openInvoicePdf: (id: Uuid) => call<void>("open_invoice_pdf", { id }),
   emailText: (id: Uuid) => call<EmailText>("email_text", { id }),
@@ -71,8 +81,8 @@ export const api = {
 
   listContacts: (query: string) => call<Contact[]>("list_contacts", { query }),
   getContact: (id: number) => call<Contact>("get_contact", { id }),
-  createContact: (data: ContactData) => call<Contact>("create_contact", { data }),
-  updateContact: (id: number, data: ContactData) => call<Contact>("update_contact", { id, data }),
+  createContact: (data: ContactForm) => call<Contact>("create_contact", { data }),
+  updateContact: (id: number, data: ContactForm) => call<Contact>("update_contact", { id, data }),
   lookupAres: (ico: string) => call<ContactData>("lookup_ares", { ico }),
 
   listApprovals: () => call<ApprovalItem[]>("list_approvals"),

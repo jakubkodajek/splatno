@@ -21,7 +21,7 @@ pub struct EmailText {
 /// with the payment details [no source — common convention].
 pub fn reminder_text(invoice: &Invoice) -> Option<EmailText> {
     let number = invoice.number.as_deref()?;
-    let due = invoice.due_date?;
+    let due = invoice.payment_due()?;
     let supplier = invoice.supplier.as_ref()?;
     let lang = invoice.language;
     let amount = format::money(invoice.totals.total, invoice.currency, lang).replace('\u{a0}', " ");
@@ -62,6 +62,19 @@ pub fn reminder_text(invoice: &Invoice) -> Option<EmailText> {
     Some(EmailText { subject, body })
 }
 
+/// The invoice's e-mail note as its own paragraph, or nothing. Line endings
+/// are normalised so a note typed on Windows does not mix `\r\n` into the
+/// body.
+fn email_note_block(note: &str) -> String {
+    let note = note.replace("\r\n", "\n").replace('\r', "\n");
+    let note = note.trim();
+    if note.is_empty() {
+        String::new()
+    } else {
+        format!("{note}\n\n")
+    }
+}
+
 /// Builds the e-mail in the invoice language. Returns `None` for a draft
 /// (no number, due date or supplier yet).
 pub fn email_text(invoice: &Invoice) -> Option<EmailText> {
@@ -77,13 +90,14 @@ pub fn email_text(invoice: &Invoice) -> Option<EmailText> {
         supplier.bank_account.account_number, supplier.bank_account.bank_code
     );
 
+    let extra = email_note_block(&invoice.email_note);
     let body = match lang {
         Language::Czech => format!(
             "Dobrý den,\n\n\
              v příloze posílám fakturu č. {number} na částku {amount} se splatností {due}.\n\
              Platbu prosím pošlete na účet {account} s variabilním symbolem {vs}, \
              případně použijte QR kód na faktuře.\n\n\
-             Děkuji a přeji hezký den\n{name}\n",
+             {extra}Děkuji a přeji hezký den\n{name}\n",
             name = supplier.name
         ),
         Language::English => format!(
@@ -91,7 +105,7 @@ pub fn email_text(invoice: &Invoice) -> Option<EmailText> {
              please find attached invoice {number} for {amount}, due on {due}.\n\
              Please pay to account {account} with variable symbol {vs}, \
              or scan the QR code on the invoice.\n\n\
-             Thank you and best regards\n{name}\n",
+             {extra}Thank you and best regards\n{name}\n",
             name = supplier.name
         ),
     };
