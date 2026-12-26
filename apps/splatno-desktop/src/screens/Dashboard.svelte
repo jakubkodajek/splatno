@@ -154,7 +154,7 @@
             ? m.bandExceeded
             : m.bandFits(data.flat_tax.lowest_band)}
         </p>
-        <p class="hint">{m.flatTaxNote}</p>
+        <p class="hint">{m.flatTaxNote(data.flat_tax.expense_rate)}</p>
       </section>
     </div>
   {/if}

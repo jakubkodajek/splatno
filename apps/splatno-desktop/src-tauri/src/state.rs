@@ -3,6 +3,9 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use splatno_core::backup::{self, DueBackup};
+use splatno_core::domain::actor::Actor;
+use splatno_core::service::recurring;
 use splatno_core::{Database, paths};
 
 use crate::error::{CommandError, CommandResult};
@@ -56,6 +59,44 @@ impl AppState {
         match guard.as_mut() {
             Ok(db) => f(db),
             Err(code) => Err(CommandError::code(code)),
+        }
+    }
+
+    /// The scheduled work of `splatno run-due`, run once when the app
+    /// starts so drafts from recurring templates and the daily backup catch
+    /// up after days the computer was off (docs/scheduling.md). Both steps
+    /// are idempotent, so running them next to an OS scheduler is harmless.
+    /// Failures are logged; the next start or `run-due` tries again.
+    pub fn run_due_work(&self, today: chrono::NaiveDate) {
+        let result = self.with_db(|db| {
+            match recurring::run_due(db, Actor::Gui, today) {
+                Ok(report) => {
+                    for created in &report.created {
+                        eprintln!(
+                            "splatno: recurring draft created from \"{}\" for {}",
+                            created.template_name, created.occurrence_on
+                        );
+                    }
+                    for failure in &report.failed {
+                        eprintln!(
+                            "splatno: recurring template \"{}\" failed ({})",
+                            failure.template_name, failure.code
+                        );
+                    }
+                }
+                Err(error) => eprintln!("splatno: recurring templates: {error}"),
+            }
+            match backup::run_due_backup(db, Actor::Gui, chrono::Utc::now()) {
+                Ok(DueBackup::Done(outcome)) if !outcome.snapshot.problems.is_empty() => {
+                    eprintln!("splatno: backup found documents that fail their hash check");
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("splatno: backup: {error}"),
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            eprintln!("splatno: scheduled work skipped: {error:?}");
         }
     }
 }

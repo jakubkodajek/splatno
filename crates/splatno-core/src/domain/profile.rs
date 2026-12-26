@@ -20,6 +20,31 @@ pub const MAX_DUE_DAYS: u32 = 365;
 /// Default numbering pattern: year plus a four-digit counter, e.g. 20260001.
 pub const DEFAULT_NUMBER_PATTERN: &str = "{YYYY}{NNNN}";
 
+text_enum! {
+    /// Flat-rate expense category (výdajový paušál, § 7 odst. 7 of the income
+    /// tax act 586/1992 Sb.) of the income Splatno invoices. Decides which
+    /// income limits the flat-tax bands have (see
+    /// [`crate::service::overview::flat_tax_band_limits`]).
+    pub enum ExpenseRate {
+        /// 80 %: crafts (řemeslné živnosti) and agriculture.
+        Rate80 => "80",
+        /// 60 %: other trades (živnosti), such as IT services.
+        Rate60 => "60",
+        /// 40 %: liberal professions and other self-employment.
+        Rate40 => "40",
+        /// 30 %: renting business property.
+        Rate30 => "30",
+    }
+}
+
+// `text_enum!` derives a fixed trait list without `Default`.
+#[allow(clippy::derivable_impls)]
+impl Default for ExpenseRate {
+    fn default() -> Self {
+        ExpenseRate::Rate60
+    }
+}
+
 /// The supplier: the one person Splatno invoices for.
 ///
 /// Saving a profile only checks formats. Whether it is complete enough to
@@ -38,6 +63,10 @@ pub struct Profile {
     pub phone: Option<String>,
     pub default_due_days: u32,
     pub number_pattern: String,
+    /// Expense category of the invoiced income. Older clients that do not
+    /// send it get the default (60 %).
+    #[serde(default)]
+    pub expense_rate: ExpenseRate,
 }
 
 impl Default for Profile {
@@ -52,6 +81,7 @@ impl Default for Profile {
             phone: None,
             default_due_days: DEFAULT_DUE_DAYS,
             number_pattern: DEFAULT_NUMBER_PATTERN.to_owned(),
+            expense_rate: ExpenseRate::default(),
         }
     }
 }

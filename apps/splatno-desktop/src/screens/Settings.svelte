@@ -4,6 +4,7 @@
   import { date, localToday } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
   import type {
+    ExpenseRate,
     AppInfo,
     CommandError,
     NewBankAccount,
@@ -16,6 +17,7 @@
   let { info }: { info: AppInfo } = $props();
 
   const vatModes: VatMode[] = ["non_payer", "identified", "payer"];
+  const expenseRates: ExpenseRate[] = ["80", "60", "40", "30"];
 
   let settings = $state<Settings | null>(null);
   let profile = $state<Profile | null>(null);
@@ -158,6 +160,18 @@
           <input class="number" type="number" min="0" max="365" bind:value={profile.default_due_days} />
         </label>
         <p class="hint wide">{m.numberPatternHint}</p>
+      </div>
+      <h3>{m.taxes}</h3>
+      <div class="form-grid">
+        <label class="field wide">
+          {m.expenseRate}
+          <select bind:value={profile.expense_rate}>
+            {#each expenseRates as rate (rate)}
+              <option value={rate}>{m.expenseRates[rate]}</option>
+            {/each}
+          </select>
+          <span class="hint">{m.expenseRateHint}</span>
+        </label>
       </div>
       <div class="row">
         <button class="primary" onclick={saveProfile}>{i18n.m.common.save}</button>
