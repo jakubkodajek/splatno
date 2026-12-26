@@ -16,6 +16,10 @@
   let confirmDelete = $state<number | null>(null);
   let fileInput: HTMLInputElement | undefined = $state();
 
+  /** Same cap as core (domain::design::MAX_FILE_BYTES); checked here only so
+   * a huge file is never read into memory. */
+  const MAX_FILE_BYTES = 3 * 1024 * 1024;
+
   const keyOf = (id: number | null) => (id === null ? "builtin" : String(id));
 
   async function load(): Promise<void> {
@@ -47,6 +51,11 @@
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      error = { code: "validation_failed", issues: [{ code: "out_of_range", field: "design.file" }] };
+      notice = null;
+      return;
+    }
     busy = true;
     try {
       const imported = await api.importDesign(await file.text());
@@ -117,7 +126,13 @@
   {#if notice}<p class="muted" role="status">{notice}</p>{/if}
 
   <ul class="cards">
-    {#snippet card(id: number | null, name: string, details: string, usage: string | null)}
+    {#snippet card(
+      id: number | null,
+      name: string,
+      details: string,
+      usage: string | null,
+      texts: DesignSummary["texts"] | null,
+    )}
       <li class="card">
         <div class="thumb">
           {#if thumbs[keyOf(id)]}
@@ -128,6 +143,17 @@
           <strong>{name}</strong>
           <span class="muted">{details}</span>
           {#if usage}<span class="muted">{usage}</span>{/if}
+          {#if texts}
+            {#each [["cs", texts.cs], ["en", texts.en]] as const as [lang, t] (lang)}
+              {#if t.tagline || t.footer}
+                <span class="texts">
+                  <span class="muted">{m.designTexts(i18n.m.language[lang])}</span>
+                  {#if t.tagline}<span>{t.tagline}</span>{/if}
+                  {#if t.footer}<span class="footer">{t.footer}</span>{/if}
+                </span>
+              {/if}
+            {/each}
+          {/if}
         </div>
         <div class="actions">
           <button class="small" onclick={() => toggleFile(id)}>
@@ -148,7 +174,7 @@
       </li>
     {/snippet}
 
-    {@render card(null, m.designBuiltIn, `${m.designLayouts.classic} · ${m.designFonts.sans}`, null)}
+    {@render card(null, m.designBuiltIn, `${m.designLayouts.classic} · ${m.designFonts.sans}`, null, null)}
     {#each designs as d (d.id)}
       {@render card(
         d.id,
@@ -157,6 +183,7 @@
           .filter(Boolean)
           .join(" · "),
         m.designUsage(d.contacts, d.issued_invoices),
+        d.texts,
       )}
     {/each}
   </ul>
@@ -222,6 +249,16 @@
     flex-direction: column;
     gap: var(--space-0-5);
     font-size: var(--size-small);
+  }
+  .texts {
+    display: flex;
+    flex-direction: column;
+    border-left: 2px solid var(--border-strong);
+    padding-left: var(--space-2);
+    margin-top: var(--space-1);
+  }
+  .footer {
+    white-space: pre-line;
   }
   .actions {
     display: flex;

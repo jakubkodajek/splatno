@@ -43,6 +43,15 @@ BEGIN
     SELECT RAISE(ABORT, 'design_immutable: import a new design instead');
 END;
 
+-- INSERT OR REPLACE would delete and re-insert a row without firing the
+-- delete trigger (recursive_triggers is off), so an existing id is refused.
+CREATE TRIGGER invoice_designs_no_replace
+BEFORE INSERT ON invoice_designs
+WHEN EXISTS (SELECT 1 FROM invoice_designs WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'design_immutable: import a new design instead');
+END;
+
 CREATE TRIGGER invoice_designs_no_delete_used
 BEFORE DELETE ON invoice_designs
 WHEN EXISTS (SELECT 1 FROM invoices WHERE design_id = OLD.id AND status <> 'draft')

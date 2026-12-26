@@ -124,6 +124,9 @@ text_enum! {
         DateOrder => "date_order",
         /// The number series for the year has run out of numbers.
         SequenceExhausted => "sequence_exhausted",
+        /// An invoice design may not contain this (payment details in a
+        /// design text, for example).
+        NotAllowedInDesign => "not_allowed_in_design",
     }
 }
 

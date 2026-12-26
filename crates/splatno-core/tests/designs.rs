@@ -313,3 +313,20 @@ fn base64_encode(bytes: &[u8]) -> String {
     }
     out
 }
+
+#[test]
+fn very_wide_logo_is_scaled_to_the_maximum_width() {
+    let (mut db, customer) = ready_db();
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='4000' height='100'><rect width='4000' height='100'/></svg>";
+    let file = serde_json::json!({
+        "format": FORMAT, "version": 1, "name": "Wide logo", "layout": "classic",
+        "logo": { "data": format!("data:image/svg+xml;base64,{}", base64_encode(svg.as_bytes())), "height_mm": 30 },
+    });
+    let id = import(&mut db, &serde_json::to_vec(&file).expect("json"));
+    designs::set_contact_design(&mut db, Actor::Gui, customer.id, Some(id)).expect("assign");
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let invoice = issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
+    let pdf = documents::issued_pdf(&mut db, invoice.id).expect("pdf");
+    let text = pdf_text(&pdf);
+    assert!(text.contains("Faktura Číslo 20260001"), "{text}");
+}

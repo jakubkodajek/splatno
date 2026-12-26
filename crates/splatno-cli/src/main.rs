@@ -320,6 +320,16 @@ fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
             }
         }
         DesignCommand::Import { file } => {
+            let size = std::fs::metadata(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?
+                .len();
+            let max = splatno_core::domain::design::MAX_FILE_BYTES;
+            if size > max as u64 {
+                bail!(
+                    "{} is larger than {max} bytes; a design file is at most that",
+                    file.display()
+                );
+            }
             let bytes =
                 std::fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
             let imported = designs::import_design(db, ACTOR, &bytes)

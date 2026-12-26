@@ -264,6 +264,7 @@ export const cs = {
     designLayouts: { classic: "Klasické", band: "Pruh", stripe: "Proužek", minimal: "Minimální" },
     designFonts: { sans: "bezpatkové", serif: "patkové", mono: "strojové" },
     designWithLogo: "s logem",
+    designTexts: (language: string) => `Texty na faktuře (${language}):`,
     designUsage: (contacts: number, invoices: number) =>
       `Kontakty: ${contacts} · vystavené faktury: ${invoices}`,
     designShowFile: "Zobrazit soubor",
@@ -302,6 +303,8 @@ export const cs = {
     document_corrupted:
       "Uložené PDF neodpovídá svému otisku (SHA-256). Soubor byl změněn; obnovte databázi ze zálohy.",
     invoice_not_issued: "Faktura ještě není vystavená.",
+    design_corrupted:
+      "Uložený návrh vzhledu neprošel kontrolou (soubor databáze byl změněn mimo Splatno). Návrh naimportujte znovu.",
     design_in_use: "Podle tohoto návrhu už vznikla vystavená faktura, proto ho nelze smazat.",
     invoice_not_overdue: "Faktura není po splatnosti, upomínka není potřeba.",
     open_failed: "PDF se nepodařilo otevřít v prohlížeči PDF.",
@@ -317,6 +320,7 @@ export const cs = {
     not_allowed_for_vat_mode: "nesmí být vyplněno v tomto režimu DPH",
     date_order: "má datum ve špatném pořadí",
     sequence_exhausted: "došla čísla v řadě pro tento rok",
+    not_allowed_in_design: "nesmí obsahovat platební údaje (číslo účtu, IBAN); ty bere Splatno jen z profilu",
     onLine: (n: number) => `řádek ${n}`,
   },
   fields: {
@@ -334,11 +338,11 @@ export const cs = {
     "design.colors.panel": "Barva panel (text a muted na ní musí mít kontrast aspoň 4,5 : 1)",
     "design.corner_radius_mm": "Zaoblení rohů (0–6 mm)",
     "design.logo.height_mm": "Výška loga (6–30 mm)",
-    "design.logo.data": "Logo (PNG, JPEG nebo SVG jako data: URL, nejvýš 1 MB a 4000 px)",
+    "design.logo.data": "Logo (PNG, JPEG nebo SVG jako data: URL, nejvýš 1 MB a 4000 px; SVG bez vložených obrázků a odkazů)",
     "design.texts.cs.tagline": "Podtitulek (česky, jeden řádek, nejvýš 120 znaků)",
     "design.texts.en.tagline": "Podtitulek (anglicky, jeden řádek, nejvýš 120 znaků)",
-    "design.texts.cs.footer": "Patička (česky, nejvýš 500 znaků)",
-    "design.texts.en.footer": "Patička (anglicky, nejvýš 500 znaků)",
+    "design.texts.cs.footer": "Patička (česky, nejvýš 500 znaků a 6 řádků)",
+    "design.texts.en.footer": "Patička (anglicky, nejvýš 500 znaků a 6 řádků)",
     supplier: "Dodavatel",
     "supplier.name": "Jméno dodavatele",
     "supplier.address": "Adresa dodavatele",

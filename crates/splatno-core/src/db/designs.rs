@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::sql;
 use crate::domain::design::{Design, DesignSpec, DesignSummary, Logo};
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Stores a design and returns its id. If the same design (same SHA-256)
 /// is already stored, returns that one's id and stores nothing.
@@ -36,14 +36,21 @@ pub fn insert(conn: &Connection, design: &Design) -> Result<(i64, bool)> {
     Ok((conn.last_insert_rowid(), true))
 }
 
+/// A stored design, re-checked: a design that no longer passes the import
+/// checks (only possible if the file was changed outside Splatno) fails
+/// with `design_corrupted` instead of being printed.
 pub fn get(conn: &Connection, id: i64) -> Result<Option<Design>> {
-    Ok(conn
+    let design = conn
         .query_row(
             "SELECT spec, logo_format, logo FROM invoice_designs WHERE id = ?1",
             params![id],
             from_row,
         )
-        .optional()?)
+        .optional()?;
+    match design {
+        Some(design) if !design.is_valid() => Err(Error::Conflict("design_corrupted")),
+        other => Ok(other),
+    }
 }
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Design> {
@@ -75,6 +82,7 @@ pub fn list(conn: &Connection) -> Result<Vec<DesignSummary>> {
             layout: spec.layout,
             font: spec.font,
             accent: spec.colors.accent,
+            texts: spec.texts,
             has_logo: row.get("has_logo")?,
             contacts: row.get("contacts")?,
             issued_invoices: row.get("issued_invoices")?,

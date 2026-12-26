@@ -103,8 +103,19 @@
 
 #let title = if data.shows_vat { t.tax-document } else { t.invoice }
 
+// The logo keeps its height unless that would make it wider than
+// `logo-max-width`; then it is scaled down to that width, so a very wide
+// image can never push the title and the number into each other.
+#let logo-max-width = 60mm
 #let logo = if logo-bytes != none and design.logo_format != none {
-  image(logo-bytes, format: design.logo_format, height: design.logo_height_mm * 1mm)
+  context {
+    let tall = image(logo-bytes, format: design.logo_format, height: design.logo_height_mm * 1mm)
+    if measure(tall).width > logo-max-width {
+      image(logo-bytes, format: design.logo_format, width: logo-max-width)
+    } else {
+      tall
+    }
+  }
 }
 
 #set document(
@@ -186,12 +197,12 @@
   ))
   v(10pt)
 } else if layout == "minimal" {
-  title-row(ink, muted, accent, size: 24pt)
+  title-row(ink, muted, ink, size: 24pt)
   tagline(muted)
   v(14pt)
 } else {
   // classic and stripe
-  title-row(if layout == "stripe" { ink } else { accent }, muted, if layout == "stripe" { accent } else { ink })
+  title-row(if layout == "stripe" { ink } else { accent }, muted, ink)
   tagline(muted)
   v(4pt)
   line(length: 100%, stroke: 0.6pt + if layout == "stripe" { accent } else { rule })

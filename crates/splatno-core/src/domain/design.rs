@@ -37,6 +37,8 @@ pub const MAX_NAME_CHARS: usize = 80;
 pub const MAX_TAGLINE_CHARS: usize = 120;
 /// Footer text (a few lines).
 pub const MAX_FOOTER_CHARS: usize = 500;
+/// Footer lines; more would only push the invoice onto extra pages.
+pub const MAX_FOOTER_LINES: usize = 6;
 
 /// Minimum contrast for body text and labels on white or on the panel:
 /// WCAG 2.2 AA for normal text, success criterion 1.4.3
@@ -231,6 +233,15 @@ impl Design {
     }
 }
 
+impl Design {
+    /// Whether a design read back from the database still passes every
+    /// import check. A database restored from a crafted backup could hold a
+    /// design that was never checked; such a design is not printed.
+    pub fn is_valid(&self) -> bool {
+        parse(to_file(self).as_bytes()).as_ref() == Ok(self)
+    }
+}
+
 /// A stored design, as lists show it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignSummary {
@@ -240,6 +251,9 @@ pub struct DesignSummary {
     pub font: Font,
     pub accent: String,
     pub has_logo: bool,
+    /// Shown in full in the app, so what a design prints is never hidden
+    /// behind a thumbnail.
+    pub texts: TextsByLanguage,
     /// Contacts that use it.
     pub contacts: u32,
     /// Issued invoices printed with it; a design in use is never deleted.
@@ -376,6 +390,10 @@ pub fn parse(bytes: &[u8]) -> Result<Design, Vec<Issue>> {
     ] {
         if let Some(code) = text::check(value, max, multiline) {
             issues.push(Issue::new(code, field));
+        } else if value.lines().count() > MAX_FOOTER_LINES {
+            issues.push(Issue::new(IssueCode::OutOfRange, field));
+        } else if looks_like_payment_details(value) {
+            issues.push(Issue::new(IssueCode::NotAllowedInDesign, field));
         }
     }
     let texts = TextsByLanguage {
@@ -689,15 +707,91 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// An SVG must be UTF-8 with an `<svg` root. External references are not a
-/// concern: the Typst world serves no files, so `href`s to disk or the
-/// network load nothing. Scripts are never run by Typst's SVG renderer.
+/// An SVG must be UTF-8 with an `<svg` root and may only draw: anything
+/// that pulls in other data is refused.
+///
+/// - `<image>` and `<feImage>` embed rasters or nested (gzipped) SVGs that
+///   would bypass [`MAX_LOGO_PIXELS`]; a 76 kB file with two gzip levels
+///   took gigabytes to render in the security review.
+/// - A DOCTYPE can declare entities (billion laughs), and entities could
+///   hide the names above.
+/// - `<foreignObject>` and `<script>` are not drawn by Typst's SVG renderer;
+///   refusing them keeps the rule simple.
+/// - `data:` URLs anywhere, and `href`s that do not point inside the file.
+///
+/// XML element names cannot be written with character references, so a
+/// case-insensitive search for them is enough once a DOCTYPE is refused.
 fn check_svg(bytes: &[u8]) -> Result<(), IssueCode> {
     let text = std::str::from_utf8(bytes).map_err(|_| IssueCode::InvalidFormat)?;
-    if !text.contains("<svg") {
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("<svg") {
         return Err(IssueCode::InvalidFormat);
     }
+    const FORBIDDEN: [&str; 7] = [
+        "<image",
+        "<feimage",
+        "<!doctype",
+        "<!entity",
+        "<foreignobject",
+        "<script",
+        "data:",
+    ];
+    if FORBIDDEN.iter().any(|needle| lower.contains(needle)) {
+        return Err(IssueCode::InvalidFormat);
+    }
+    // Every href (also xlink:href) must be a fragment such as "#shape".
+    for (at, _) in lower.match_indices("href") {
+        let rest = lower[at + 4..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let value = rest.trim_start().trim_start_matches(['"', '\'']);
+        if !value.starts_with('#') {
+            return Err(IssueCode::InvalidFormat);
+        }
+    }
     Ok(())
+}
+
+/// Bank account and IBAN look-alikes. A design comes from outside, and a
+/// tagline or footer such as "New account: 19-123457/0800" next to the real
+/// payment details is a classic invoice fraud, so design texts may not hold
+/// payment data. Payment details only ever come from the profile.
+fn looks_like_payment_details(text: &str) -> bool {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let upper = compact.to_ascii_uppercase();
+    if upper.contains("IBAN") || upper.contains("SWIFT") || upper.contains("BIC:") {
+        return true;
+    }
+    let chars: Vec<char> = upper.chars().collect();
+    // Czech account: at least five digits (with an optional dash for the
+    // prefix), "/", four digits. Five, not two, so that "12/2026" or
+    // "2026/0001" in a footer is not mistaken for an account; a heuristic.
+    for (i, c) in chars.iter().enumerate() {
+        if *c == '/' {
+            let before = chars[..i]
+                .iter()
+                .rev()
+                .take_while(|c| c.is_ascii_digit() || **c == '-')
+                .filter(|c| c.is_ascii_digit())
+                .count();
+            let after = chars[i + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            if before >= 5 && after == 4 {
+                return true;
+            }
+        }
+    }
+    // IBAN: two letters, two digits, then at least 10 more digits or letters.
+    chars.windows(14).any(|w| {
+        w[0].is_ascii_uppercase()
+            && w[1].is_ascii_uppercase()
+            && w[2].is_ascii_digit()
+            && w[3].is_ascii_digit()
+            && w[4..].iter().all(|c| c.is_ascii_digit())
+    })
 }
 
 #[cfg(test)]
@@ -816,6 +910,72 @@ mod tests {
             issues,
             vec![Issue::new(IssueCode::OutOfRange, "design.logo.data")]
         );
+    }
+
+    #[test]
+    fn refuses_svg_that_embeds_other_data() {
+        for svg in [
+            "<svg><image href='data:image/png;base64,AAAA'/></svg>",
+            "<svg><IMAGE xlink:href='x.png'/></svg>",
+            "<svg><feImage href='x'/></svg>",
+            "<!DOCTYPE svg [<!ENTITY a 'b'>]><svg/>",
+            "<svg><use href='file:///etc/passwd'/></svg>",
+            "<svg><rect fill='url(data:x)'/></svg>",
+        ] {
+            assert_eq!(
+                check_svg(svg.as_bytes()),
+                Err(IssueCode::InvalidFormat),
+                "{svg}"
+            );
+        }
+        let fine = "<svg xmlns='http://www.w3.org/2000/svg'><defs><path id='p' d='M0 0h4'/></defs><use href='#p'/></svg>";
+        assert_eq!(check_svg(fine.as_bytes()), Ok(()));
+    }
+
+    #[test]
+    fn refuses_payment_details_in_texts() {
+        for text in [
+            "Nový účet: 19-2000145399/0800",
+            "Platbu pošlete na 2000145399 / 0800",
+            "IBAN CZ65 0800 0000 1920 0014 5399",
+            "Pay to CZ6508000000192000145399",
+        ] {
+            assert!(looks_like_payment_details(text), "{text}");
+        }
+        for text in [
+            "Děkuji za spolupráci.",
+            "Faktura za 12/2026",
+            "Zakázka 2026/0001",
+            "www.example.cz",
+        ] {
+            assert!(!looks_like_payment_details(text), "{text}");
+        }
+        let mut file = minimal();
+        file["texts"] = serde_json::json!({ "cs": { "tagline": "Nový účet 123456/0800" } });
+        let issues = parse_json(&file).err().unwrap_or_default();
+        assert_eq!(
+            issues,
+            vec![Issue::new(
+                IssueCode::NotAllowedInDesign,
+                "design.texts.cs.tagline"
+            )]
+        );
+    }
+
+    #[test]
+    fn refuses_long_footers() {
+        let mut file = minimal();
+        file["texts"] =
+            serde_json::json!({ "cs": { "footer": "a\n".repeat(MAX_FOOTER_LINES + 1) } });
+        assert_eq!(fields(parse_json(&file)), vec!["design.texts.cs.footer"]);
+    }
+
+    #[test]
+    fn stored_design_with_bad_colours_is_not_valid() {
+        let mut design = parse_json(&minimal()).expect("valid");
+        assert!(design.is_valid());
+        design.spec.colors.text = "#FFFFFF".into();
+        assert!(!design.is_valid());
     }
 
     #[test]

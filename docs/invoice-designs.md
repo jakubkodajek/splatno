@@ -76,9 +76,9 @@ instead of being ignored without notice.
 | `colors.rule` | table lines |
 | `colors.panel` | background of the dates and payment box |
 | `corner_radius_mm` | 0 to 6 |
-| `logo.data` | a `data:` URL: `image/png`, `image/jpeg` or `image/svg+xml`, base64, at most 1 MB and 4000 px a side |
-| `logo.height_mm` | printed height, 6 to 30; the width follows the image |
-| `texts.cs` / `texts.en` | `tagline` (one line under the header, up to 120 characters) and `footer` (bottom of the last page, up to 500 characters, line breaks allowed), in the invoice's language |
+| `logo.data` | a `data:` URL: `image/png`, `image/jpeg` or `image/svg+xml`, base64, at most 1 MB and 4000 px a side. An SVG may only draw: no `<image>`, `<feImage>`, DOCTYPE, `data:` URLs or links outside the file |
+| `logo.height_mm` | printed height, 6 to 30; the width follows the image, at most 60 mm (a wider logo is scaled down) |
+| `texts.cs` / `texts.en` | `tagline` (one line under the header, up to 120 characters) and `footer` (bottom of the last page, up to 500 characters and 6 lines), in the invoice's language. No payment details: text that looks like an account number or IBAN is refused |
 
 Colours are `#RRGGBB`. The contrast minimums are WCAG 2.2 AA
 (<https://www.w3.org/TR/WCAG22/#contrast-minimum>). They make sure that no
@@ -95,10 +95,20 @@ To turn a logo file into a `data:` URL: on macOS or Linux,
 
 ## Safety
 
+Import only design files you made or trust. Splatno refuses the known
+tricks, but a logo is a picture and could show any text. Before you pick a
+design, look at its preview and its texts in Settings: the app shows every
+tagline and footer in full.
+
 A design file is treated as untrusted input. It is parsed strictly, its
 texts go through the same filter as other printed text (no control or bidi
 characters), its logo's bytes must match the declared type and its size is
-capped. It is then test-rendered as an issued PDF/A in both languages
+capped. Texts that look like an account number or an IBAN are refused,
+because "new account, please pay here" next to the real payment details is
+a known invoice fraud and payment details only ever come from the profile.
+SVG logos may not embed other images or documents (that would bypass the
+size cap and can take gigabytes to decode). A stored design is checked again
+every time it is loaded. It is then test-rendered as an issued PDF/A in both languages
 before it is stored. The template gets the design as JSON data and the logo
 as bytes, never as Typst source, and the Typst world serves no files, so an
 SVG cannot load anything from disk or the network. Importing, deleting and

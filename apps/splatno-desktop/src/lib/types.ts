@@ -328,7 +328,8 @@ export type IssueCode =
   | "out_of_range"
   | "not_allowed_for_vat_mode"
   | "date_order"
-  | "sequence_exhausted";
+  | "sequence_exhausted"
+  | "not_allowed_in_design";
 
 export interface Issue {
   code: IssueCode;
@@ -353,6 +354,8 @@ export interface DesignSummary {
   /** `#RRGGBB` */
   accent: string;
   has_logo: boolean;
+  /** Printed texts per invoice language, shown in full before use. */
+  texts: Record<Language, { tagline: string; footer: string }>;
   contacts: number;
   issued_invoices: number;
   created_at: Timestamp;
