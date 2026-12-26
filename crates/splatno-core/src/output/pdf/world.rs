@@ -13,11 +13,20 @@ use typst::{Library, LibraryExt, World};
 /// The invoice template. Edit `invoice.typ` to change the layout.
 const TEMPLATE: &str = include_str!("invoice.typ");
 
-/// Inter 4.1 (SIL Open Font License 1.1, see `assets/fonts/OFL.txt`):
-/// a sans-serif with tabular figures and full Czech coverage.
-const FONT_FILES: [&[u8]; 2] = [
+/// The fonts a design may choose, all under the SIL Open Font License 1.1
+/// and all with full Czech coverage:
+/// - Inter 4.1 (`assets/fonts/OFL.txt`), a sans-serif with tabular figures;
+/// - Source Serif 4 (`assets/fonts/OFL-SourceSerif4.txt`), a serif;
+/// - IBM Plex Mono 2.3 (`assets/fonts/OFL-IBMPlexMono.txt`), a monospace.
+///
+/// Only these embedded files are ever parsed; a design cannot bring a font.
+const FONT_FILES: [&[u8]; 6] = [
     include_bytes!("../../../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../../../assets/fonts/Inter-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/SourceSerif4-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/SourceSerif4-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/IBMPlexMono-Bold.ttf"),
 ];
 
 /// Fonts are parsed once per process.
@@ -37,11 +46,24 @@ pub(super) struct InvoiceWorld {
 }
 
 impl InvoiceWorld {
-    /// `data` is the JSON of an [`super::InvoiceView`]; `qr_svg` the QR code.
-    pub(super) fn new(data: String, qr_svg: Option<String>) -> InvoiceWorld {
-        let mut inputs: Vec<(Str, Value)> = vec![("data".into(), Value::Str(data.into()))];
+    /// `data` is the JSON of an [`super::InvoiceView`], `design` the JSON of
+    /// a [`super::DesignView`], `logo` the logo's bytes and `qr_svg` the QR
+    /// code. All of them reach the template as values, never as source.
+    pub(super) fn new(
+        data: String,
+        design: String,
+        logo: Option<Vec<u8>>,
+        qr_svg: Option<String>,
+    ) -> InvoiceWorld {
+        let mut inputs: Vec<(Str, Value)> = vec![
+            ("data".into(), Value::Str(data.into())),
+            ("design".into(), Value::Str(design.into())),
+        ];
         if let Some(svg) = qr_svg {
             inputs.push(("qr".into(), Value::Str(svg.into())));
+        }
+        if let Some(logo) = logo {
+            inputs.push(("logo".into(), Value::Bytes(Bytes::new(logo))));
         }
         let library = Library::builder()
             .with_inputs(inputs.into_iter().collect::<Dict>())

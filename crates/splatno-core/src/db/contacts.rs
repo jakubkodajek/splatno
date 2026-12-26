@@ -117,6 +117,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Contact> {
             ares_snapshot: sql::json_opt(row, "ares_snapshot")?,
             ares_fetched_at: row.get("ares_fetched_at")?,
         },
+        design_id: row.get("design_id")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })

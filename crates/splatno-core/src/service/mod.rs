@@ -9,6 +9,7 @@
 //! | profile, VAT mode, bank accounts          | yes | yes | no  |
 //! | backup settings, backup, restore, export  | yes | yes | no  |
 //! | create / update contacts                  | yes | yes | yes |
+//! | import / delete / assign invoice designs  | yes | yes | no  |
 //! | create / update / duplicate drafts        | yes | yes | yes |
 //! | request issue (pending action)            | yes | yes | yes |
 //! | recurring templates, run due templates    | yes | yes | no  |
@@ -20,6 +21,7 @@
 
 pub mod approvals;
 pub mod contacts;
+pub mod designs;
 pub mod documents;
 pub mod invoices;
 pub mod issuing;

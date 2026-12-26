@@ -4,9 +4,18 @@
 // fields) and the QR Platba code as SVG text in `sys.inputs.qr`. Every value
 // is already formatted for the invoice language; this file only lays it out.
 // Values are inserted as plain text, never evaluated as markup.
+//
+// The look comes from `sys.inputs.design` (JSON of `DesignView`: layout,
+// font, colours, corner radius, logo format and height, tagline, footer) and
+// the logo bytes from `sys.inputs.logo`. A layout may move and colour
+// things, but every layout prints the same sections below; only the header
+// and the box styles differ.
 
 #let data = json(bytes(sys.inputs.data))
+#let design = json(bytes(sys.inputs.design))
 #let qr-svg = sys.inputs.at("qr", default: none)
+#let logo-bytes = sys.inputs.at("logo", default: none)
+#let layout = design.layout
 
 // --- Labels ---------------------------------------------------------------
 
@@ -82,11 +91,21 @@
 
 // --- Page and text --------------------------------------------------------
 
-#let accent = rgb("#1F4ED8")
-#let muted = rgb("#5F6368")
-#let rule = rgb("#D9DCE1")
+#let accent = rgb(design.colors.accent)
+#let on-accent = rgb(design.colors.on_accent)
+#let ink = rgb(design.colors.text)
+#let muted = rgb(design.colors.muted)
+#let rule = rgb(design.colors.rule)
+#let panel = rgb(design.colors.panel)
+#let radius = design.radius_mm * 1mm
+#let margin-x = 18mm
+#let margin-top = 16mm
 
 #let title = if data.shows_vat { t.tax-document } else { t.invoice }
+
+#let logo = if logo-bytes != none and design.logo_format != none {
+  image(logo-bytes, format: design.logo_format, height: design.logo_height_mm * 1mm)
+}
 
 #set document(
   title: if data.number == "" { title } else { title + " " + data.number },
@@ -94,12 +113,17 @@
 )
 #set page(
   paper: "a4",
-  margin: (x: 18mm, top: 16mm, bottom: 18mm),
-  background: if data.preview {
-    rotate(-35deg, text(64pt, fill: rgb("#E8EAED"), weight: "bold", t.preview))
+  margin: (x: margin-x, top: margin-top, bottom: 18mm),
+  background: {
+    if layout == "stripe" {
+      place(left + top, rect(width: 7mm, height: 100%, fill: accent))
+    }
+    if data.preview {
+      place(center + horizon, rotate(-35deg, text(64pt, fill: rgb("#E8EAED"), weight: "bold", t.preview)))
+    }
   },
 )
-#set text(font: "Inter", size: 9.5pt, lang: data.lang, number-width: "tabular")
+#set text(font: (design.font, "Inter"), size: 9.5pt, fill: ink, lang: data.lang, number-width: "tabular")
 #set par(leading: 0.55em)
 
 // --- Helpers --------------------------------------------------------------
@@ -130,17 +154,49 @@
 
 // --- Header ---------------------------------------------------------------
 
-#grid(
-  columns: (1fr, auto),
-  align: (left + bottom, right + bottom),
-  text(size: 20pt, weight: "bold", fill: accent, title),
-  if data.number != "" {
-    text(size: 13pt)[#text(fill: muted, t.number + " ") #text(weight: "bold", data.number)]
-  },
+#let number-text(fill-label, fill-number) = if data.number != "" {
+  text(size: 13pt)[#text(fill: fill-label, t.number + " ") #text(weight: "bold", fill: fill-number, data.number)]
+}
+
+#let tagline(fill) = if design.tagline != "" {
+  v(3pt)
+  text(size: 9pt, fill: fill, design.tagline)
+}
+
+// Title row: optional logo, the title, the number on the right.
+#let title-row(title-fill, label-fill, number-fill, size: 20pt) = grid(
+  columns: if logo != none { (auto, 1fr, auto) } else { (1fr, auto) },
+  column-gutter: 10pt,
+  align: if logo != none { (left + horizon, left + bottom, right + bottom) } else { (left + bottom, right + bottom) },
+  ..if logo != none { (logo,) } else { () },
+  text(size: size, weight: "bold", fill: title-fill, title),
+  number-text(label-fill, number-fill),
 )
-#v(4pt)
-#line(length: 100%, stroke: 0.6pt + rule)
-#v(8pt)
+
+#if layout == "band" {
+  // Full-bleed coloured band: negative padding cancels the page margins.
+  pad(left: -margin-x, right: -margin-x, top: -margin-top, block(
+    width: 100%,
+    fill: accent,
+    inset: (x: margin-x, top: margin-top, bottom: 10pt),
+    [
+      #title-row(on-accent, on-accent, on-accent)
+      #tagline(on-accent)
+    ],
+  ))
+  v(10pt)
+} else if layout == "minimal" {
+  title-row(ink, muted, accent, size: 24pt)
+  tagline(muted)
+  v(14pt)
+} else {
+  // classic and stripe
+  title-row(if layout == "stripe" { ink } else { accent }, muted, if layout == "stripe" { accent } else { ink })
+  tagline(muted)
+  v(4pt)
+  line(length: 100%, stroke: 0.6pt + if layout == "stripe" { accent } else { rule })
+  v(8pt)
+}
 
 // --- Parties --------------------------------------------------------------
 
@@ -157,9 +213,10 @@
 
 #block(
   width: 100%,
-  inset: 10pt,
-  radius: 4pt,
-  fill: rgb("#F4F5F7"),
+  inset: if layout == "minimal" { (x: 0pt, y: 10pt) } else { 10pt },
+  radius: radius,
+  fill: if layout == "minimal" { none } else { panel },
+  stroke: if layout == "minimal" { (top: 0.6pt + rule, bottom: 0.6pt + rule) } else { none },
   grid(
     columns: (1fr, 1fr),
     column-gutter: 16pt,
@@ -243,15 +300,32 @@
       #field(t.vat, data.total_vat)
       #v(4pt)
     ]
-    #block(
-      inset: 10pt,
-      radius: 4pt,
-      stroke: 1pt + accent,
+    #if layout == "band" {
+      block(
+        inset: 10pt,
+        radius: radius,
+        fill: accent,
+        align(right)[
+          #text(fill: on-accent, t.to-pay) \
+          #text(size: 16pt, weight: "bold", fill: on-accent, data.total)
+        ],
+      )
+    } else if layout == "minimal" {
       align(right)[
         #text(fill: muted, t.to-pay) \
-        #text(size: 16pt, weight: "bold", data.total)
-      ],
-    )
+        #text(size: 22pt, weight: "bold", fill: accent, data.total)
+      ]
+    } else {
+      block(
+        inset: 10pt,
+        radius: radius,
+        stroke: 1pt + accent,
+        align(right)[
+          #text(fill: muted, t.to-pay) \
+          #text(size: 16pt, weight: "bold", data.total)
+        ],
+      )
+    }
     #if qr-svg != none {
       v(8pt)
       align(right, box(width: 32mm)[
@@ -261,3 +335,12 @@
     }
   ],
 )
+
+// --- Footer text from the design -------------------------------------------
+
+#if design.footer != "" {
+  v(1fr)
+  line(length: 100%, stroke: 0.4pt + rule)
+  v(4pt)
+  align(center, text(size: 8.5pt, fill: muted, design.footer))
+}

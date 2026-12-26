@@ -23,6 +23,7 @@
 pub mod audit;
 pub mod backup_settings;
 pub mod contacts;
+pub mod designs;
 pub mod documents;
 pub mod invoices;
 pub mod migrations;

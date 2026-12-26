@@ -1,8 +1,8 @@
 //! Issuing an invoice (F4).
 //!
 //! One transaction validates the legal fields for the VAT mode, allocates the
-//! number, snapshots supplier and customer, freezes dates and totals, renders
-//! the PDF/A with QR Platba, stores it with its SHA-256, and writes the audit
+//! number, snapshots supplier and customer, freezes dates and totals, records
+//! the customer's invoice design, renders the PDF/A with QR Platba, stores it with its SHA-256, and writes the audit
 //! entry. If any step fails, nothing is stored and the
 //! number is not used, so the series stays gap-free.
 
@@ -15,6 +15,7 @@ use crate::db::documents::DocumentKind;
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
 use crate::domain::contact::ContactData;
+use crate::domain::design::Design;
 use crate::domain::invoice::{
     BankAccountSnapshot, CustomerSnapshot, Invoice, InvoiceStatus, IssueDates, SupplierSnapshot,
 };
@@ -82,6 +83,10 @@ pub(crate) fn issue_in_transaction(
         )]));
     };
 
+    // The look is the customer's design at the moment of issue; the invoice
+    // remembers it (frozen by trigger invoices_freeze_design).
+    let (design_id, design) = db::designs::for_contact(tx, invoice.contact_id)?;
+
     let number = db::numbering::allocate(
         tx,
         INVOICE_SERIES,
@@ -108,8 +113,9 @@ pub(crate) fn issue_in_transaction(
     // Render inside the transaction: if Typst fails, the number, the status
     // change and the document all roll back together. The PDF can only be
     // stored once the row says "issued" (trigger invoice_documents_not_for_drafts).
-    let pdf = pdf::render(&invoice, RenderKind::Issued)?;
+    let pdf = pdf::render(&invoice, &design, RenderKind::Issued)?;
 
+    db::designs::set_for_invoice(tx, id, design_id)?;
     if !db::invoices::mark_issued(tx, &invoice)? {
         return Err(Error::InvoiceLocked(id.to_string()));
     }
@@ -126,6 +132,8 @@ pub(crate) fn issue_in_transaction(
             "total_minor": invoice.totals.total,
             "revision": invoice.revision,
             "pdf_sha256": pdf_sha256,
+            "design_id": design_id,
+            "design_sha256": design_id.map(|_| design.sha256()),
         }),
     )?;
     Ok(invoice)
@@ -134,8 +142,12 @@ pub(crate) fn issue_in_transaction(
 /// A draft with its printed fields filled from the current profile, contact
 /// and bank account, as it would look if issued `today`, but without a
 /// number. Nothing is validated or stored; missing data prints as blanks.
-/// Used for the editor's live preview.
-pub(crate) fn preview_in(conn: &Connection, id: Uuid, today: NaiveDate) -> Result<Invoice> {
+/// Used for the editor's live preview, with the design the customer uses now.
+pub(crate) fn preview_in(
+    conn: &Connection,
+    id: Uuid,
+    today: NaiveDate,
+) -> Result<(Invoice, Design)> {
     let mut invoice = load_draft(conn, id)?;
     let dates = IssueDates::resolve(&invoice, today)
         .ok_or_else(|| Error::Validation(vec![Issue::new(IssueCode::OutOfRange, "due_days")]))?;
@@ -157,7 +169,8 @@ pub(crate) fn preview_in(conn: &Connection, id: Uuid, today: NaiveDate) -> Resul
         bank_account_snapshot(bank_account),
         customer,
     )?;
-    Ok(invoice)
+    let (_, design) = db::designs::for_contact(conn, invoice.contact_id)?;
+    Ok((invoice, design))
 }
 
 /// Freezes dates, totals and both parties into the invoice.

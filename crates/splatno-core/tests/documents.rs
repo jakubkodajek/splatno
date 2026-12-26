@@ -48,7 +48,7 @@ fn issuing_stores_a_verified_pdf_a() {
     assert_eq!(issue_entry.diff["pdf_sha256"], sha256_hex(&pdf));
 
     // Rendering is deterministic: the stored PDF can be reproduced.
-    let again = pdf::render(&invoice, RenderKind::Issued).expect("render");
+    let again = pdf::render(&invoice, &Default::default(), RenderKind::Issued).expect("render");
     assert_eq!(sha256_hex(&again), sha256_hex(&pdf));
 }
 

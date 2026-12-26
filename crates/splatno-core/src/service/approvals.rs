@@ -169,11 +169,16 @@ struct IssueInputs<'a> {
     supplier: Option<Profile>,
     bank_account: Option<BankAccount>,
     vat_mode: VatMode,
+    /// SHA-256 of the customer's invoice design: a design prints a logo and
+    /// texts. Left out for the built-in look, so requests made before
+    /// designs existed keep their fingerprint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    design_sha256: Option<String>,
 }
 
 /// Whether approving `action` now would issue exactly what was requested:
-/// same draft revision and same fingerprint of customer, supplier, account
-/// and VAT mode. The desktop app uses it to warn before the user clicks
+/// same draft revision and same fingerprint of customer, supplier, account,
+/// VAT mode and invoice design. The desktop app uses it to warn before the user clicks
 /// Approve; [`approve`] checks the same thing itself.
 pub fn is_current(conn: &Connection, action: &PendingAction, today: NaiveDate) -> Result<bool> {
     let Some(invoice) = db::invoices::get(conn, action.invoice_id)? else {
@@ -211,6 +216,10 @@ fn issue_fingerprint(conn: &Connection, invoice: &Invoice, today: NaiveDate) -> 
         supplier: db::profile::get(conn)?,
         bank_account: db::profile::default_bank_account(conn, invoice.currency)?,
         vat_mode: db::profile::vat_mode_on(conn, invoice.issue_date.unwrap_or(today))?,
+        design_sha256: match db::designs::for_contact(conn, invoice.contact_id)? {
+            (Some(_), design) => Some(design.sha256()),
+            (None, _) => None,
+        },
     };
     let digest = Sha256::digest(serde_json::to_vec(&inputs)?);
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())

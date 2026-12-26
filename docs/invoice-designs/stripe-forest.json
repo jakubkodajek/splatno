@@ -1,0 +1,28 @@
+{
+  "format": "splatno-invoice-design",
+  "version": 1,
+  "name": "Lesní proužek",
+  "layout": "stripe",
+  "font": "serif",
+  "colors": {
+    "accent": "#0B6E4F",
+    "on_accent": "#FFFFFF",
+    "text": "#14231C",
+    "muted": "#4A5D54",
+    "rule": "#CFDDD6",
+    "panel": "#EEF6F2"
+  },
+  "corner_radius_mm": 0,
+  "logo": {
+    "data": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTIwIDE0aDE4bDEwIDEwdjI2SDIweiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMEI2RTRGIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMjcgMzJoMTRNMjcgNDBoMTAiIHN0cm9rZT0iIzBCNkU0RiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4=",
+    "height_mm": 14
+  },
+  "texts": {
+    "cs": {
+      "footer": "Děkuji, že platíte včas.\nPři platbě prosím uveďte variabilní symbol."
+    },
+    "en": {
+      "footer": "Thank you for paying on time.\nPlease quote the variable symbol."
+    }
+  }
+}

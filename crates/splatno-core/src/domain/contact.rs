@@ -18,6 +18,11 @@ pub struct Contact {
     pub id: i64,
     #[serde(flatten)]
     pub data: ContactData,
+    /// The invoice design this customer's invoices use; `None` is the
+    /// built-in look. Set with `service::designs::set_contact_design`, not
+    /// with the contact form, so saving a contact never resets it.
+    #[serde(default)]
+    pub design_id: Option<i64>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

@@ -1,0 +1,30 @@
+{
+  "format": "splatno-invoice-design",
+  "version": 1,
+  "name": "Modrý pruh",
+  "layout": "band",
+  "font": "sans",
+  "colors": {
+    "accent": "#1D4ED8",
+    "on_accent": "#FFFFFF",
+    "text": "#111827",
+    "muted": "#4B5563",
+    "rule": "#D1D5DB",
+    "panel": "#EFF4FF"
+  },
+  "corner_radius_mm": 2,
+  "logo": {
+    "data": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTIwIDE0aDE4bDEwIDEwdjI2SDIweiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMjcgMzJoMTRNMjcgNDBoMTAiIHN0cm9rZT0iI0ZGRkZGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4=",
+    "height_mm": 12
+  },
+  "texts": {
+    "cs": {
+      "tagline": "Vývoj software a konzultace",
+      "footer": "Děkuji za spolupráci."
+    },
+    "en": {
+      "tagline": "Software development and consulting",
+      "footer": "Thank you for your business."
+    }
+  }
+}
