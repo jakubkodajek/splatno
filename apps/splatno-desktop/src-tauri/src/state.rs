@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use splatno_core::backup::{self, DueBackup};
 use splatno_core::domain::actor::Actor;
+use splatno_core::service::overview::{self, PaymentAlerts};
 use splatno_core::service::recurring;
 use splatno_core::{Database, paths};
 
@@ -97,6 +98,18 @@ impl AppState {
         });
         if let Err(error) = result {
             eprintln!("splatno: scheduled work skipped: {error:?}");
+        }
+    }
+
+    /// Overdue and soon-due invoices, or `None` (logged) if the database
+    /// cannot be read.
+    pub fn payment_alerts(&self, today: chrono::NaiveDate) -> Option<PaymentAlerts> {
+        match self.with_db(|db| Ok(overview::payment_alerts(db, today)?)) {
+            Ok(alerts) => Some(alerts),
+            Err(error) => {
+                eprintln!("splatno: payment alerts skipped: {error:?}");
+                None
+            }
         }
     }
 }

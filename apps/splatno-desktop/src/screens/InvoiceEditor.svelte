@@ -44,6 +44,7 @@
   let allTags = $state<Tag[]>([]);
   let tagError = $state<CommandError | null>(null);
   let savingTags = $state(false);
+  let reminder = $state<EmailText | null>(null);
 
   const m = $derived(i18n.m.editor);
   const invoice = $derived(detail?.invoice ?? null);
@@ -144,6 +145,7 @@
         email = null;
         previewError = e as CommandError;
       }
+      reminder = detail.overdue ? await api.reminderText(id).catch(() => null) : null;
     }
   }
 
@@ -550,6 +552,25 @@
         <img src={page} alt="{m.preview} {i + 1}" />
       {/each}
     {:else if email}
+      {#if reminder}
+        <section>
+          <h2>{m.reminderText}</h2>
+          <label class="field">
+            {m.emailSubject}
+            <input readonly value={reminder.subject} onfocus={(e) => e.currentTarget.select()} />
+          </label>
+          <label class="field">
+            {m.emailBody}
+            <textarea
+              readonly
+              rows="12"
+              value={reminder.body}
+              onfocus={(e) => e.currentTarget.select()}
+            ></textarea>
+          </label>
+          <p class="hint">{m.reminderHint}</p>
+        </section>
+      {/if}
       <section>
         <h2>{m.emailText}</h2>
         <label class="field">

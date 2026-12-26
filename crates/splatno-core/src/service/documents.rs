@@ -122,6 +122,18 @@ pub fn email_text(db: &mut Database, invoice_id: Uuid) -> Result<EmailText> {
     email::email_text(&invoice).ok_or(Error::Conflict("invoice_not_issued"))
 }
 
+/// Ready-to-copy payment reminder for an issued invoice that is still open
+/// (issued or partially paid) and past its due date on `today`.
+pub fn reminder_text(db: &mut Database, invoice_id: Uuid, today: NaiveDate) -> Result<EmailText> {
+    let invoice = db.read(|tx| {
+        db::invoices::get(tx, invoice_id)?.ok_or_else(|| Error::not_found("invoice", invoice_id))
+    })?;
+    if !invoice.is_overdue(today) {
+        return Err(Error::Conflict("invoice_not_overdue"));
+    }
+    email::reminder_text(&invoice).ok_or(Error::Conflict("invoice_not_overdue"))
+}
+
 /// Suggested file name for an exported PDF, e.g. `faktura-20260001.pdf`.
 /// Only ASCII letters, digits and `-` survive, so it is safe on every OS.
 pub fn pdf_file_name(number: &str, language: Language) -> String {

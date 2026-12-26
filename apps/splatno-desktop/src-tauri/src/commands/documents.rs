@@ -81,6 +81,12 @@ pub fn email_text(state: State<'_, AppState>, id: Uuid) -> CommandResult<EmailTe
     state.with_db(|db| Ok(documents::email_text(db, id)?))
 }
 
+/// Payment reminder text for an overdue invoice.
+#[tauri::command(async, rename_all = "snake_case")]
+pub fn reminder_text(state: State<'_, AppState>, id: Uuid) -> CommandResult<EmailText> {
+    state.with_db(|db| Ok(documents::reminder_text(db, id, super::today())?))
+}
+
 /// Replaces `path` with `bytes`, readable by the current user only on Unix.
 /// An earlier copy (or anything else at that name, including a symlink) is
 /// removed first, and the new file is created with `create_new`, so the

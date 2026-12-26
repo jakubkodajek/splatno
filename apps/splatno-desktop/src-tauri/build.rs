@@ -21,6 +21,8 @@ const COMMANDS: &[&str] = &[
     "render_preview",
     "open_invoice_pdf",
     "email_text",
+    "reminder_text",
+    "payment_alerts",
     "list_contacts",
     "get_contact",
     "create_contact",

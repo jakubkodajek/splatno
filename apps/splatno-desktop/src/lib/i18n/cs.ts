@@ -82,6 +82,9 @@ export const cs = {
     vatImmediate: "Limit pro registraci ihned",
     vatPayerNote: "Jste plátce DPH; limity slouží jen pro informaci.",
     statsNote: (year: number) => `Vyfakturováno a přijato za rok ${year}, pod tím aktuální měsíc. Neuhrazeno a po splatnosti ke dnešku.`,
+    dueSoonTitle: "Splatné dnes a zítra",
+    dueToday: "dnes",
+    dueTomorrow: "zítra",
     flatTaxTitle: "Příjmy pro paušální daň",
     flatTaxNote: (rate: string) =>
       `Přijaté platby v kalendářním roce. Limity pásem platí pro výdajový paušál ${rate} % (nastavíte v Nastavení) a rozhodují o pásmu na příští rok.`,
@@ -210,6 +213,8 @@ export const cs = {
     emailSubject: "Předmět",
     emailBody: "Text",
     emailHint: "Zkopírujte do pošty a přiložte PDF (Otevřít PDF → Uložit).",
+    reminderText: "Text upomínky",
+    reminderHint: "Faktura je po splatnosti. Text zkopírujte do pošty, případně přiložte PDF.",
     issueBlocked: "Fakturu nelze vystavit:",
     unsaved: "Neuložené změny",
     createdBy: "Vytvořil",
@@ -331,6 +336,7 @@ export const cs = {
     document_corrupted:
       "Uložené PDF neodpovídá svému otisku (SHA-256). Soubor byl změněn; obnovte databázi ze zálohy.",
     invoice_not_issued: "Faktura ještě není vystavená.",
+    invoice_not_overdue: "Faktura není po splatnosti, upomínka není potřeba.",
     open_failed: "PDF se nepodařilo otevřít v prohlížeči PDF.",
     file_exists: "Soubor už existuje.",
     internal: "Neočekávaná chyba aplikace.",

@@ -180,6 +180,35 @@ pub fn overdue_invoices(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Open (issued or partially paid) invoices due on a day in `from..=to`,
+/// earliest due date first.
+pub fn open_invoices_due_between(
+    conn: &Connection,
+    from: NaiveDate,
+    to: NaiveDate,
+    limit: u32,
+) -> Result<Vec<OverdueInvoice>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, number, json_extract(customer_snapshot, '$.name') AS customer_name,
+                due_date, total_minor, currency
+         FROM invoices WHERE status IN {OPEN} AND due_date BETWEEN ?1 AND ?2
+         ORDER BY due_date, number LIMIT ?3"
+    ))?;
+    let rows = stmt.query_map(params![from, to, limit], |row| {
+        Ok(OverdueInvoice {
+            id: sql::uuid(row, "id")?,
+            number: row.get("number")?,
+            customer_name: row
+                .get::<_, Option<String>>("customer_name")?
+                .unwrap_or_default(),
+            due_date: row.get("due_date")?,
+            total: Amount::from_minor(row.get("total_minor")?),
+            currency: sql::parse(row, "currency")?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Invoiced total per customer (by the name printed on the invoice).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ClientIncome {
