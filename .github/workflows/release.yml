@@ -187,6 +187,9 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
+          # setup-node v6 caches npm on its own when package.json names npm
+          # as its package manager; never here.
+          package-manager-cache: false
 
       # Exactly what package-lock.json names, each file checked against its
       # integrity hash; no install scripts (also set in .npmrc).
