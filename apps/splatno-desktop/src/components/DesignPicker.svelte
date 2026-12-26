@@ -11,7 +11,14 @@
     contactId,
     designId,
     language,
-  }: { contactId: number; designId: number | null; language: Language } = $props();
+    onsaved,
+  }: {
+    contactId: number;
+    designId: number | null;
+    language: Language;
+    /** Tells the contact screen which design is now stored. */
+    onsaved: (designId: number | null) => void;
+  } = $props();
 
   let designs = $state<DesignSummary[]>([]);
   let chosen = $state<number | null>(null);
@@ -44,16 +51,20 @@
   });
 
   async function change(event: Event): Promise<void> {
-    const value = (event.currentTarget as HTMLSelectElement).value;
+    const select = event.currentTarget as HTMLSelectElement;
+    const value = select.value;
     const id = value === "" ? null : Number(value);
     try {
       await api.setContactDesign(contactId, id);
       chosen = id;
       saved = true;
       error = null;
+      onsaved(id);
     } catch (e) {
       error = e as CommandError;
       saved = false;
+      // Show what is still stored.
+      select.value = chosen === null ? "" : String(chosen);
     }
   }
 

@@ -390,6 +390,10 @@ pub fn parse(bytes: &[u8]) -> Result<Design, Vec<Issue>> {
     ] {
         if let Some(code) = text::check(value, max, multiline) {
             issues.push(Issue::new(code, field));
+        } else if value.contains(['\r', '\u{2028}', '\u{2029}']) {
+            // Line breaks are plain "\n" only, so the line cap below counts
+            // every break the layout makes.
+            issues.push(Issue::new(IssueCode::InvalidFormat, field));
         } else if value.lines().count() > MAX_FOOTER_LINES {
             issues.push(Issue::new(IssueCode::OutOfRange, field));
         } else if looks_like_payment_details(value) {
@@ -720,16 +724,20 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
 /// - `data:` URLs anywhere, and `href`s that do not point inside the file.
 ///
 /// XML element names cannot be written with character references, so a
-/// case-insensitive search for them is enough once a DOCTYPE is refused.
+/// case-insensitive search for them (also after a namespace prefix) is
+/// enough once a DOCTYPE is refused.
 fn check_svg(bytes: &[u8]) -> Result<(), IssueCode> {
     let text = std::str::from_utf8(bytes).map_err(|_| IssueCode::InvalidFormat)?;
     let lower = text.to_ascii_lowercase();
     if !lower.contains("<svg") {
         return Err(IssueCode::InvalidFormat);
     }
-    const FORBIDDEN: [&str; 7] = [
+    const FORBIDDEN: [&str; 9] = [
         "<image",
         "<feimage",
+        // The same elements with a namespace prefix, e.g. <s:image>.
+        ":image",
+        ":feimage",
         "<!doctype",
         "<!entity",
         "<foreignobject",
@@ -758,12 +766,16 @@ fn check_svg(bytes: &[u8]) -> Result<(), IssueCode> {
 /// payment details is a classic invoice fraud, so design texts may not hold
 /// payment data. Payment details only ever come from the profile.
 fn looks_like_payment_details(text: &str) -> bool {
-    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    let upper = compact.to_ascii_uppercase();
-    if upper.contains("IBAN") || upper.contains("SWIFT") || upper.contains("BIC:") {
+    let upper = text.to_uppercase();
+    // Whole words only, so "Platby i bankovním" or "Swiftu" pass.
+    let words: Vec<&str> = upper
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| matches!(*w, "IBAN" | "SWIFT" | "BIC")) {
         return true;
     }
-    let chars: Vec<char> = upper.chars().collect();
+    let chars: Vec<char> = upper.chars().filter(|c| !c.is_whitespace()).collect();
     // Czech account: at least five digits (with an optional dash for the
     // prefix), "/", four digits. Five, not two, so that "12/2026" or
     // "2026/0001" in a footer is not mistaken for an account; a heuristic.
@@ -784,13 +796,24 @@ fn looks_like_payment_details(text: &str) -> bool {
             }
         }
     }
-    // IBAN: two letters, two digits, then at least 10 more digits or letters.
-    chars.windows(14).any(|w| {
-        w[0].is_ascii_uppercase()
-            && w[1].is_ascii_uppercase()
-            && w[2].is_ascii_digit()
-            && w[3].is_ascii_digit()
-            && w[4..].iter().all(|c| c.is_ascii_digit())
+    // IBAN (ISO 13616): two letters, two check digits, then 11 to 30 letters
+    // or digits, at least six of them digits. Spaces are ignored.
+    (0..chars.len()).any(|start| {
+        let w = &chars[start..];
+        if w.len() < 15
+            || !(w[0].is_ascii_uppercase()
+                && w[1].is_ascii_uppercase()
+                && w[2].is_ascii_digit()
+                && w[3].is_ascii_digit())
+        {
+            return false;
+        }
+        let bban: Vec<char> = w[4..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .copied()
+            .collect();
+        bban.len() >= 11 && bban.iter().filter(|c| c.is_ascii_digit()).count() >= 6
     })
 }
 
@@ -921,6 +944,7 @@ mod tests {
             "<!DOCTYPE svg [<!ENTITY a 'b'>]><svg/>",
             "<svg><use href='file:///etc/passwd'/></svg>",
             "<svg><rect fill='url(data:x)'/></svg>",
+            "<svg xmlns:s='http://www.w3.org/2000/svg'><s:image href='#x'/></svg>",
         ] {
             assert_eq!(
                 check_svg(svg.as_bytes()),
@@ -939,6 +963,8 @@ mod tests {
             "Platbu pošlete na 2000145399 / 0800",
             "IBAN CZ65 0800 0000 1920 0014 5399",
             "Pay to CZ6508000000192000145399",
+            "Pay to GB29 NWBK 6016 1331 9268 19",
+            "SWIFT: GIBACZPX",
         ] {
             assert!(looks_like_payment_details(text), "{text}");
         }

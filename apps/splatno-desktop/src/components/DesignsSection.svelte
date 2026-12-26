@@ -93,6 +93,7 @@
     busy = true;
     try {
       await api.deleteDesign(id);
+      delete thumbs[keyOf(id)];
       notice = null;
       error = null;
       if (openFile?.key === keyOf(id)) openFile = null;

@@ -226,7 +226,14 @@
         <button class="primary" disabled={busy} onclick={save}>{i18n.m.common.save}</button>
       </div>
       {#if selectedId !== null}
-        <DesignPicker contactId={selectedId} designId={selectedDesign} language={form.language} />
+        {#key selectedId}
+          <DesignPicker
+            contactId={selectedId}
+            designId={selectedDesign}
+            language={form.language}
+            onsaved={(id) => (selectedDesign = id)}
+          />
+        {/key}
       {:else}
         <p class="hint">{m.designAfterSave}</p>
       {/if}

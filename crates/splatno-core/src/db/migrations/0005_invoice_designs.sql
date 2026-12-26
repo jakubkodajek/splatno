@@ -5,7 +5,9 @@
 -- the design they were printed with, so a design they use is never deleted.
 
 CREATE TABLE invoice_designs (
-    id          INTEGER PRIMARY KEY,
+    -- AUTOINCREMENT: a deleted design's id is never reused, so audit
+    -- entries and cached previews always mean one design.
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL,
     -- DesignSpec as JSON (layout, font, colours, texts), without the logo.
     spec        TEXT    NOT NULL,
@@ -43,11 +45,12 @@ BEGIN
     SELECT RAISE(ABORT, 'design_immutable: import a new design instead');
 END;
 
--- INSERT OR REPLACE would delete and re-insert a row without firing the
--- delete trigger (recursive_triggers is off), so an existing id is refused.
+-- INSERT OR REPLACE would delete a conflicting row (same id or same
+-- sha256) without firing the delete trigger (recursive_triggers is off),
+-- so an insert that conflicts with either is refused.
 CREATE TRIGGER invoice_designs_no_replace
 BEFORE INSERT ON invoice_designs
-WHEN EXISTS (SELECT 1 FROM invoice_designs WHERE id = NEW.id)
+WHEN EXISTS (SELECT 1 FROM invoice_designs WHERE id = NEW.id OR sha256 = NEW.sha256)
 BEGIN
     SELECT RAISE(ABORT, 'design_immutable: import a new design instead');
 END;

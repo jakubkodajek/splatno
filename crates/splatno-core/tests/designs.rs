@@ -330,3 +330,73 @@ fn very_wide_logo_is_scaled_to_the_maximum_width() {
     let text = pdf_text(&pdf);
     assert!(text.contains("Faktura Číslo 20260001"), "{text}");
 }
+
+#[test]
+fn deleted_design_ids_are_never_reused() {
+    let (mut db, _) = ready_db();
+    let first = import(&mut db, &design_json(Layout::Band, ""));
+    designs::delete_design(&mut db, Actor::Gui, first).expect("delete");
+    let second = import(&mut db, &design_json(Layout::Minimal, ""));
+    assert!(second > first, "{second} reuses {first}");
+}
+
+#[test]
+fn deleting_a_design_audits_the_contacts_it_reset() {
+    let (mut db, customer) = ready_db();
+    let id = import(&mut db, &design_json(Layout::Band, ""));
+    designs::set_contact_design(&mut db, Actor::Gui, customer.id, Some(id)).expect("assign");
+    designs::delete_design(&mut db, Actor::Gui, id).expect("delete");
+
+    let details: String = db
+        .conn()
+        .query_row(
+            "SELECT diff FROM audit_log WHERE entity = 'invoice_design' AND action = 'delete'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("audit");
+    let details: serde_json::Value = serde_json::from_str(&details).expect("json");
+    assert_eq!(details["reset_contacts"], serde_json::json!([customer.id]));
+}
+
+#[test]
+fn database_refuses_replacing_a_design_by_its_hash() {
+    let (mut db, _) = ready_db();
+    let id = import(&mut db, &design_json(Layout::Band, ""));
+    let err = db
+        .conn()
+        .execute(
+            "INSERT OR REPLACE INTO invoice_designs (name, spec, sha256, created_at)
+             SELECT 'x', spec, sha256, created_at FROM invoice_designs WHERE id = ?1",
+            [id],
+        )
+        .expect_err("replace");
+    assert!(err.to_string().contains("design_immutable"), "{err}");
+}
+
+#[test]
+fn export_contains_every_design_and_which_invoice_used_it() {
+    let (mut db, customer) = ready_db();
+    let id = import(&mut db, &design_json(Layout::Band, ""));
+    designs::set_contact_design(&mut db, Actor::Gui, customer.id, Some(id)).expect("assign");
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let invoice = issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
+
+    let parent = tempfile::tempdir().expect("tempdir");
+    let now = chrono::Utc::now();
+    let report =
+        splatno_core::export::export_all(&mut db, Actor::Cli, parent.path(), now).expect("export");
+    let file =
+        std::fs::read(report.path.join("designs").join(format!("{id}.json"))).expect("design file");
+    let design = splatno_core::domain::design::parse(&file).expect("importable");
+    assert_eq!(design.spec.layout, Layout::Band);
+
+    let json: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(report.path.join("splatno-export.json")).expect("json"),
+    )
+    .expect("parse");
+    assert_eq!(
+        json["invoice_designs"],
+        serde_json::json!([{ "invoice_id": invoice.id.to_string(), "design_id": id }])
+    );
+}

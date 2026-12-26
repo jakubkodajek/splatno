@@ -101,6 +101,13 @@ pub fn issued_use_count(conn: &Connection, id: i64) -> Result<u32> {
     )?)
 }
 
+/// Contacts that use the design.
+pub fn contacts_using(conn: &Connection, id: i64) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM contacts WHERE design_id = ?1 ORDER BY id")?;
+    let rows = stmt.query_map(params![id], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Removes a design; contacts that used it fall back to the built-in look.
 /// Returns `false` if there was no such design. The trigger
 /// `invoice_designs_no_delete_used` refuses a design an issued invoice uses.
@@ -164,4 +171,16 @@ pub fn for_contact(conn: &Connection, contact_id: Option<i64>) -> Result<(Option
         Some(id) => Ok((Some(id), get(conn, id)?.unwrap_or_default())),
         None => Ok((None, Design::default())),
     }
+}
+
+/// (invoice, design) for every non-draft invoice printed with a design.
+pub fn invoice_links(conn: &Connection) -> Result<Vec<(Uuid, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, design_id FROM invoices
+         WHERE design_id IS NOT NULL AND status <> 'draft' ORDER BY issued_at, id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((sql::parse(row, "id")?, row.get("design_id")?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

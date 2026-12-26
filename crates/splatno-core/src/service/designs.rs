@@ -78,6 +78,7 @@ pub fn delete_design(db: &mut Database, actor: Actor, id: i64) -> Result<()> {
         if db::designs::issued_use_count(tx, id)? > 0 {
             return Err(Error::Conflict("design_in_use"));
         }
+        let contacts = db::designs::contacts_using(tx, id)?;
         if !db::designs::delete(tx, id)? {
             return Err(Error::not_found("invoice design", id));
         }
@@ -87,7 +88,7 @@ pub fn delete_design(db: &mut Database, actor: Actor, id: i64) -> Result<()> {
             "invoice_design",
             &id.to_string(),
             "delete",
-            &json!({}),
+            &json!({ "reset_contacts": contacts }),
         )
     })
 }
@@ -153,14 +154,24 @@ fn render_check(design: &Design) -> Result<()> {
         invoice.number = Some("2026000001".into());
         invoice.variable_symbol = Some("2026000001".into());
         if let Err(error) = pdf::render(&invoice, design, RenderKind::Issued) {
-            if design.logo.is_some() {
-                eprintln!("splatno: design logo cannot be rendered: {error}");
-                return Err(Error::Validation(vec![crate::error::Issue::new(
-                    crate::error::IssueCode::InvalidFormat,
-                    "design.logo.data",
-                )]));
-            }
-            return Err(error);
+            eprintln!("splatno: design cannot be rendered: {error}");
+            // Blame the logo only if the design renders without it; otherwise
+            // the texts (a glyph no embedded font has, for example).
+            let without_logo = Design {
+                logo: None,
+                ..design.clone()
+            };
+            let field = if design.logo.is_some()
+                && pdf::render(&invoice, &without_logo, RenderKind::Issued).is_ok()
+            {
+                "design.logo.data"
+            } else {
+                "design.texts"
+            };
+            return Err(Error::Validation(vec![crate::error::Issue::new(
+                crate::error::IssueCode::InvalidFormat,
+                field,
+            )]));
         }
     }
     Ok(())
