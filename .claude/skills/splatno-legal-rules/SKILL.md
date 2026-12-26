@@ -130,6 +130,7 @@ invoice.
    golden text in the same PR.
 4. A rule never relaxes for already issued invoices: they keep what they
    were issued with.
-5. The owner's own situation decides priorities, not which rules are enforced.
+5. The owner's own situation decides priorities, not which rules are
+   enforced.
 
 Then run the `splatno-verify` skill.

@@ -7,10 +7,11 @@ into every session, so keep it short and move procedures into skills.
 
 ## Project
 
-Splatno is local-first invoicing for one Czech sole trader (OSVČ): the
+Splatno is local-first invoicing for one Czech sole trader (OSVČ), the
 repository owner (Jakub). A Rust core, a `splatno` CLI and a Tauri 2
-desktop app share one SQLite file. Built for his own use and never
-distributed; at most the source is published as open source (MIT).
+desktop app share one SQLite file. Built for the owner's own use; the
+source is public under the MIT licence. Keep personal and client details
+out of the repository, its history and PR text.
 
 The top priority is an invoice PDF with a QR Platba code that is legally
 correct and never changes after it is issued.
