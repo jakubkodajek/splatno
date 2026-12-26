@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AiConnect from "../components/AiConnect.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import TagManager from "../components/TagManager.svelte";
   import ThemeSwitch from "../components/ThemeSwitch.svelte";
@@ -286,6 +287,7 @@
     <h2>{i18n.m.tags.title}</h2>
     <TagManager />
   </section>
+  <AiConnect />
 
   <section>
     <h2>{m.appearance}</h2>

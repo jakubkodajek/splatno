@@ -15,7 +15,7 @@ There is one user, no server, no listening port and no cloud sync.
 ## Three front ends, one core, one file
 
 ```text
-apps/splatno-desktop (Tauri 2)   crates/splatno-cli (`splatno`)   [later: `splatno mcp`, stdio]
+apps/splatno-desktop (Tauri 2)   crates/splatno-cli (`splatno`)   crates/splatno-mcp (stdio)
    Actor::Gui                      Actor::Cli                        Actor::Mcp
         \                              |                               /
          \_____________ splatno_core::service (use cases) ____________/
@@ -59,7 +59,7 @@ and totals, store the PDF bytes with their SHA-256 in `invoice_documents`,
 write the audit entry. A failure rolls everything back, so the number
 series stays gap-free.
 
-AI requests (later, over MCP) never issue: `request_issue` creates a
+AI requests (over MCP, `docs/mcp.md`) never issue: `request_issue` creates a
 pending action that pins the draft's revision and a fingerprint of
 everything it prints. Approving in the GUI runs the same issuing
 transaction and refuses a draft that changed since the request
@@ -157,7 +157,14 @@ load skills can read them as plain checklists.
 ## Boundaries
 
 - **Deferred by Jakub (2026-11-02):** bank sync (Fio, statement import,
-  matching) and MCP tools. The spec describes them; do not build them yet.
+  matching). The spec describes it; do not build it yet.
+- **MCP:** the server (`crates/splatno-mcp`) runs as a stdio child process
+  of the AI app, no port: the desktop app started as `<exe> mcp` (what
+  **Nastavení → Připojit AI** writes into Claude Desktop, Codex and
+  Antigravity settings, `splatno_mcp::assistants`) or `splatno mcp`. Its
+  tools (`tools.rs`) call `service` with `Actor::Mcp`; GUI-only actions are
+  neither listed nor allowed by core. ADR-0002 explains why the protocol is
+  written by hand.
 - **Network:** the only network call is the ARES lookup (F2,
   `ares::fetch`), which the desktop app runs off the UI thread and outside
   any transaction. No telemetry, no listening ports.

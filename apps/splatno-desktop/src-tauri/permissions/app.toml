@@ -36,4 +36,6 @@ permissions = [
   "allow-update-tag",
   "allow-delete-tag",
   "allow-set-invoice-tags",
+  "allow-ai-setup",
+  "allow-connect-ai-assistant",
 ]

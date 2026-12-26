@@ -1,7 +1,8 @@
 # Splatno
 
-Local-first invoicing for one Czech sole trader (OSVČ): Rust core, a CLI (an MCP
-server is planned), and a Tauri 2 desktop app, all sharing one SQLite file.
+Local-first invoicing for one Czech sole trader (OSVČ): Rust core, a CLI, a
+Tauri 2 desktop app and a local MCP server for AI apps (see `docs/mcp.md`),
+all sharing one SQLite file.
 Builds and runs on Linux, Windows and macOS.
 
 ## Layout
@@ -47,6 +48,17 @@ cargo run -p splatno-cli -- --db ./x.db info
 cargo run -p splatno-cli -- export-pdf 20260001          # issued PDF to a file
 cargo run -p splatno-cli -- email-text 20260001          # text for the e-mail
 ```
+
+## AI clients (MCP)
+
+Splatno is a local MCP server for Claude Desktop, Claude Code, Codex,
+Antigravity or another MCP client, over stdio (no port, no cloud). The AI can
+read, prepare drafts, list overdue invoices, draft reminders and *request*
+issuing; issuing, approving, marking paid and deleting stay in the desktop
+app. Connect an app in **Nastavení → Připojit AI** (one click for Claude
+Desktop, Codex and Antigravity; a copyable `claude mcp add` command for Claude
+Code), or start `splatno mcp` from the CLI. Details:
+[docs/mcp.md](docs/mcp.md).
 
 ## Invoice PDF
 

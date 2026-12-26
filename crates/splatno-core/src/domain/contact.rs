@@ -100,6 +100,105 @@ impl ContactData {
     }
 }
 
+/// A partial change of a contact: `None` leaves a field as it is. Used by
+/// front ends that edit one field at a time (the MCP server), so the change
+/// is applied inside the write transaction and cannot undo an edit made
+/// meanwhile in another front end.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ContactPatch {
+    pub name: Option<String>,
+    pub ico: Option<String>,
+    pub dic: Option<String>,
+    pub address: Option<AddressPatch>,
+    pub email: Option<String>,
+    pub default_due_days: Option<u32>,
+    pub language: Option<Language>,
+}
+
+/// A partial change of an address; see [`ContactPatch`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AddressPatch {
+    pub street: Option<String>,
+    pub city: Option<String>,
+    pub postal_code: Option<String>,
+    pub country: Option<String>,
+}
+
+impl ContactPatch {
+    /// `data` with the patch applied.
+    ///
+    /// The ARES snapshot is kept only while name, IČO, DIČ and address stay
+    /// as ARES returned them: once any of them is changed by hand, the
+    /// snapshot no longer backs the stored identity and is dropped, so it
+    /// is never mistaken for evidence of data it does not contain.
+    pub fn apply(self, mut data: ContactData) -> ContactData {
+        let before = (
+            data.name.clone(),
+            data.ico.clone(),
+            data.dic.clone(),
+            data.address.clone(),
+        );
+        if let Some(name) = self.name {
+            data.name = name;
+        }
+        if let Some(ico) = self.ico {
+            data.ico = Some(ico);
+        }
+        if let Some(dic) = self.dic {
+            data.dic = Some(dic);
+        }
+        if let Some(address) = self.address {
+            data.address = address.apply(data.address);
+        }
+        if let Some(email) = self.email {
+            data.email = Some(email);
+        }
+        if let Some(days) = self.default_due_days {
+            data.default_due_days = Some(days);
+        }
+        if let Some(language) = self.language {
+            data.language = language;
+        }
+        let data = data.normalized();
+        let identity_changed = before
+            != (
+                data.name.clone(),
+                data.ico.clone(),
+                data.dic.clone(),
+                data.address.clone(),
+            );
+        if identity_changed {
+            ContactData {
+                ares_snapshot: None,
+                ares_fetched_at: None,
+                ..data
+            }
+        } else {
+            data
+        }
+    }
+}
+
+impl AddressPatch {
+    fn apply(self, mut address: Address) -> Address {
+        if let Some(street) = self.street {
+            address.street = street;
+        }
+        if let Some(city) = self.city {
+            address.city = city;
+        }
+        if let Some(postal_code) = self.postal_code {
+            address.postal_code = postal_code;
+        }
+        if let Some(country) = self.country {
+            address.country = country;
+        }
+        address
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

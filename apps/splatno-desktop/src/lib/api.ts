@@ -4,6 +4,9 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiAssistantId,
+  AiConnectChange,
+  AiSetup,
   AppInfo,
   ApprovalItem,
   CommandError,
@@ -93,4 +96,7 @@ export const api = {
   deleteTag: (id: number) => call<void>("delete_tag", { id }),
   setInvoiceTags: (id: Uuid, tagIds: number[]) =>
     call<Tag[]>("set_invoice_tags", { id, tag_ids: tagIds }),
+  aiSetup: () => call<AiSetup>("ai_setup"),
+  connectAiAssistant: (id: AiAssistantId) =>
+    call<AiConnectChange>("connect_ai_assistant", { id }),
 };

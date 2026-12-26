@@ -2,11 +2,12 @@
 //!
 //! Creates and inspects the database, exports issued invoices (PDF, e-mail
 //! text), manages recurring templates, backups and full exports, and runs
-//! scheduled work (`run-due`). The `mcp` subcommand from the spec is added by
-//! its own milestone.
+//! scheduled work (`run-due`). `splatno mcp` is a local MCP server for AI
+//! clients (the `splatno-mcp` crate, `docs/mcp.md`); the desktop app
+//! serves the same with `Splatno mcp`.
 //!
-//! Diagnostics go to stderr; stdout carries only command output (the future
-//! `mcp` subcommand needs stdout for the protocol alone). A command that
+//! Diagnostics go to stderr; stdout carries only command output (the `mcp`
+//! subcommand needs stdout for the protocol alone). A command that
 //! finds a problem exits with a non-zero status, so schedulers and scripts
 //! notice.
 
@@ -81,6 +82,11 @@ enum Command {
     /// invoices) on a monthly schedule.
     #[command(subcommand)]
     Recurring(RecurringCommand),
+    /// Serve the database to an AI client over MCP (stdio). Started by the
+    /// client (Claude Desktop, Claude Code), not by hand; see docs/mcp.md.
+    /// The AI may read, edit drafts and contacts, and request issuing;
+    /// issuing, marking paid and deleting stay in the desktop app.
+    Mcp,
 }
 
 #[derive(Debug, Subcommand)]
@@ -167,6 +173,9 @@ fn main() -> Result<()> {
         Command::Export { to } => backup_cmd::export(&path, &to)?,
         Command::RunDue => run_due(&mut open(&path)?, today)?,
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
+        // The server asks the clock on every call (`crate::today`, not the
+        // date above), so a session left open past midnight stays right.
+        Command::Mcp => splatno_mcp::serve(&path, crate::today)?,
     }
     Ok(())
 }
@@ -346,8 +355,8 @@ fn print_email(email: &EmailText) {
 }
 
 /// The only place this tool writes to stdout. Keeping it in one function
-/// leaves clippy's `print_stdout` guard on everywhere else, which the future
-/// `mcp` subcommand relies on (stdout carries only the protocol there).
+/// leaves clippy's `print_stdout` guard on everywhere else, which the `mcp`
+/// subcommand relies on (stdout carries only the protocol there).
 #[allow(clippy::print_stdout)]
 fn out(line: std::fmt::Arguments<'_>) {
     println!("{line}");

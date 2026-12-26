@@ -23,12 +23,18 @@ pub struct AppState {
     db: Mutex<Result<Database, String>>,
 }
 
+/// `$SPLATNO_DB` or the platform's default database path: the window and
+/// `Splatno mcp` open the same file.
+pub fn database_path() -> Option<PathBuf> {
+    std::env::var_os(DB_ENV)
+        .map(PathBuf::from)
+        .or_else(paths::default_database_path)
+}
+
 impl AppState {
-    /// Opens `$SPLATNO_DB` or the platform's default database path.
+    /// Opens [`database_path`].
     pub fn open_default() -> Self {
-        let db_path = std::env::var_os(DB_ENV)
-            .map(PathBuf::from)
-            .or_else(paths::default_database_path);
+        let db_path = database_path();
         let db = match &db_path {
             None => Err("no_data_dir".to_owned()),
             Some(path) => Database::open(path).map_err(|error| {

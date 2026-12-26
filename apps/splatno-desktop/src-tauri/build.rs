@@ -40,6 +40,8 @@ const COMMANDS: &[&str] = &[
     "update_tag",
     "delete_tag",
     "set_invoice_tags",
+    "ai_setup",
+    "connect_ai_assistant",
 ];
 
 fn main() {

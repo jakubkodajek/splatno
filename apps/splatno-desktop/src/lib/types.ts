@@ -385,3 +385,26 @@ export interface CommandError {
   code: string;
   issues: Issue[];
 }
+
+/** An AI app Splatno can add its MCP server to (splatno_mcp::assistants). */
+export type AiAssistantId = "claude_desktop" | "codex" | "antigravity";
+
+/** Whether an AI app starts Splatno's MCP server. */
+export type AiConnectionState = "not_installed" | "not_connected" | "connected" | "outdated";
+
+export interface AiAssistant {
+  id: AiAssistantId;
+  name: string;
+  state: AiConnectionState;
+  /** The settings files connecting writes. */
+  files: string[];
+}
+
+export interface AiSetup {
+  assistants: AiAssistant[];
+  server: { command: string; args: string[] };
+  json_config: string;
+  claude_code_command: string;
+}
+
+export type AiConnectChange = "added" | "updated" | "unchanged";
