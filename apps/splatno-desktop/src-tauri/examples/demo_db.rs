@@ -115,8 +115,11 @@ fn main() -> AnyResult<()> {
             issued_on,
         )?;
         let invoice = service::issuing::issue_invoice(&mut db, gui, draft.id, issued_on)?;
-        let delivered_on = issued_on.checked_add_days(Days::new(3)).ok_or("date")?;
-        service::invoices::mark_delivered(&mut db, gui, invoice.id, delivered_on)?;
+        let delivered_on = issued_on
+            .checked_add_days(Days::new(3))
+            .ok_or("date")?
+            .min(today);
+        service::invoices::mark_delivered(&mut db, gui, invoice.id, delivered_on, today)?;
         if paid {
             let paid_on = issued_on.checked_add_days(Days::new(10)).ok_or("date")?;
             service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on)?;

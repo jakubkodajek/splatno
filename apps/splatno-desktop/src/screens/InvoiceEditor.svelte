@@ -261,6 +261,8 @@
     // The contact's invoice language is the default for its invoices.
     const contact = contacts.find((c) => c.id === contactId);
     if (contact) form.language = contact.language;
+    // So is its rule for counting the due days from delivery.
+    form.due_from_delivery = contact?.due_from_delivery ?? false;
     touch();
   }
 
@@ -626,7 +628,12 @@
           {#if invoice.status !== "cancelled"}
             <label class="field">
               {m.deliveredOn}
-              <input type="date" bind:value={deliveredOn} title={m.deliveredHint} />
+              <input
+                type="date"
+                bind:value={deliveredOn}
+                max={localToday()}
+                title={m.deliveredHint}
+              />
             </label>
             <button disabled={busy || !deliveredOn} onclick={onMarkDelivered}>
               {m.markDelivered}

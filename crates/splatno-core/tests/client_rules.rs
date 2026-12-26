@@ -66,6 +66,31 @@ fn contact_rules_are_stored_and_copied_into_drafts() {
 }
 
 #[test]
+fn picking_a_customer_later_brings_its_delivery_rule() {
+    let (mut db, _) = ready_db();
+    let contact = client_rules_customer(&mut db);
+    let input = DraftInput {
+        lines: vec![line("Analýza dat 12/2026", dec!(100), "350")],
+        ..DraftInput::default()
+    };
+    let draft =
+        service::invoices::create_draft(&mut db, Actor::Gui, input, today()).expect("draft");
+    assert!(!draft.due_from_delivery);
+    let patched = service::invoices::update_draft(
+        &mut db,
+        Actor::Gui,
+        draft.id,
+        DraftPatch {
+            contact_id: Some(contact.id),
+            ..DraftPatch::default()
+        },
+        today(),
+    )
+    .expect("patch");
+    assert!(patched.due_from_delivery);
+}
+
+#[test]
 fn email_note_refuses_bidi_controls() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
@@ -93,9 +118,14 @@ fn delivery_moves_the_payment_due_date_for_such_customers() {
         .expect("issue");
     assert_eq!(issued.due_date, Some(date(2027, 1, 14)));
 
-    let delivered =
-        service::invoices::mark_delivered(&mut db, Actor::Cli, issued.id, date(2027, 1, 5))
-            .expect("delivered");
+    let delivered = service::invoices::mark_delivered(
+        &mut db,
+        Actor::Cli,
+        issued.id,
+        date(2027, 1, 5),
+        date(2027, 1, 5),
+    )
+    .expect("delivered");
     assert_eq!(delivered.delivered_on, Some(date(2027, 1, 5)));
     assert!(delivered.sent_at.is_some(), "delivery also marks it sent");
     assert_eq!(
@@ -123,16 +153,26 @@ fn delivery_moves_the_payment_due_date_for_such_customers() {
 fn delivery_date_checks() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
-    let err = service::invoices::mark_delivered(&mut db, Actor::Gui, draft.id, today())
+    let err = service::invoices::mark_delivered(&mut db, Actor::Gui, draft.id, today(), today())
         .expect_err("draft");
     assert_eq!(err.code(), "invoice_not_issued");
 
     let issued =
         service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
-    let err = service::invoices::mark_delivered(&mut db, Actor::Gui, issued.id, date(2026, 11, 1))
-        .expect_err("before issue");
+    let err = service::invoices::mark_delivered(
+        &mut db,
+        Actor::Gui,
+        issued.id,
+        date(2026, 11, 1),
+        today(),
+    )
+    .expect_err("before issue");
     assert_eq!(err.code(), "validation_failed");
-    let err = service::invoices::mark_delivered(&mut db, Actor::Mcp, issued.id, today())
+    let tomorrow = date(2026, 11, 3);
+    let err = service::invoices::mark_delivered(&mut db, Actor::Gui, issued.id, tomorrow, today())
+        .expect_err("in the future");
+    assert_eq!(err.code(), "validation_failed");
+    let err = service::invoices::mark_delivered(&mut db, Actor::Mcp, issued.id, today(), today())
         .expect_err("mcp");
     assert_eq!(err.code(), "gui_only");
 }
@@ -199,8 +239,14 @@ fn send_deadline_follows_the_invoice_for_last_month() {
     assert_eq!(open[0].state, SendState::NotSent);
     assert!(open[0].late);
 
-    service::invoices::mark_delivered(&mut db, Actor::Gui, issued.id, date(2027, 1, 6))
-        .expect("delivered");
+    service::invoices::mark_delivered(
+        &mut db,
+        Actor::Gui,
+        issued.id,
+        date(2027, 1, 6),
+        date(2027, 1, 6),
+    )
+    .expect("delivered");
     let alerts = service::overview::payment_alerts(&mut db, date(2027, 1, 6)).expect("alerts");
     assert!(alerts.send_deadlines.is_empty());
 }
@@ -213,8 +259,14 @@ fn an_invoice_for_the_month_before_does_not_count() {
     let draft = draft_for(&mut db, &contact);
     let issued = service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, date(2026, 12, 1))
         .expect("issue");
-    service::invoices::mark_delivered(&mut db, Actor::Gui, issued.id, date(2026, 12, 1))
-        .expect("delivered");
+    service::invoices::mark_delivered(
+        &mut db,
+        Actor::Gui,
+        issued.id,
+        date(2026, 12, 1),
+        date(2026, 12, 1),
+    )
+    .expect("delivered");
     let open = service::overview::payment_alerts(&mut db, date(2027, 1, 2))
         .expect("alerts")
         .send_deadlines;

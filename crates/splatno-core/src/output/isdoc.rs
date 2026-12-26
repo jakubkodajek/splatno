@@ -5,8 +5,10 @@
 //! Source: ISDOC 6.0.2 schema `isdoc-invoice-6.0.2.xsd`, published by the
 //! Ministry of the Interior (<https://mv.gov.cz/isdoc/clanek/aktualni-verze.aspx>,
 //! element reference <https://isdoc.cz/6.0.2/doc-en/isdoc-invoice-6_0_2_xsd>).
-//! The output is a pure function of the frozen invoice, so it is not stored:
-//! the same issued invoice always gives the same file.
+//! The file is rendered from the frozen invoice on each export and is not
+//! stored, so the invoice data in it does not change, but the
+//! `IssuingSystem` version, or a later fix to this mapping, can. The PDF is
+//! the document of record; the ISDOC is a convenience copy for import.
 //!
 //! Mapping choices:
 //!

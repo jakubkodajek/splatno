@@ -16,6 +16,10 @@ use serde::Serialize;
 /// it bills, or the first days of the next one, so an invoice issued from a
 /// week before the month ends counts; one issued earlier in the month is
 /// taken as billing the month before. [no source — convention chosen here]
+///
+/// Known limit: an invoice for one month issued late, in the last days of
+/// the next month, also falls in the next month's window and can hide that
+/// month's reminder. Splatno does not record which month an invoice bills.
 pub const EARLY_ISSUE_DAYS: u64 = 6;
 
 /// The billed month and the dates around it, for `today`.

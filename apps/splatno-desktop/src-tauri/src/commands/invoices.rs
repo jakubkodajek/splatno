@@ -161,6 +161,7 @@ pub fn mark_delivered(
             Actor::Gui,
             id,
             delivered_on,
+            today(),
         )?)
     })
 }

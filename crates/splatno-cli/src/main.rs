@@ -195,9 +195,14 @@ fn main() -> Result<()> {
         Command::MarkDelivered { number, on } => {
             let mut db = open(&path)?;
             let invoice = service::invoices::find(&db, &number)?;
-            let invoice =
-                service::invoices::mark_delivered(&mut db, ACTOR, invoice.id, on.unwrap_or(today))
-                    .with_context(|| format!("cannot mark invoice {number} delivered"))?;
+            let invoice = service::invoices::mark_delivered(
+                &mut db,
+                ACTOR,
+                invoice.id,
+                on.unwrap_or(today),
+                today,
+            )
+            .with_context(|| format!("cannot mark invoice {number} delivered"))?;
             if let Some(due) = invoice.payment_due() {
                 out(format_args!("{number}: delivered, payment due {due}"));
             }

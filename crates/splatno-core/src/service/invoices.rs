@@ -121,7 +121,12 @@ pub fn update_draft(
         let mode = db::profile::vat_mode_on(tx, issue_date)?;
         check(validation::check_patch(&patch, mode))?;
         if let Some(contact_id) = patch.contact_id {
-            load_contact(tx, Some(contact_id))?;
+            let contact = load_contact(tx, Some(contact_id))?;
+            // A newly picked customer brings its own rule unless the patch
+            // sets one, as `create_draft` does for a draft made with one.
+            if patch.due_from_delivery.is_none() && invoice.contact_id != Some(contact_id) {
+                invoice.due_from_delivery = contact.is_some_and(|c| c.data.due_from_delivery);
+            }
             invoice.contact_id = Some(contact_id);
         }
 
@@ -262,8 +267,17 @@ pub fn mark_delivered(
     actor: Actor,
     id: Uuid,
     delivered_on: NaiveDate,
+    today: NaiveDate,
 ) -> Result<Invoice> {
     require_not_mcp(actor, "mark_delivered")?;
+    // A delivery cannot be in the future: a typo such as 2072 would push
+    // the payment due date out of every overdue list.
+    if delivered_on > today {
+        return Err(Error::Validation(vec![Issue::new(
+            IssueCode::DateOrder,
+            "delivered_on",
+        )]));
+    }
     db.write(|tx| {
         let invoice = db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
         if invoice.is_draft() {
