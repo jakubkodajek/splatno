@@ -25,6 +25,16 @@ ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained; transitive via typst, parses only our embedded fonts, no known vulnerability" },
     { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml unmaintained; transitive via typst yaml(), which the template does not use, no known vulnerability" },
     { id = "RUSTSEC-2024-0320", reason = "yaml-rust unmaintained; transitive via typst, template parses no YAML, no known vulnerability" },
+    # chrono: unmaintained notice (no vulnerability, no fixed version), a
+    # direct dependency of splatno-core, splatno-cli and the desktop app and
+    # through rusqlite's "chrono" feature. We use only calendar dates
+    # (NaiveDate for issue/due dates, DUZP) and UTC/local "now" timestamps,
+    # with default features off (no time-zone database). Parsing is limited
+    # to ISO dates from serde (GUI, CLI, MCP JSON), dates stored in our own
+    # SQLite file and backup file names. Replacing it with
+    # jiff or time touches the domain date types, every DB read and the
+    # rusqlite feature, so it is its own task. Remove when chrono is migrated.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no known vulnerability; only NaiveDate and now(); migration to jiff/time is a separate task" },
     # Unmaintained notices (not vulnerabilities) that the Tauri 2 stack pulls
     # in on Linux; no alternative without leaving Tauri. Re-check when tauri,
     # wry or gtk-rs update.
