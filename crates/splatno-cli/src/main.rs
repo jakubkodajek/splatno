@@ -1,7 +1,7 @@
 //! `splatno` command-line tool.
 //!
 //! Creates and inspects the database, exports issued invoices (PDF, e-mail
-//! text), manages recurring templates, backups and full exports, and runs
+//! text), manages recurring templates, invoice designs, backups and full exports, and runs
 //! scheduled work (`run-due`). The `mcp` subcommand from the spec is added by
 //! its own milestone.
 //!
@@ -81,6 +81,33 @@ enum Command {
     /// invoices) on a monthly schedule.
     #[command(subcommand)]
     Recurring(RecurringCommand),
+    /// Manage invoice designs (the look of a customer's invoices); the file
+    /// format is described in docs/invoice-designs.md.
+    #[command(subcommand)]
+    Design(DesignCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum DesignCommand {
+    /// List imported designs.
+    List,
+    /// Import a design file (JSON).
+    Import {
+        /// Path to the design file.
+        file: PathBuf,
+    },
+    /// Print a design as a file to edit and import again; without an id,
+    /// the built-in look.
+    File { id: Option<i64> },
+    /// Use a design for a contact's invoices; "none" for the built-in look.
+    Assign {
+        /// Contact id.
+        contact: i64,
+        /// Design id or "none".
+        design: String,
+    },
+    /// Delete a design no issued invoice was printed with.
+    Delete { id: i64 },
 }
 
 #[derive(Debug, Subcommand)]
@@ -167,6 +194,7 @@ fn main() -> Result<()> {
         Command::Export { to } => backup_cmd::export(&path, &to)?,
         Command::RunDue => run_due(&mut open(&path)?, today)?,
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
+        Command::Design(command) => run_design(&mut open(&path)?, command)?,
     }
     Ok(())
 }
@@ -274,6 +302,53 @@ fn print_recurring_report(report: &recurring::RunReport) -> bool {
         out(format_args!("recurring: nothing due"));
     }
     failed
+}
+
+fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
+    use service::designs;
+    match command {
+        DesignCommand::List => {
+            let list = designs::list_designs(db)?;
+            if list.is_empty() {
+                out(format_args!("no designs (contacts use the built-in look)"));
+            }
+            for d in &list {
+                out(format_args!(
+                    "{}\t{}\t{}/{}\tcontacts: {}\tissued invoices: {}",
+                    d.id, d.name, d.layout, d.font, d.contacts, d.issued_invoices
+                ));
+            }
+        }
+        DesignCommand::Import { file } => {
+            let bytes =
+                std::fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
+            let imported = designs::import_design(db, ACTOR, &bytes)
+                .with_context(|| format!("{} is not a valid design", file.display()))?;
+            if imported.created {
+                eprintln!("imported design {}", imported.id);
+            } else {
+                eprintln!("design {} is identical; nothing imported", imported.id);
+            }
+            out(format_args!("{}", imported.id));
+        }
+        DesignCommand::File { id } => out(format_args!("{}", designs::design_file(db, id)?)),
+        DesignCommand::Assign { contact, design } => {
+            let design = match design.as_str() {
+                "none" => None,
+                id => Some(
+                    id.parse()
+                        .with_context(|| format!("{id:?} is not a design id"))?,
+                ),
+            };
+            designs::set_contact_design(db, ACTOR, contact, design)?;
+            eprintln!("contact {contact} now uses design {design:?}");
+        }
+        DesignCommand::Delete { id } => {
+            designs::delete_design(db, ACTOR, id)?;
+            eprintln!("deleted design {id}");
+        }
+    }
+    Ok(())
 }
 
 fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate) -> Result<()> {

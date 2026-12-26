@@ -66,7 +66,7 @@ pub fn list_designs(db: &mut Database) -> Result<Vec<DesignSummary>> {
 /// to edit and import again.
 pub fn design_file(db: &mut Database, id: Option<i64>) -> Result<String> {
     let design = load(db, id)?;
-    Ok(serde_json::to_string_pretty(&design::to_file(&design))?)
+    Ok(design::to_file(&design))
 }
 
 /// Deletes a design. Contacts that used it get the built-in look. Refused

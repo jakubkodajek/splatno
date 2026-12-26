@@ -8,6 +8,7 @@ pub mod app;
 pub mod approvals;
 pub mod contacts;
 pub mod dashboard;
+pub mod designs;
 pub mod documents;
 pub mod invoices;
 pub mod settings;

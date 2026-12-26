@@ -46,6 +46,8 @@ export interface ContactData {
 
 export interface Contact extends ContactData {
   id: number;
+  /** Invoice design for this customer; null is the built-in look. */
+  design_id: number | null;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -338,4 +340,26 @@ export interface Issue {
 export interface CommandError {
   code: string;
   issues: Issue[];
+}
+
+export type DesignLayout = "classic" | "band" | "stripe" | "minimal";
+export type DesignFont = "sans" | "serif" | "mono";
+
+export interface DesignSummary {
+  id: number;
+  name: string;
+  layout: DesignLayout;
+  font: DesignFont;
+  /** `#RRGGBB` */
+  accent: string;
+  has_logo: boolean;
+  contacts: number;
+  issued_invoices: number;
+  created_at: Timestamp;
+}
+
+export interface ImportedDesign {
+  id: number;
+  /** false when the same design was already imported. */
+  created: boolean;
 }

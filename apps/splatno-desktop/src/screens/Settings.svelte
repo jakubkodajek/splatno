@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DesignsSection from "../components/DesignsSection.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import ThemeSwitch from "../components/ThemeSwitch.svelte";
   import { api } from "../lib/api";
@@ -280,6 +281,8 @@
       </div>
     </section>
   {/if}
+
+  <DesignsSection />
 
   <section>
     <h2>{m.appearance}</h2>

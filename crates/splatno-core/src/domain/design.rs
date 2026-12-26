@@ -401,31 +401,51 @@ pub fn parse(bytes: &[u8]) -> Result<Design, Vec<Issue>> {
 }
 
 /// A design file for `design`, the inverse of [`parse`]: a starting point to
-/// edit by hand.
-pub fn to_file(design: &Design) -> serde_json::Value {
+/// edit by hand. Fields come out in the order the documentation lists them.
+pub fn to_file(design: &Design) -> String {
+    #[derive(Serialize)]
+    struct LogoOut {
+        data: String,
+        height_mm: f64,
+    }
+    #[derive(Serialize)]
+    struct FileOut<'a> {
+        format: &'static str,
+        version: u32,
+        name: &'a str,
+        layout: Layout,
+        font: Font,
+        colors: &'a Colors,
+        corner_radius_mm: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        logo: Option<LogoOut>,
+        texts: &'a TextsByLanguage,
+    }
     let spec = &design.spec;
-    let mut file = serde_json::json!({
-        "format": FORMAT,
-        "version": VERSION,
-        "name": spec.name,
-        "layout": spec.layout,
-        "font": spec.font,
-        "colors": spec.colors,
-        "corner_radius_mm": spec.corner_radius_mm,
-        "texts": spec.texts,
-    });
-    if let Some(logo) = &design.logo {
+    let logo = design.logo.as_ref().map(|logo| {
         let mime = match logo.format {
             LogoFormat::Png => "image/png",
             LogoFormat::Jpeg => "image/jpeg",
             LogoFormat::Svg => "image/svg+xml",
         };
-        file["logo"] = serde_json::json!({
-            "data": format!("data:{mime};base64,{}", BASE64.encode(&logo.bytes)),
-            "height_mm": spec.logo_height_mm,
-        });
-    }
-    file
+        LogoOut {
+            data: format!("data:{mime};base64,{}", BASE64.encode(&logo.bytes)),
+            height_mm: spec.logo_height_mm,
+        }
+    });
+    let file = FileOut {
+        format: FORMAT,
+        version: VERSION,
+        name: &spec.name,
+        layout: spec.layout,
+        font: spec.font,
+        colors: &spec.colors,
+        corner_radius_mm: spec.corner_radius_mm,
+        logo,
+        texts: &spec.texts,
+    };
+    // Only strings and numbers: serializing cannot fail.
+    serde_json::to_string_pretty(&file).unwrap_or_default()
 }
 
 fn trim_texts(texts: Texts) -> Texts {
@@ -727,7 +747,7 @@ mod tests {
             design.logo.as_ref().map(|l| l.format),
             Some(LogoFormat::Png)
         );
-        let again = parse_json(&to_file(&design)).expect("round trip");
+        let again = parse(to_file(&design).as_bytes()).expect("round trip");
         assert_eq!(again, design);
         assert_eq!(again.sha256(), design.sha256());
     }
