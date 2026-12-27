@@ -20,13 +20,13 @@ splatno-core = { path = "crates/splatno-core" }
 splatno-mcp = { path = "crates/splatno-mcp" }
 
 anyhow = "1.0"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 clap = { version = "4.6", features = ["derive"] }
 csv = "1.4"
 directories = "6"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-rusqlite = { version = "0.41", features = ["bundled", "backup", "chrono", "serde_json"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "chrono", "serde_json"] }
 rust_decimal = "1.43"
 rust_decimal_macros = "1.40"
 serde = { version = "1.0", features = ["derive"] }
