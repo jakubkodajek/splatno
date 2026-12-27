@@ -240,11 +240,26 @@ pub fn delete_draft(db: &mut Database, actor: Actor, id: Uuid) -> Result<()> {
     })
 }
 
-/// Marks an issued invoice as paid on `paid_on` (F14, by hand).
-pub fn mark_paid(db: &mut Database, actor: Actor, id: Uuid, paid_on: NaiveDate) -> Result<Invoice> {
+/// Marks an issued invoice as paid on `paid_on` (F14, by hand): the day the
+/// money was credited to the account. It may precede the issue date (an
+/// advance payment) but not lie after `today`.
+pub fn mark_paid(
+    db: &mut Database,
+    actor: Actor,
+    id: Uuid,
+    paid_on: NaiveDate,
+    today: NaiveDate,
+) -> Result<Invoice> {
     require_gui(actor, "mark_paid")?;
     db.write(|tx| {
-        mark_paid_in(tx, actor, id, paid_on, &json!({ "paid_on": paid_on }))?;
+        mark_paid_in(
+            tx,
+            actor,
+            id,
+            paid_on,
+            today,
+            &json!({ "paid_on": paid_on }),
+        )?;
         db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))
     })
 }
@@ -257,8 +272,18 @@ pub(crate) fn mark_paid_in(
     actor: Actor,
     id: Uuid,
     paid_on: NaiveDate,
+    today: NaiveDate,
     diff: &serde_json::Value,
 ) -> Result<()> {
+    // A payment cannot be in the future. Being paid cannot be undone, and
+    // such an invoice would be missing from the unpaid ones and from the
+    // income of the year it was really paid in.
+    if paid_on > today {
+        return Err(Error::Validation(vec![Issue::new(
+            IssueCode::DateOrder,
+            "paid_on",
+        )]));
+    }
     if !db::invoices::mark_paid(tx, id, paid_on)? {
         return match db::invoices::get(tx, id)? {
             None => Err(Error::not_found("invoice", id)),

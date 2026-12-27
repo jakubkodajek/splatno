@@ -398,9 +398,15 @@ impl Bench {
             .expect("the movement is stored")
     }
 
+    /// The day on the bench's clock.
+    pub fn today(&self) -> NaiveDate {
+        self.clock.now().date_naive()
+    }
+
     /// Confirms as someone who sees the reasons shown now.
     pub fn confirm(&mut self, bank_ref: u64, invoice: Uuid, expected: MatchKind) -> Result<()> {
         let movement = self.movement(bank_ref);
+        let today = self.today();
         let overview = self.overview();
         let reasons = overview
             .suggestions
@@ -417,6 +423,7 @@ impl Bench {
             invoice,
             expected,
             &reasons,
+            today,
         )
     }
 
@@ -424,6 +431,7 @@ impl Bench {
     /// back to core, so that core can compare it with the present.
     pub fn confirm_seen(&mut self, bank_ref: u64, seen: &InvoiceCandidate) -> Result<()> {
         let movement = self.movement(bank_ref);
+        let today = self.today();
         bank::confirm_payment(
             &mut self.db,
             Actor::Gui,
@@ -431,6 +439,7 @@ impl Bench {
             seen.invoice_id,
             seen.kind,
             &seen.reasons,
+            today,
         )
     }
 

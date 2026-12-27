@@ -13,6 +13,7 @@ use splatno_core::domain::actor::Actor;
 use splatno_core::domain::invoice::{Invoice, InvoiceStatus};
 use splatno_core::domain::payment_match::{CheckReason, MatchKind};
 use splatno_core::domain::profile::NewBankAccount;
+use splatno_core::error::{Issue, IssueCode};
 use splatno_core::money::Currency;
 use splatno_core::service::bank::{self, BankOverview, InvoiceCandidate, PaymentSuggestion};
 use splatno_core::{Database, service};
@@ -198,8 +199,14 @@ fn paying_twice_needs_a_check_and_leaves_one_payment_over() {
 fn invoice_paid_by_hand_is_only_linked() {
     let mut bench = Bench::connected();
     let invoice = bench.issue("8500.00", issued_on());
-    service::invoices::mark_paid(&mut bench.db, Actor::Gui, invoice.id, date(2026, 12, 9))
-        .expect("by hand");
+    service::invoices::mark_paid(
+        &mut bench.db,
+        Actor::Gui,
+        invoice.id,
+        date(2026, 12, 9),
+        date(2026, 12, 9),
+    )
+    .expect("by hand");
     bench.sync(&[paid(1).vs(&vs(&invoice))]);
     assert_eq!(only_kind(&mut bench, 1), Some(MatchKind::AlreadyPaid));
 
@@ -612,8 +619,14 @@ fn confirming_is_audited_on_the_invoice_and_the_movement() {
 fn marking_paid_by_hand_is_audited_as_before() {
     let mut bench = Bench::unconnected();
     let invoice = bench.issue("8500.00", issued_on());
-    service::invoices::mark_paid(&mut bench.db, Actor::Gui, invoice.id, date(2026, 12, 9))
-        .expect("by hand");
+    service::invoices::mark_paid(
+        &mut bench.db,
+        Actor::Gui,
+        invoice.id,
+        date(2026, 12, 9),
+        date(2026, 12, 9),
+    )
+    .expect("by hand");
     let history = bench.audit("invoice", invoice.id);
     assert_eq!(
         history.last().map(|e| e.diff.clone()),
@@ -645,6 +658,7 @@ fn impossible_confirmations_have_their_codes() {
         invoice.id,
         MatchKind::Exact,
         &[],
+        date(2026, 12, 15),
     );
     assert_eq!(conflict(unknown_movement), "not_found");
     assert_eq!(
@@ -691,8 +705,14 @@ fn a_kind_that_changed_since_it_was_shown_is_refused() {
     assert_eq!(audit_before(&bench), entries, "nothing happened");
 
     // The invoice is marked paid by hand in between.
-    service::invoices::mark_paid(&mut bench.db, Actor::Gui, invoice.id, date(2026, 12, 9))
-        .expect("by hand");
+    service::invoices::mark_paid(
+        &mut bench.db,
+        Actor::Gui,
+        invoice.id,
+        date(2026, 12, 9),
+        date(2026, 12, 9),
+    )
+    .expect("by hand");
     assert_eq!(
         conflict(bench.confirm(1, invoice.id, MatchKind::Check)),
         "bank_match_changed"
@@ -745,8 +765,16 @@ fn of_two_simultaneous_confirmations_one_wins() {
             thread::spawn(move || {
                 let mut db = Database::open(&path).expect("open in thread");
                 start.wait();
-                bank::confirm_payment(&mut db, Actor::Gui, movement, id, MatchKind::Exact, &[])
-                    .map_err(|error| error.code())
+                bank::confirm_payment(
+                    &mut db,
+                    Actor::Gui,
+                    movement,
+                    id,
+                    MatchKind::Exact,
+                    &[],
+                    date(2026, 12, 15),
+                )
+                .map_err(|error| error.code())
             })
         })
         .collect();
@@ -880,7 +908,15 @@ fn only_the_desktop_app_confirms_rejects_or_dismisses() {
     for actor in [Actor::Cli, Actor::Mcp] {
         let db = &mut bench.db;
         for result in [
-            bank::confirm_payment(db, actor, movement, invoice.id, MatchKind::Exact, &[]),
+            bank::confirm_payment(
+                db,
+                actor,
+                movement,
+                invoice.id,
+                MatchKind::Exact,
+                &[],
+                date(2026, 12, 15),
+            ),
             bank::reject_match(db, actor, movement, invoice.id),
             bank::set_dismissed(db, actor, &[movement], true),
         ] {
@@ -920,6 +956,7 @@ fn assignable_invoices_are_the_open_and_paid_ones_best_first() {
         Actor::Gui,
         paid_by_hand.id,
         date(2026, 12, 9),
+        date(2026, 12, 9),
     )
     .expect("by hand");
     let cancelled = bench.issue("400.00", issued_on());
@@ -956,7 +993,8 @@ fn open_invoices_are_offered_first() {
     let late = bench.issue_due_in("300.00", issued_on(), 30);
     let early = bench.issue_due_in("400.00", issued_on(), 5);
     for (invoice, day) in [(&old, date(2026, 1, 20)), (&newer, date(2026, 6, 10))] {
-        service::invoices::mark_paid(&mut bench.db, Actor::Gui, invoice.id, day).expect("paid");
+        service::invoices::mark_paid(&mut bench.db, Actor::Gui, invoice.id, day, day)
+            .expect("paid");
     }
     bench.sync(&[row(1, "2026-12-10", "5.00")]);
     let movement = bench.movement(1);
@@ -1127,4 +1165,30 @@ fn an_invoice_without_a_connected_account_has_no_bank_payments() {
     let invoice = bench.issue("8500.00", issued_on());
     let payments = bank::invoice_payments(&mut bench.db, Actor::Gui, invoice.id).expect("payments");
     assert!(payments.linked.is_empty() && payments.suggestions.is_empty());
+}
+
+/// The bank path follows the same rule as marking paid by hand: nothing is
+/// linked and the invoice stays open.
+#[test]
+fn a_booking_day_in_the_future_is_refused() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("8500.00", issued_on());
+    bench.sync(&[paid(1).vs(&vs(&invoice))]);
+    let movement = bench.movement(1);
+    let mut confirm = |today| {
+        bank::confirm_payment(
+            &mut bench.db,
+            Actor::Gui,
+            movement,
+            invoice.id,
+            MatchKind::Exact,
+            &[],
+            today,
+        )
+    };
+    let err = confirm(date(2026, 12, 9)).expect_err("booked on 10 December");
+    assert_eq!(err.issues(), [Issue::new(IssueCode::DateOrder, "paid_on")]);
+    confirm(date(2026, 12, 10)).expect("on the booking day");
+    assert_eq!(bench.count("bank_payment_links"), 1);
+    assert_eq!(bench.invoice(invoice.id).paid_at, Some(date(2026, 12, 10)));
 }

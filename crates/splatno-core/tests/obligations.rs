@@ -312,7 +312,14 @@ fn report_uses_paid_income_of_the_year() {
     let draft =
         service::invoices::create_draft(&mut db, Actor::Gui, input, issued_on).expect("draft");
     service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, issued_on).expect("issue");
-    service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, date(2027, 1, 20)).expect("paid");
+    service::invoices::mark_paid(
+        &mut db,
+        Actor::Gui,
+        draft.id,
+        date(2027, 1, 20),
+        date(2027, 1, 20),
+    )
+    .expect("paid");
     // An unpaid invoice does not count.
     let unpaid = demo_draft(&mut db, Actor::Gui, &customer);
     service::issuing::issue_invoice(&mut db, Actor::Gui, unpaid.id, issued_on).expect("issue");

@@ -743,9 +743,15 @@
             <span class="spacer"></span>
             <label class="field">
               {m.paidOn}
-              <input type="date" bind:value={paidOn} />
+              <input
+                type="date"
+                bind:value={paidOn}
+                max={localToday()}
+                aria-describedby="paid-on-hint"
+              />
             </label>
             <button disabled={busy || !paidOn} onclick={onMarkPaid}>{m.markPaid}</button>
+            <p id="paid-on-hint" class="hint paid-hint">{m.paidOnHint}</p>
           {/if}
         {/if}
       </div>
@@ -912,6 +918,11 @@
   }
   .confirm {
     width: 100%;
+  }
+  .paid-hint {
+    width: 100%;
+    margin: 0;
+    text-align: right;
   }
   .warning {
     color: var(--warning);

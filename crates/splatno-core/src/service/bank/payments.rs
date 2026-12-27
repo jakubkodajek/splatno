@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use chrono::NaiveDate;
 use rusqlite::Connection;
 use serde_json::json;
 use uuid::Uuid;
@@ -159,7 +160,9 @@ pub fn assignable_invoices(
 /// Links a movement to an invoice and, if the invoice is open, marks it paid
 /// on the booking day. `expected` and `expected_reasons` are the kind and the
 /// reasons the user saw; if either changed since, nothing happens
-/// (`bank_match_changed`). A confirmed payment cannot be taken back.
+/// (`bank_match_changed`). A booking day after `today` is refused for an open
+/// invoice, as in [`invoices::mark_paid`]. A confirmed payment cannot be taken
+/// back.
 pub fn confirm_payment(
     db: &mut Database,
     actor: Actor,
@@ -167,6 +170,7 @@ pub fn confirm_payment(
     invoice_id: Uuid,
     expected: MatchKind,
     expected_reasons: &[CheckReason],
+    today: NaiveDate,
 ) -> Result<()> {
     require_gui(actor, "confirm_bank_payment")?;
     db.write(|tx| {
@@ -210,6 +214,7 @@ pub fn confirm_payment(
                 actor,
                 invoice_id,
                 paid_on,
+                today,
                 &json!({ "paid_on": paid_on, "source": "bank", "movement_id": movement_id }),
             )?;
         }

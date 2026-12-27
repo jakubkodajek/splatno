@@ -393,14 +393,46 @@ fn duplicate_creates_open_draft() {
 fn mark_paid_by_hand() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
-    let err = service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, today())
+    let err = service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, today(), today())
         .expect_err("draft cannot be paid");
     assert_eq!(err.code(), "invoice_not_payable");
     issue(&mut db, draft.id).expect("issue");
-    let paid = service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, date(2026, 11, 10))
-        .expect("pay");
+    let paid = service::invoices::mark_paid(
+        &mut db,
+        Actor::Gui,
+        draft.id,
+        date(2026, 11, 10),
+        date(2026, 11, 10),
+    )
+    .expect("pay");
     assert_eq!(paid.status, InvoiceStatus::Paid);
     assert_eq!(paid.paid_at, Some(date(2026, 11, 10)));
+}
+
+#[test]
+fn mark_paid_refuses_a_date_in_the_future() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    issue(&mut db, draft.id).expect("issue");
+    let tomorrow = date(2026, 11, 3);
+    let err = service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, tomorrow, today())
+        .expect_err("future");
+    assert_eq!(err.issues(), [Issue::new(IssueCode::DateOrder, "paid_on")]);
+    let stored = service::invoices::find(&db, &draft.id.to_string()).expect("find");
+    assert_eq!(stored.status, InvoiceStatus::Issued);
+    assert_eq!(stored.paid_at, None);
+}
+
+/// Advance payments are legal, so the day may precede the issue date.
+#[test]
+fn mark_paid_accepts_a_day_before_the_issue_date() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    issue(&mut db, draft.id).expect("issue");
+    let advance = date(2026, 10, 20);
+    let paid =
+        service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, advance, today()).expect("pay");
+    assert_eq!(paid.paid_at, Some(advance));
 }
 
 #[test]

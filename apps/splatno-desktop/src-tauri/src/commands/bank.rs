@@ -166,6 +166,7 @@ pub fn confirm_bank_payment(
             invoice_id,
             expected,
             &expected_reasons,
+            super::today(),
         )?)
     })
 }

@@ -328,6 +328,7 @@ export const cs = {
     openPdf: "Otevřít PDF",
     markPaid: "Označit jako uhrazenou",
     paidOn: "Uhrazeno dne",
+    paidOnHint: "Den připsání na účet. Příjem se daní v roce, kdy peníze přišly.",
     preview: "Náhled",
     previewNote: "Náhled uloženého konceptu, jak by vypadal vystavený dnes.",
     previewStale: "Náhled ukazuje poslední uloženou verzi. Uložte koncept pro aktualizaci.",
@@ -835,6 +836,7 @@ export const cs = {
     "bank.token.required": "Vložte token z internetbankingu.",
     "bank.token.invalid_format":
       "Token má mít přesně 64 písmen a číslic. Zkopírujte ho celý a vložte znovu.",
+    "paid_on.date_order": "Datum úhrady nemůže být v budoucnosti.",
     "started_on.required":
       "Datum zahájení činnosti: vyplňte ho, pokud chcete snížené minimum na sociálním pojištění.",
   } as Record<string, string>,
@@ -896,6 +898,7 @@ export const cs = {
     "contact.send_by_day": "Den pro odeslání faktury",
     "contact.mileage_rate": "Sazba za km",
     delivered_on: "Datum doručení",
+    paid_on: "Datum úhrady",
     email_note: "Poznámka do e-mailu",
     "trip.date": "Datum cesty",
     "trip.km": "Ujeté km",

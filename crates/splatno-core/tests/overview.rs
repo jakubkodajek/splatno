@@ -21,7 +21,7 @@ fn dashboard_sums_issued_paid_and_overdue() {
     let november = demo_draft(&mut db, Actor::Gui, &customer);
     let november =
         service::issuing::issue_invoice(&mut db, Actor::Gui, november.id, today()).expect("issue");
-    service::invoices::mark_paid(&mut db, Actor::Gui, november.id, today()).expect("paid");
+    service::invoices::mark_paid(&mut db, Actor::Gui, november.id, today(), today()).expect("paid");
 
     // A draft and an open approval request.
     let draft = demo_draft(&mut db, Actor::Mcp, &customer);
@@ -119,7 +119,7 @@ fn payment_alerts_and_reminder_text() {
     let err =
         service::documents::reminder_text(&mut db, november.id, today()).expect_err("no reminder");
     assert_eq!(err.code(), "invoice_not_overdue");
-    service::invoices::mark_paid(&mut db, Actor::Gui, october.id, today()).expect("paid");
+    service::invoices::mark_paid(&mut db, Actor::Gui, october.id, today(), today()).expect("paid");
     let err =
         service::documents::reminder_text(&mut db, october.id, today()).expect_err("no reminder");
     assert_eq!(err.code(), "invoice_not_overdue");
