@@ -191,7 +191,7 @@
             <td class="nowrap">{date(row.issue_date)}</td>
             <td class="nowrap">{date(row.due_date)}</td>
             <td><StatusLabel status={row.status} overdue={row.overdue} /></td>
-            <td class="muted">{i18n.m.actor[row.created_by]}</td>
+            <td class="muted nowrap">{i18n.m.actor[row.created_by]}</td>
             <td class="num">{money(row.total, row.currency)}</td>
           </tr>
         {/each}

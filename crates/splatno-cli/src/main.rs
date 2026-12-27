@@ -41,6 +41,9 @@ const ACTOR: Actor = Actor::Cli;
 #[derive(Debug, Parser)]
 #[command(
     name = "splatno",
+    // Without this clap takes the name from argv[0], so usage lines on
+    // Windows say `splatno.exe`, unlike the docs and the other systems.
+    bin_name = "splatno",
     version,
     about = "Local-first invoicing for a Czech sole trader"
 )]

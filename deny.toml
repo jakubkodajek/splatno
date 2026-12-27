@@ -40,14 +40,17 @@ ignore = [
     # wry or gtk-rs update.
     # proc-macro-error, via gtk 0.18 (Linux webview).
     { id = "RUSTSEC-2024-0370", reason = "transitive via tauri/gtk; no fix upstream" },
-    # zbus 5.x, which tauri-plugin-notification 2.8 and tauri-plugin-opener
-    # 2.7 still require (`zbus = "^5"`); the fix exists only in zbus 6.9, and
-    # our own zbus 6 (keychain, notify-rust) is on a fixed version. Linux
-    # only. The flaw lets another program on the same D-Bus cut the app off
-    # from the bus: Splatno is a client on the user's session bus, so the
-    # worst case is that notifications and "show in folder" stop working
-    # until the app restarts. Remove when the Tauri plugins move to zbus 6.
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5 pinned by tauri plugins; client on the session bus only, worst case lost notifications; zbus 6 is updated" },
+    # zbus 5.19.0 (a message with an unknown header field makes the client
+    # stop reading from D-Bus), via tauri-plugin-notification and
+    # tauri-plugin-opener, which require zbus ^5; the advisory lists no patched
+    # 5.x. Linux only. The desktop app is a client on the user's session bus,
+    # where only the user's own processes can send to it, and the effect is a
+    # lost D-Bus connection (notifications, opening a file), not data: the
+    # advisory rates confidentiality and integrity as none. zbus 6, used for
+    # the keychain, is at a patched version (>= 6.9.0) and this entry must not
+    # be read as covering it. Accepted by the owner 2026-12-27. Remove when
+    # both plugins move to zbus >= 6.9.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5 via tauri plugins, no patched 5.x; session-bus client only, loss of D-Bus connection, no data impact" },
 ]
 
 [licenses]

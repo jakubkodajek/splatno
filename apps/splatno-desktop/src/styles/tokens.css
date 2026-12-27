@@ -200,6 +200,8 @@
   --size-title: 16px;
   --size-heading: 22px;
   --size-figure: 26px;
+  /* The one large figure of a screen (Přehled: what is unpaid). */
+  --size-display: 44px;
   --weight-regular: 400;
   --weight-bold: 600;
 
