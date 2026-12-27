@@ -179,9 +179,9 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
+    /* Rows on hairlines, like the tables. */
+    border-top: 1px solid var(--border-strong);
+    border-bottom: 1px solid var(--border);
   }
   .tag-list li {
     display: grid;
@@ -189,7 +189,7 @@
     align-items: center;
     gap: var(--space-4);
     min-height: var(--row-height);
-    padding: 0 var(--space-4);
+    padding: 0;
   }
   .tag-list li + li {
     border-top: 1px solid var(--border);

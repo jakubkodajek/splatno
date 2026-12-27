@@ -906,8 +906,12 @@
     min-width: 320px;
     align-self: flex-end;
   }
+  /* The amount due stands on the ink rule, as on the printed invoice. */
   .totals .grand td {
     font-weight: var(--weight-bold);
+    font-size: var(--size-title);
+    border-top: 2px solid var(--text);
+    border-bottom: 0;
   }
   .actions {
     display: flex;
