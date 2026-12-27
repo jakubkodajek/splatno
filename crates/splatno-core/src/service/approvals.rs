@@ -26,7 +26,7 @@ use crate::domain::vat::VatMode;
 use crate::error::{Error, Issue, IssueCode, Result, check};
 use crate::money::Currency;
 use crate::service::invoices::load_draft;
-use crate::service::issuing::{check_qr_amount, issue_in_transaction};
+use crate::service::issuing::{check_qr_amount, drop_stale_vat, issue_in_transaction};
 use crate::service::require_gui;
 
 /// Reason stored on a request replaced by a newer one for a changed draft.
@@ -104,8 +104,11 @@ fn check_requested(conn: &Connection, invoice: &Invoice, today: NaiveDate) -> Re
     if invoice.lines.is_empty() {
         issues.push(Issue::new(IssueCode::Required, "lines"));
     }
-    // A request nobody could approve; the draft may still change.
-    issues.extend(check_qr_amount(invoice));
+    // A request nobody could approve; the draft may still change. Issuing
+    // drops stale VAT first, so its total is the one that counts.
+    let mut issued = invoice.clone();
+    drop_stale_vat(&mut issued, db::profile::vat_mode_on(conn, issue_date)?)?;
+    issues.extend(check_qr_amount(&issued));
     check(issues)
 }
 

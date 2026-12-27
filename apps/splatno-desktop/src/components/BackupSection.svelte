@@ -34,7 +34,6 @@
     error = null;
     try {
       status = await action();
-      if (what === "save") folder = status.folder ?? "";
       done = what;
     } catch (e) {
       error = e as CommandError;
@@ -48,7 +47,14 @@
     }
   }
 
-  const save = () => run("save", () => api.setBackupFolder(folder));
+  async function save(): Promise<void> {
+    const sent = folder;
+    await run("save", () => api.setBackupFolder(sent));
+    if (done !== "save") return;
+    // What was typed during the save stays, and is not saved.
+    if (folder === sent) folder = status?.folder ?? "";
+    else done = null;
+  }
   const backUp = () => run("backup", api.backUpNow);
 
   load();

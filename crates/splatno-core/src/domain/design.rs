@@ -236,9 +236,10 @@ impl Design {
 impl Design {
     /// Whether a design read back from the database still passes every
     /// import check. A database restored from a crafted backup could hold a
-    /// design that was never checked; such a design is not printed.
+    /// design that was never checked; such a design is not printed. Its texts
+    /// may hold what earlier versions let in ([`text::check_stored`]).
     pub fn is_valid(&self) -> bool {
-        parse(to_file(self).as_bytes()).as_ref() == Ok(self)
+        parse_with(to_file(self).as_bytes(), text::check_stored).as_ref() == Ok(self)
     }
 }
 
@@ -306,9 +307,16 @@ struct LogoFile {
     height_mm: Option<f64>,
 }
 
+/// [`text::check`] or [`text::check_stored`].
+type TextCheck = fn(&str, usize, bool) -> Option<IssueCode>;
+
 /// Parses and checks a design file. On failure every problem found is
 /// returned, with field paths under `design.`.
 pub fn parse(bytes: &[u8]) -> Result<Design, Vec<Issue>> {
+    parse_with(bytes, text::check)
+}
+
+fn parse_with(bytes: &[u8], check_text: TextCheck) -> Result<Design, Vec<Issue>> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(vec![Issue::new(IssueCode::OutOfRange, "design.file")]);
     }
@@ -328,7 +336,7 @@ pub fn parse(bytes: &[u8]) -> Result<Design, Vec<Issue>> {
     let name = file.name.trim().to_owned();
     if name.is_empty() {
         issues.push(Issue::new(IssueCode::Required, "design.name"));
-    } else if let Some(code) = text::check(&name, MAX_NAME_CHARS, false) {
+    } else if let Some(code) = check_text(&name, MAX_NAME_CHARS, false) {
         issues.push(Issue::new(code, "design.name"));
     }
 
@@ -389,7 +397,7 @@ pub fn parse(bytes: &[u8]) -> Result<Design, Vec<Issue>> {
             true,
         ),
     ] {
-        if let Some(code) = text::check(value, max, multiline) {
+        if let Some(code) = check_text(value, max, multiline) {
             issues.push(Issue::new(code, field));
         } else if value.contains(['\r', '\u{2028}', '\u{2029}']) {
             // Line breaks are plain "\n" only, so the line cap below counts

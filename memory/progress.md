@@ -234,3 +234,19 @@ Template:
   change the default bank account, whether a new customer can be "late" for last
   month; text typed during a save in Odvody a daně is still lost, and closing the
   window with unsaved changes does not ask; nothing ran on Windows or macOS.
+
+## 2026-12-27 - no-errors (review fixes)
+- Done: the findings of three fresh reviewers. `UPDATE OR REPLACE` (and a
+  taken hidden rowid) can no longer remove issued rows (triggers added to 0010,
+  not on main yet); restore works whichever page is damaged and refuses to
+  rename a database another program has open; `backup --verify` always goes on to
+  the snapshot; stored designs with invisible characters work again; template
+  notes are checked at save and one unreadable template does not stop `run-due`;
+  long words no longer slow down issuing; numbered PDF copies in Downloads are
+  never replaced; text typed while saving or issuing is not lost.
+- State: branch claude/project-thread-fc24au, committed; check output in
+  `.work/no-errors/fix-review/report.md`. Run on Linux only.
+- Next: merge the financial fixes and the restyled screens, run every check
+  on the combination, then the first release from main.
+- Blockers / open questions: as above; a development database already at
+  version 10 lacks the new triggers and must be created again.

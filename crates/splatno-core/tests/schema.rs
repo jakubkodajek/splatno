@@ -659,7 +659,10 @@ fn version_9_file_with_issued_invoices_migrates_to_no_replace() {
     db.conn()
         .execute_batch(
             "DROP TRIGGER invoices_no_replace;
+             DROP TRIGGER invoices_no_replace_update;
+             DROP TRIGGER invoices_no_replace_number;
              DROP TRIGGER invoice_lines_no_replace;
+             DROP TRIGGER invoice_lines_no_replace_update;
              DROP TRIGGER invoice_documents_no_replace;
              DROP TRIGGER audit_log_no_replace;
              PRAGMA user_version = 9;",

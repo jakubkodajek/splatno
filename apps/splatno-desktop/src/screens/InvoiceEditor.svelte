@@ -44,9 +44,14 @@
   let busy = $state(false);
   /** The failed action was issuing, not saving. */
   let issuing = $state(false);
+  /** The invoice is being issued as it is stored: text typed now would be
+   *  left out of it for good, so the form takes none. */
+  let sealed = $state(false);
   let confirming = $state<"issue" | "delete" | "leave" | null>(null);
   /** Where the user was going when asked about unsaved changes. */
   let leaving: (() => void) | null = null;
+  /** Where the user was going while an action ran; decided when it ends. */
+  let waiting: (() => void) | null = null;
   let leaveButton: HTMLButtonElement | undefined = $state();
   let errorBox: ErrorBox | undefined = $state();
   let paidOn = $state(localToday());
@@ -92,17 +97,23 @@
     };
   }
 
-  /** `sent` is the form a save has just stored. What was typed since stays,
-   *  still unsaved. */
-  async function load(sent?: DraftForm): Promise<void> {
+  /** Shows the invoice as it is stored; fails if it cannot be read, so that
+   *  `run` shows why. `sent` is the form a save has just stored. What was
+   *  typed since stays, still unsaved. */
+  async function reload(sent?: DraftForm): Promise<void> {
+    detail = await api.getInvoice(id);
+    dirty = !!sent && JSON.stringify($state.snapshot(form)) !== JSON.stringify(sent);
+    if (!dirty) form = formFrom(detail);
+    deliveredOn = detail.invoice.delivered_on ?? localToday();
+    error = null;
+    loadPreview();
+    await loadPayments();
+  }
+
+  /** `reload` outside `run`. */
+  async function load(): Promise<void> {
     try {
-      detail = await api.getInvoice(id);
-      dirty = !!sent && JSON.stringify($state.snapshot(form)) !== JSON.stringify(sent);
-      if (!dirty) form = formFrom(detail);
-      deliveredOn = detail.invoice.delivered_on ?? localToday();
-      error = null;
-      loadPreview();
-      await loadPayments();
+      await reload();
     } catch (e) {
       error = e as CommandError;
     }
@@ -207,6 +218,10 @@
       error = e as CommandError;
     } finally {
       busy = false;
+      const next = waiting;
+      waiting = null;
+      // Asks again if something is still unsaved.
+      if (next) router.leave(next);
     }
   }
 
@@ -224,7 +239,8 @@
     if (!form) return;
     const sent = $state.snapshot(form);
     await api.updateDraft(id, normalized(sent));
-    await load(sent);
+    await reload(sent);
+    if (!dirty && confirming === "leave") confirming = null;
   }
 
   const onSave = () => run(save);
@@ -238,9 +254,14 @@
         confirming = "issue";
         return;
       }
-      await api.issueInvoice(id);
-      refresh.bump();
-      await load();
+      sealed = true;
+      try {
+        await api.issueInvoice(id);
+        refresh.bump();
+        await reload();
+      } finally {
+        sealed = false;
+      }
     }, true);
 
   const onDelete = () =>
@@ -263,6 +284,11 @@
   $effect(() =>
     router.guard((proceed) => {
       if (!dirty) return false;
+      if (busy) {
+        // A running save may leave nothing to ask about.
+        waiting = proceed;
+        return true;
+      }
       leaving = proceed;
       confirming = "leave";
       tick().then(() => leaveButton?.focus());
@@ -271,29 +297,31 @@
   );
 
   async function leave(keep: boolean): Promise<void> {
-    const proceed = leaving;
     if (keep) {
+      // `run` goes there when the save is done and nothing is left unsaved.
+      waiting = leaving;
       await run(save);
       if (dirty) {
         // Refused, or typed on meanwhile: stay here.
         confirming = null;
         await tick();
         errorBox?.focus();
-        return;
       }
-    } else if (detail) {
+      return;
+    }
+    if (detail) {
       form = formFrom(detail);
       dirty = false;
     }
     confirming = null;
-    proceed?.();
+    leaving?.();
   }
 
   const onMarkPaid = () =>
     run(async () => {
       await api.markPaid(id, paidOn);
       refresh.bump();
-      await load();
+      await reload();
     });
 
   const onOpenPdf = () => run(() => api.openInvoicePdf(id));
@@ -302,7 +330,7 @@
     run(async () => {
       await api.markDelivered(id, deliveredOn);
       refresh.bump();
-      await load();
+      await reload();
     });
 
   const onSaveAttachments = () =>
@@ -371,7 +399,7 @@
       onSave();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      confirming = "issue";
+      if (!busy) confirming = "issue";
     }
   }
 </script>
@@ -430,6 +458,7 @@
     {/if}
 
     {#if invoice && form && isDraft}
+      <div class="draft" inert={sealed}>
       <div class="form-grid">
         <label class="field wide">
           {m.customer}
@@ -653,6 +682,7 @@
         <textarea rows="4" bind:value={form.email_note} oninput={touch}></textarea>
         <span class="hint">{m.emailNoteHint}</span>
       </label>
+      </div>
     {:else if invoice}
       <!-- Issued: everything as printed, read-only. -->
       <dl class="facts">
@@ -895,6 +925,10 @@
     flex-direction: column;
     gap: var(--space-6);
     min-width: 0;
+  }
+  /* Only carries `inert`: its children stay items of `.form-side`. */
+  .draft {
+    display: contents;
   }
   .preview {
     border-left: 1px solid var(--border);

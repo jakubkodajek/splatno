@@ -78,8 +78,9 @@ fn conflict(code: &str) -> Option<&'static str> {
         "pending_action_open" => "the draft has a request waiting for approval",
         "recurring_occurrence_taken" => "the template already created a draft for this date",
         "restore_target_damaged" => {
-            "the database is damaged or was written by a newer Splatno; add --force to put the \
-             backup in its place (the current file is kept under another name)"
+            "the database is damaged or was written by a newer Splatno; close the desktop app and \
+             AI apps first, then add --force to put the backup in its place (the current file is \
+             kept under another name)"
         }
         "restore_target_in_use" => {
             "another program has the database open; close it (the desktop app, an AI app) and \

@@ -38,7 +38,7 @@ impl SecretStore for Watching<'_> {
 /// diagnostics.
 fn run(db: &mut Database, secrets: &dyn SecretStore) -> (bool, Vec<String>, Vec<String>) {
     let (out, err) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
-    let ok = scheduled::run(
+    let ok = scheduled::run_worded(
         db,
         Actor::Cli,
         today(),
@@ -96,7 +96,8 @@ fn the_bank_comes_last_and_a_failure_stops_nothing() {
     assert!(!ok);
     assert_eq!(out.len(), 3, "{out:?}");
     assert_eq!(err.len(), 3, "{err:?}");
-    assert_eq!(err[0], "backup: conflict: backup_folder_missing");
+    assert!(err[0].starts_with("backup: "), "{err:?}");
+    assert!(err[0].ends_with("(backup_folder_missing)"), "{err:?}");
     assert!(err[1].ends_with("(keychain_locked)"), "{err:?}");
     assert!(err[2].starts_with("Error: "), "{err:?}");
 

@@ -244,9 +244,9 @@ pub fn run(
 fn warn_token_may_remain(done: Disconnected, account_id: i64, io: &Io<'_>) {
     if done.token_may_remain {
         (io.err)(format_args!(
-            "warning: account {account_id}: Splatno will not use the token again, but the system \
-             keychain is not available, so the token may still be in it; to be sure, cancel the \
-             token at the bank"
+            "warning: account {account_id}: Splatno will not use the token until you connect the \
+             account again or restore an older backup, but the system keychain could not be \
+             reached, so the token may still be in it; to be sure, cancel the token at the bank"
         ));
     }
 }

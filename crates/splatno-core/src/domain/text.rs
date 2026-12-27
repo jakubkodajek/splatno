@@ -19,8 +19,9 @@ pub const MAX_LONG_CHARS: usize = 2_000;
 /// Returns the issue for `value`, or `None` if it is acceptable.
 /// `multiline` allows line breaks and tabs (notes, descriptions).
 pub fn check(value: &str, max_chars: usize, multiline: bool) -> Option<IssueCode> {
-    if value.chars().any(|c| is_forbidden(c, multiline)) {
-        return Some(IssueCode::InvalidFormat);
+    let stored = check_stored(value, max_chars, multiline);
+    if stored == Some(IssueCode::InvalidFormat) {
+        return stored;
     }
     // Joiners (U+200C, U+200D) stay: they belong to some scripts and emoji,
     // which text that is never printed may hold.
@@ -30,17 +31,28 @@ pub fn check(value: &str, max_chars: usize, multiline: bool) -> Option<IssueCode
     {
         return Some(IssueCode::UnsupportedCharacter);
     }
-    if value.chars().count() > max_chars {
-        return Some(IssueCode::OutOfRange);
+    stored
+}
+
+/// [`check`] for text read back from the database: what earlier versions
+/// accepted must stay readable. They did not refuse zero-width characters.
+pub fn check_stored(value: &str, max_chars: usize, multiline: bool) -> Option<IssueCode> {
+    if value.chars().any(|c| is_forbidden(c, multiline)) {
+        Some(IssueCode::InvalidFormat)
+    } else if value.chars().count() > max_chars {
+        Some(IssueCode::OutOfRange)
+    } else {
+        None
     }
-    None
 }
 
 /// [`check`] for text that is printed on the invoice: it may also hold only
 /// characters the invoice fonts have.
 pub fn check_printed(value: &str, max_chars: usize, multiline: bool) -> Option<IssueCode> {
-    check(value, max_chars, multiline)
-        .or_else(|| (!glyphs::is_printable(value)).then_some(IssueCode::UnsupportedCharacter))
+    let breaks_line = !multiline && value.contains(['\u{2028}', '\u{2029}']);
+    check(value, max_chars, multiline).or_else(|| {
+        (breaks_line || !glyphs::is_printable(value)).then_some(IssueCode::UnsupportedCharacter)
+    })
 }
 
 /// Whether a reader would see anything at all. A required name made of a
@@ -161,6 +173,31 @@ mod tests {
         );
         assert_eq!(
             check("x\u{2066}y", MAX_LONG_CHARS, true),
+            Some(IssueCode::InvalidFormat)
+        );
+    }
+
+    /// Word processors put U+2028 between lines; every font prints it as one.
+    #[test]
+    fn a_line_separator_is_a_line_break() {
+        let text = "první\u{2028}druhý\u{2029}třetí";
+        assert_eq!(check_printed(text, MAX_LONG_CHARS, true), None);
+        assert_eq!(
+            check_printed(text, MAX_NAME_CHARS, false),
+            Some(IssueCode::UnsupportedCharacter)
+        );
+    }
+
+    #[test]
+    fn stored_text_may_hold_what_new_text_may_not() {
+        let text = "web\u{200B}ová adresa";
+        assert_eq!(check_stored(text, MAX_NAME_CHARS, false), None);
+        assert_eq!(
+            check(text, MAX_NAME_CHARS, false),
+            Some(IssueCode::UnsupportedCharacter)
+        );
+        assert_eq!(
+            check_stored("abc\u{202E}fed", MAX_NAME_CHARS, false),
             Some(IssueCode::InvalidFormat)
         );
     }

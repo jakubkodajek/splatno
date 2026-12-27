@@ -151,7 +151,9 @@ const MAX_COPIES: u32 = 20;
 /// Writes `bytes` into `dir` under `name` and returns the path. On Windows a
 /// PDF viewer can hold an open file so that it cannot be deleted. A copy with
 /// the same bytes is therefore used as it is, and if an old one with other
-/// bytes cannot be replaced, the new one becomes `name (2)`.
+/// bytes cannot be replaced, the new one becomes `name (2)`. A numbered name
+/// may be the user's own file (a signed copy, a browser's duplicate), so
+/// whatever has one is left alone and the next number is tried.
 fn write_copy(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     let plain = Path::new(name);
     let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
@@ -164,10 +166,14 @@ fn write_copy(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
         };
         // `symlink_metadata`, so that a planted link is replaced, not opened.
         let is_file = fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
-        if is_file && fs::read(&path).is_ok_and(|old| old == bytes) {
+        if is_file && fs::read(&path).is_ok_and(|old| old == bytes) && make_private(&path).is_ok() {
             return Ok(path);
         }
-        result = write_private(&path, bytes).map(|()| path.clone());
+        let written = match copy {
+            1 => write_private(&path, bytes),
+            _ => create_private(&path, bytes),
+        };
+        result = written.map(|()| path.clone());
         // Another name helps only if something is in the way at this one.
         if result.is_ok() || fs::symlink_metadata(&path).is_err() {
             break;
@@ -185,6 +191,28 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
+    create_private(path, bytes)
+}
+
+/// Takes the access of other users away from a copy that is used again, so
+/// it is as private as a new one. The owner's own access stays as it is.
+fn make_private(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(path)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o600))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// Writes a file that must not exist yet, readable by the current user only
+/// on Unix.
+fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -248,6 +276,41 @@ mod tests {
             permissions.set_readonly(false);
             fs::set_permissions(&path, permissions)?;
         }
+        fs::remove_dir_all(&dir)
+    }
+
+    /// "name (2)" may be a copy the customer signed or the browser's duplicate.
+    #[test]
+    fn a_numbered_file_with_other_content_is_never_touched() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("splatno-test-{}", Uuid::new_v4()));
+        let name = "faktura-20260001.pdf";
+        fs::create_dir_all(dir.join(name))?;
+        let signed = dir.join("faktura-20260001 (2).pdf");
+        fs::write(&signed, b"signed by the customer")?;
+        let third = dir.join("faktura-20260001 (3).pdf");
+        assert_eq!(write_copy(&dir, name, b"new")?, third);
+        assert_eq!(write_copy(&dir, name, b"new")?, third, "not a fourth copy");
+        // Also when every name is taken.
+        for copy in 4..=MAX_COPIES {
+            fs::write(dir.join(format!("faktura-20260001 ({copy}).pdf")), b"x")?;
+        }
+        assert!(write_copy(&dir, name, b"newer").is_err());
+        assert_eq!(fs::read(&signed)?, b"signed by the customer");
+        assert_eq!(fs::read(&third)?, b"new");
+        fs::remove_dir_all(&dir)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_used_again_becomes_private() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("splatno-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("faktura.pdf");
+        fs::write(&path, b"same")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+        assert_eq!(write_copy(&dir, "faktura.pdf", b"same")?, path);
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
         fs::remove_dir_all(&dir)
     }
 

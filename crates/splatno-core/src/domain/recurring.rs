@@ -182,7 +182,9 @@ impl TemplateData {
         {
             issues.push(Issue::new(IssueCode::DateOrder, "template.ends_on"));
         }
-        if let Some(code) = text::check(&self.note, text::MAX_LONG_CHARS, true) {
+        // Printed, so the same check as the note of a draft: `run_due` could
+        // not create one from it.
+        if let Some(code) = text::check_printed(&self.note, text::MAX_LONG_CHARS, true) {
             issues.push(Issue::new(code, "note"));
         }
         issues

@@ -142,7 +142,8 @@ never touched.
 A damaged file in `documents/` is reported but does not stop a restore,
 because the database holds the documents too.
 
-Each part is checked even if the other cannot be. Without a backup folder only
+Each part is checked even if the other cannot be, also when the live database
+opens but is damaged inside. Without a backup folder only
 the live database is checked, and the command still exits with 1, because no
 backup was verified. If the database cannot be opened, name the backup folder:
 `splatno backup --verify --to DIR`.
@@ -163,9 +164,9 @@ by a newer Splatno. If the target database already has data, it needs
 window sees either the old or the new data, never a mix. An older snapshot is
 migrated to the current schema, and the restore is recorded in the audit log.
 
-If the database is damaged and cannot be opened, or a newer Splatno wrote it,
-close the desktop app and AI apps, find the snapshot and restore it with `--to`
-(the configured folder is stored in the damaged file) and `--force`:
+**Close the desktop app and AI apps before you restore with `--force`.** If the
+database is damaged, or a newer Splatno wrote it, find the snapshot and restore
+it with `--to` (the configured folder is stored in the damaged file) and `--force`:
 
 ```sh
 splatno backup --list --to /media/backup-disk/splatno
@@ -174,8 +175,11 @@ splatno backup --restore 2026-11-02T215900Z --to /media/backup-disk/splatno --fo
 
 The damaged file is not deleted: it is renamed to `splatno.db.damaged-<time>`
 next to the restored one (with its `-wal` file, if there is one), and the
-command prints where it is. On Windows this is refused with
-`restore_target_in_use` while another program has the file open.
+command prints where it is. While another program has the database open, this is
+refused with `restore_target_in_use`: on Linux and macOS that program would go on
+writing into the renamed file, and an invoice issued there would be missing from
+the restored database. Splatno cannot notice every open program (not one that has
+only read a database whose first page is damaged), so close them yourself.
 
 Test a restore once a quarter, for example into a scratch file with
 `--db /tmp/restore-test.db`: a backup that has never been restored is only a

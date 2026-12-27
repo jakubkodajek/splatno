@@ -3,16 +3,20 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::*;
 use pdf_extract::{Document, MediaBox, OutputDev, OutputError, Transform, output_doc};
 use rust_decimal_macros::dec;
 use splatno_core::Database;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::contact::{Contact, ContactData};
-use splatno_core::domain::design::{FORMAT, Layout};
+use splatno_core::domain::design::{Design, FORMAT, Layout};
 use splatno_core::domain::invoice::{DraftInput, LineInput};
 use splatno_core::domain::profile::VatModeChange;
+use splatno_core::domain::text::MAX_LONG_CHARS;
 use splatno_core::domain::vat::{VatMode, VatRate};
+use splatno_core::output::pdf::{self, RenderKind};
 use splatno_core::service;
 
 /// A4 less the template's side margins, in points.
@@ -242,6 +246,46 @@ fn long_words_stay_inside_their_column() {
     };
     assert_eq!((count('W'), count('u')), (3 * 180, 180));
     assert!(page.all.iter().all(|run| !run.text.contains('\u{200b}')));
+}
+
+/// Issuing renders under the database's write lock, so a draft of the longest
+/// words must not take many times longer than the same amount of plain text.
+/// Compared with each other, because a time in seconds depends on the machine.
+#[test]
+fn breaking_long_words_costs_little() {
+    const LINES: usize = 150;
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let sample = service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today())
+        .expect("sample invoice");
+    // `run` makes every text new, so Typst cannot reuse an earlier result.
+    let time = |word: &dyn Fn(usize) -> String| {
+        let mut runs = (0..3).map(|run| {
+            let mut invoice = sample.clone();
+            invoice.lines = (0..LINES)
+                .map(|n| {
+                    let mut line = sample.lines[0].clone();
+                    let start = format!("{run}-{n}-");
+                    let rest = word(MAX_LONG_CHARS - start.len());
+                    line.description = start + &rest;
+                    line
+                })
+                .collect();
+            let started = Instant::now();
+            pdf::render(&invoice, &Design::default(), RenderKind::Issued).expect("render");
+            started.elapsed()
+        });
+        // The fastest: other tests run at the same time.
+        let first = runs.next().expect("one run");
+        runs.fold(first, Duration::min)
+    };
+    let plain = time(&|length| "slovo a ".repeat(length / 8));
+    // The narrowest letters make the longest rows.
+    for letter in [".", "i"] {
+        let long = time(&|length| letter.repeat(length));
+        let ratio = long.as_secs_f64() / plain.as_secs_f64();
+        assert!(ratio < 3.0, "{letter}: {ratio:.1} times slower");
+    }
 }
 
 #[test]

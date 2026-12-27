@@ -159,6 +159,55 @@ fn restore_with_force_replaces_a_damaged_database() {
     assert!(info.status.success(), "{info:?}");
 }
 
+/// A database that still opens but is damaged inside: the snapshot is checked
+/// all the same, whether the folder is given or read from the database.
+#[test]
+fn verify_goes_on_to_the_snapshot_when_the_database_is_damaged_inside() {
+    const PAGE: usize = 4096;
+    let f = fixture();
+    assert!(splatno(&f.db, &["backup"]).status.success());
+    let name = snapshots(&f).remove(0);
+    let healthy = std::fs::read(&f.db).expect("read");
+    let to = text(&f.backups);
+    let mut opened = 0;
+    for page in 1..healthy.len() / PAGE {
+        let mut spoiled = healthy.clone();
+        spoiled[page * PAGE..(page + 1) * PAGE].fill(0xFF);
+        std::fs::write(&f.db, &spoiled).expect("damage");
+        opened += usize::from(Database::open(&f.db).is_ok());
+        let verify = splatno(&f.db, &["backup", "--verify", "--to", to]);
+        assert_eq!(verify.status.code(), Some(1), "page {page}: {verify:?}");
+        let output = stdout(&verify);
+        assert!(output.contains("live database: PROBLEMS\n  "), "{output}");
+        assert!(output.contains(&format!("snapshot {name}: ok")), "{output}");
+    }
+    assert!(opened > 0);
+}
+
+/// The lock another process holds is seen, also on Linux and macOS, where an
+/// open file could be renamed.
+#[test]
+fn restore_with_force_refuses_while_another_program_has_the_database_open() {
+    let f = fixture();
+    assert!(splatno(&f.db, &["backup"]).status.success());
+    let name = snapshots(&f).remove(0);
+    let open = Database::open(&f.db).expect("open");
+    open.conn()
+        .execute_batch("PRAGMA user_version = 999")
+        .expect("a newer Splatno");
+    let to = text(&f.backups);
+    let args = ["backup", "--restore", &name, "--to", to, "--force"];
+    let refused = splatno(&f.db, &args);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(
+        stderr(&refused).contains("(restore_target_in_use)"),
+        "{refused:?}"
+    );
+    drop(open);
+    let restored = splatno(&f.db, &args);
+    assert!(restored.status.success(), "{restored:?}");
+}
+
 #[test]
 fn verify_without_a_backup_folder_checks_the_live_database() {
     let dir = tempfile::tempdir().expect("temp dir");

@@ -136,20 +136,23 @@ pub fn mark_issued(conn: &Connection, invoice: &Invoice) -> Result<bool> {
     );
     match result {
         Ok(changed) => Ok(changed == 1),
-        Err(error) if is_unique_violation(&error, "invoices.number") => {
-            Err(Error::Conflict("invoice_number_taken"))
-        }
+        Err(error) if is_number_taken(&error) => Err(Error::Conflict("invoice_number_taken")),
         Err(error) => Err(error.into()),
     }
 }
 
-fn is_unique_violation(error: &rusqlite::Error, column: &str) -> bool {
-    matches!(
-        error,
-        rusqlite::Error::SqliteFailure(failure, Some(message))
-            if failure.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-                && message.contains(column)
-    )
+/// The number belongs to another invoice: an issued one (the trigger
+/// `invoices_no_replace_number`, which SQLite runs first) or any other (the
+/// UNIQUE constraint).
+fn is_number_taken(error: &rusqlite::Error) -> bool {
+    let rusqlite::Error::SqliteFailure(failure, Some(message)) = error else {
+        return false;
+    };
+    match failure.extended_code {
+        rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER => message.starts_with("invoice_number_taken"),
+        rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => message.contains("invoices.number"),
+        _ => false,
+    }
 }
 
 /// Sets an issued invoice's status to paid. Returns `false` if it was not in

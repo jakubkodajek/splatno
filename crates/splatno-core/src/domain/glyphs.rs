@@ -35,7 +35,7 @@ pub fn is_printable(text: &str) -> bool {
     text.chars().all(|c| {
         let mut fonts = COVERAGE.iter().map(|font| font.contains(&u32::from(c)));
         match c {
-            '\n' | '\r' | '\t' => true,
+            '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => true,
             // A combining accent is set in the font of its letter, where the
             // fallback does not help, so every family must have it.
             '\u{0300}'..='\u{036F}' => fonts.all(|has| has) || is_default_ignorable(c),

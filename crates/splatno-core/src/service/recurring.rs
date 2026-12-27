@@ -219,7 +219,9 @@ pub fn run_due(db: &mut Database, actor: Actor, today: NaiveDate) -> Result<RunR
                 Ok(Step::Skipped) => {}
                 Ok(Step::NotDue) => break,
                 Err(error) => {
-                    let template = db::recurring::get(db.conn(), id)?;
+                    // The template itself may be what cannot be read; the
+                    // others still get their drafts.
+                    let template = db::recurring::get(db.conn(), id).ok().flatten();
                     report.failed.push(FailedRun {
                         template_id: id,
                         template_name: template

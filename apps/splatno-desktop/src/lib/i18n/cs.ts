@@ -457,7 +457,7 @@ export const cs = {
     removeFailed:
       "Token se nepodařilo smazat, proto napojení zůstalo beze změny. Jak token zrušit přímo v bance, vám řekne Fio.",
     tokenMayRemain:
-      "Splatno token zapomnělo a už ho nepoužije. K úložišti hesel v počítači se ale nedostalo, takže v něm token mohl zůstat. Jistotu máte, když ho zrušíte přímo u banky.",
+      "Splatno token zapomnělo a nepoužije ho, dokud účet znovu nepřipojíte nebo neobnovíte starší zálohu. K úložišti hesel v počítači se ale nedostalo, takže v něm token mohl zůstat. Jistotu máte, když ho zrušíte přímo u banky.",
     verify: "Ověřit připojení",
     verifying: "Ověřuji připojení…",
     verified: "Připojení funguje a token patří k tomuto účtu.",
@@ -811,8 +811,8 @@ export const cs = {
     backup_invalid: "Záloha je poškozená nebo neúplná, proto se nic neobnovilo. Zkuste jinou zálohu.",
     restore_target_not_empty: "Databáze už obsahuje data. Obnova by je nahradila, proto se nic nezměnilo.",
     restore_target_damaged:
-      "Současná databáze je poškozená nebo z novější verze Splatna. Obnova ji nahradí, až to výslovně povolíte.",
-    restore_target_in_use: "Databázi používá jiný program. Zavřete ho a obnovu spusťte znovu.",
+      "Současná databáze je poškozená nebo z novější verze Splatna. Než ji obnovou nahradíte, zavřete aplikaci Splatno i AI aplikace.",
+    restore_target_in_use: "Databázi používá jiný program. Zavřete aplikaci Splatno i AI aplikace a obnovu spusťte znovu.",
     ai_not_installed: "Tato AI aplikace tu není nainstalovaná. Nainstalujte ji a jednou spusťte.",
     ai_config_invalid: "Nastavení AI aplikace není platný soubor; Splatno ho nechalo beze změny. Opravte ho a zkuste to znovu.",
     ai_config_io: "Nastavení AI aplikace se nepodařilo zapsat. Podrobnosti jsou ve výpisu aplikace.",

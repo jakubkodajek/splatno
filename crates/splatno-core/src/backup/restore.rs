@@ -19,14 +19,17 @@
 //! 5. If the live file is damaged, or was written by a newer Splatno, steps
 //!    2 to 4 cannot work. With `replace_existing` it is then renamed to
 //!    `splatno.db.damaged-<time>` (never deleted: something may still be
-//!    recovered from it) and the checked copy takes its place.
+//!    recovered from it) and the checked copy takes its place. Unlike step 4
+//!    this is not safe under a program that has the file open: on Unix it
+//!    would go on writing to the renamed file. So it is refused with
+//!    `restore_target_in_use` when SQLite's locks show such a program.
 //! 6. Reopen, which migrates an older snapshot to the current schema, and
 //!    append a `restore` entry to the restored audit log.
 
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{ErrorCode, MAIN_DB};
+use rusqlite::{Connection, ErrorCode, MAIN_DB, OpenFlags, config::DbConfig};
 use serde::Serialize;
 use serde_json::json;
 
@@ -81,10 +84,11 @@ pub fn restore_snapshot(
     let (safety_copy, damaged_copy) =
         match restore_in_place(db_path, &staging.path, replace_existing, now) {
             Ok(safety_copy) => (safety_copy, None),
-            Err(error) if is_unusable(&error) => {
+            Err(error) if is_unusable(&error) || is_hidden_damage(&error, db_path) => {
                 if !replace_existing {
                     return Err(Error::Conflict("restore_target_damaged"));
                 }
+                refuse_if_in_use(db_path)?;
                 let aside = swap_files(db_path, &staging.path, now)?;
                 (None, Some(aside))
             }
@@ -152,6 +156,59 @@ fn is_unusable(error: &Error) -> bool {
             Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
         ),
         _ => false,
+    }
+}
+
+/// Whether a failure with any other SQLite code comes from damage after all.
+/// `VACUUM INTO` answers "database or disk is full" for some damaged pages,
+/// for example, so the code alone does not tell; the integrity check does. A
+/// healthy file passes it, whatever the failure was, and a locked one is
+/// never judged.
+fn is_hidden_damage(error: &Error, db_path: &Path) -> bool {
+    let Error::Database(error) = error else {
+        return false;
+    };
+    if is_locked(error) {
+        return false;
+    }
+    let check = || -> Result<String> {
+        let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db::harden(&conn)?;
+        conn.busy_timeout(db::BUSY_TIMEOUT)?;
+        Ok(conn.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?)
+    };
+    match check() {
+        Ok(answer) => answer != "ok",
+        Err(error) => is_unusable(&error),
+    }
+}
+
+fn is_locked(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+    )
+}
+
+/// Fails if another program has the database open. A connection in WAL mode
+/// keeps a shared lock on the file for as long as it is open, so nobody else
+/// can get the exclusive one (<https://www.sqlite.org/wal.html#noshm>); this
+/// works on every system and changes nothing in the file. It cannot see every
+/// program: not one that opens the file right after this, nor one that has
+/// written nothing yet (an empty `-wal`) when the damage is in the header. So
+/// the messages ask to close the programs first in any case.
+fn refuse_if_in_use(db_path: &Path) -> Result<()> {
+    let probe = || -> rusqlite::Result<()> {
+        let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        // The damaged file and its `-wal` are kept as they are.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        conn.pragma_update_and_check(None, "locking_mode", "EXCLUSIVE", |_| Ok(()))?;
+        conn.execute_batch("BEGIN EXCLUSIVE; ROLLBACK;")
+    };
+    match probe() {
+        Err(error) if is_locked(&error) => Err(Error::Conflict("restore_target_in_use")),
+        // Any other error is the damage this restore is about.
+        _ => Ok(()),
     }
 }
 
@@ -268,4 +325,35 @@ fn write_safety_copy(db: &Database, db_path: &Path, now: DateTime<Utc>) -> Resul
         return Err(error.into());
     }
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(code: i32) -> Error {
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None).into()
+    }
+
+    /// The disk may really be full, and a lock says nothing about the file.
+    #[test]
+    fn a_healthy_or_locked_database_is_not_damaged() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("splatno.db");
+        let open = Database::open(&path).expect("open");
+        let full = failure(rusqlite::ffi::SQLITE_FULL);
+        assert!(!is_unusable(&full) && !is_hidden_damage(&full, &path));
+        open.conn().execute_batch("BEGIN IMMEDIATE").expect("lock");
+        assert!(!is_hidden_damage(&full, &path));
+        drop(open);
+
+        std::fs::write(&path, b"garbage ".repeat(1000)).expect("write");
+        assert!(is_hidden_damage(&full, &path));
+        for code in [rusqlite::ffi::SQLITE_BUSY, rusqlite::ffi::SQLITE_LOCKED] {
+            assert!(!is_unusable(&failure(code)));
+            assert!(!is_hidden_damage(&failure(code), &path));
+        }
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(!is_hidden_damage(&denied.into(), &path));
+    }
 }

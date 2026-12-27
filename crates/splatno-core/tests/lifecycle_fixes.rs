@@ -211,6 +211,34 @@ fn a_payer_draft_can_be_issued_after_the_switch() {
     assert_eq!(issued.supplier.map(|s| s.vat_mode), Some(VatMode::NonPayer));
 }
 
+/// With the old VAT the total is over the QR Platba limit, without it under:
+/// a request is judged by the total that would be issued.
+#[test]
+fn a_request_after_the_switch_ignores_the_old_vat() {
+    let (mut db, customer) = ready_db();
+    set_mode(&mut db, VatMode::Payer, date(2026, 1, 1));
+    let mut item = line("Práce", dec!(1), "9000000");
+    item.vat_rate = VatRate::new(dec!(21));
+    let input = DraftInput {
+        contact_id: Some(customer.id),
+        lines: vec![item],
+        ..DraftInput::default()
+    };
+    let draft =
+        service::invoices::create_draft(&mut db, Actor::Gui, input, today()).expect("draft");
+    let err = service::approvals::request_issue(&mut db, Actor::Mcp, draft.id, today())
+        .expect_err("too much with VAT");
+    assert_eq!(err.issues()[0].code.as_str(), "qr_amount_too_large");
+
+    set_mode(&mut db, VatMode::NonPayer, date(2026, 11, 3));
+    let after = date(2026, 11, 4);
+    let request =
+        service::approvals::request_issue(&mut db, Actor::Mcp, draft.id, after).expect("request");
+    service::approvals::approve(&mut db, Actor::Gui, request.id, after).expect("approve");
+    let issued = stored(&db, draft.id);
+    assert_eq!(issued.totals.total, Amount::from_minor(900_000_000));
+}
+
 #[test]
 fn a_draft_dated_before_the_switch_keeps_its_vat() {
     let (mut db, draft) = payer_draft_after_switch(false);

@@ -107,10 +107,12 @@ token itself stays valid until it expires. To make it useless everywhere, cancel
 it at the bank; the Fio document does not say how a token is cancelled, so ask
 Fio. If the keychain is locked or refuses to delete the token (`keychain_locked`),
 nothing changes: the account stays connected, and the app says so. If the
-computer has no working keychain (`keychain_unavailable`), for example after
-restoring a backup there, the account is disconnected all the same: Splatno
-forgets the token, never uses it again and warns that it could not delete it
-from the password store. A token removed or replaced while the
+keychain cannot be reached (`keychain_unavailable`), for example after restoring
+a backup on a computer without one, the account is disconnected all the same:
+Splatno forgets the token and warns that it could not delete it from the password
+store. A token left there is not used until you connect the account again or
+restore an older backup from the time it was connected; to rule that out, cancel
+it at the bank. A token removed or replaced while the
 keychain is still asking for permission is not sent (`bank_connection_changed`).
 
 After removing the token, choose **Bez napojení** too if you do not want

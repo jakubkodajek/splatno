@@ -122,9 +122,11 @@ field. `Actor::Mcp` is refused everywhere in `service::bank`.
 1. **Issued invoices never change.** Printed columns of a non-draft
    invoice, its lines, its stored PDF and the audit log are protected by
    SQLite triggers (`0001_initial.sql`; `0010_no_replace.sql` closes
-   `INSERT OR REPLACE`), so even an outside SQLite tool
-   cannot change them. Status only moves forward. Nothing issued is
-   deleted.
+   `INSERT OR REPLACE` and `UPDATE OR REPLACE`, which delete a row without
+   firing a delete trigger), so no `INSERT`, `UPDATE` or `DELETE` in an
+   outside SQLite tool changes them. Someone who drops a trigger can;
+   backup verification then reports `schema_mismatch`. Status only moves
+   forward. Nothing issued is deleted.
 2. **Legal fields per VAT mode.** `check_issue` implements the legal-fields
    table one block per row; a non-payer can never store or print VAT.
 3. **Numbers are unique and gap-free,** allocated inside the issue

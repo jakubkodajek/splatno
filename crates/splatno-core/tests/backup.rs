@@ -472,6 +472,109 @@ fn restore_replaces_a_damaged_live_database_and_keeps_it() {
     });
 }
 
+/// Every page of the file, and the whole file, overwritten with one byte:
+/// SQLite answers differently depending on what the page held, sometimes with
+/// "database or disk is full". Whatever it says, the backup can be restored
+/// and what was there is kept.
+#[test]
+fn restore_works_whichever_page_is_damaged() {
+    const PAGE: usize = 4096;
+    let f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    drop(f.db);
+    let healthy = std::fs::read(&f.db_path).expect("read");
+    let folder = f.db_path.parent().expect("folder");
+    let pages = healthy.len() / PAGE;
+    let ranges = (0..pages)
+        .map(|page| page * PAGE..(page + 1) * PAGE)
+        .chain(std::iter::once(0..healthy.len()));
+    let mut swapped = 0;
+    for range in ranges {
+        for fill in [0x00, 0xFF, 0x5A] {
+            let what = format!("{range:?} filled with {fill:#x}");
+            std::fs::remove_dir_all(folder).expect("clean");
+            std::fs::create_dir(folder).expect("folder");
+            let mut spoiled = healthy.clone();
+            spoiled[range.clone()].fill(fill);
+            std::fs::write(&f.db_path, &spoiled).expect("damage");
+
+            let snapshot = &report.snapshot.path;
+            let restored = backup::restore_snapshot(&f.db_path, snapshot, Actor::Cli, true, now())
+                .unwrap_or_else(|error| panic!("{what}: {error}"));
+            match (restored.damaged_copy, restored.safety_copy) {
+                (Some(aside), None) => {
+                    swapped += 1;
+                    assert_eq!(std::fs::read(aside).expect("read"), spoiled, "{what}");
+                }
+                (None, Some(copy)) => assert!(copy.exists(), "{what}"),
+                other => panic!("{what}: nothing kept: {other:?}"),
+            }
+            let db = Database::open(&f.db_path).expect("open");
+            assert_eq!(contact_count(&db), 1, "{what}");
+            assert!(backup::verify_database(&db).expect("verify").is_empty());
+        }
+    }
+    assert!(swapped > pages, "{swapped} of {}", 3 * (pages + 1));
+}
+
+/// Checking a damaged database ends with a list of problems, not an error.
+#[test]
+fn damage_that_stops_the_check_is_a_problem() {
+    const PAGE: usize = 4096;
+    let f = fixture();
+    drop(f.db);
+    let healthy = std::fs::read(&f.db_path).expect("read");
+    let mut found = 0;
+    for page in 1..healthy.len() / PAGE {
+        let mut spoiled = healthy.clone();
+        spoiled[page * PAGE..(page + 1) * PAGE].fill(0xFF);
+        std::fs::write(&f.db_path, &spoiled).expect("damage");
+        if let Ok(db) = Database::open(&f.db_path) {
+            let problems =
+                backup::verify_database(&db).unwrap_or_else(|error| panic!("page {page}: {error}"));
+            assert!(!problems.is_empty(), "page {page}");
+            found += usize::from(problems.iter().any(|p| p.code == "database_unreadable"));
+        }
+    }
+    assert!(found > 0, "no page stops the check any more");
+}
+
+/// On Unix an open file can be renamed, and the program that has it open
+/// would go on writing invoices into the file put aside.
+#[test]
+fn restore_does_not_rename_a_database_another_program_has_open() {
+    type Damage = fn(&Database, &Path);
+    let damages: [(&str, Damage); 2] = [
+        ("written by a newer Splatno", |open, _| {
+            open.conn()
+                .pragma_update(None, "user_version", 999)
+                .expect("version");
+        }),
+        ("not a database any more", |open, path| {
+            // Otherwise the good pages in the `-wal` would hide the damage.
+            let sql = "PRAGMA wal_checkpoint(FULL)";
+            open.conn()
+                .query_row(sql, [], |_| Ok(()))
+                .expect("checkpoint");
+            std::fs::write(path, b"garbage ".repeat(1000)).expect("write");
+        }),
+    ];
+    for (what, damage) in damages {
+        let f = fixture();
+        let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+        damage(&f.db, &f.db_path);
+        let restore =
+            || backup::restore_snapshot(&f.db_path, &report.snapshot.path, Actor::Cli, true, now());
+        let err = restore().expect_err("open elsewhere");
+        assert_eq!(err.code(), "restore_target_in_use", "{what}");
+        let left = names(f.db_path.parent().expect("folder"));
+        assert!(!left.iter().any(|n| n.contains("damaged")), "{left:?}");
+
+        drop(f.db);
+        assert!(restore().expect("closed").damaged_copy.is_some(), "{what}");
+    }
+}
+
 #[test]
 fn restore_moves_the_side_files_of_a_damaged_database_away() {
     let f = fixture();

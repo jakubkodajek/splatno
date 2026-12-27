@@ -151,20 +151,30 @@ fn list(root: &Path) -> Result<()> {
 fn verify(db_path: &Path, args: &BackupArgs) -> Result<()> {
     let (live_ok, configured) = match open(db_path) {
         Ok(db) => {
-            let live = backup::verify_database(&db)?;
-            out(format_args!(
-                "live database: {}",
-                if live.is_empty() { "ok" } else { "PROBLEMS" }
-            ));
-            print_problems(&live);
-            let settings = service::settings::backup_settings(&db)?;
-            (live.is_empty(), settings.target_dir)
+            let live_ok = match backup::verify_database(&db) {
+                Ok(live) => {
+                    out(format_args!(
+                        "live database: {}",
+                        if live.is_empty() { "ok" } else { "PROBLEMS" }
+                    ));
+                    print_problems(&live);
+                    live.is_empty()
+                }
+                Err(error) => live_failed(&error.into()),
+            };
+            // The folder may be on the damaged page.
+            match service::settings::backup_settings(&db) {
+                Ok(settings) => (live_ok, settings.target_dir),
+                Err(error) => {
+                    err(format_args!(
+                        "cannot read the backup folder from the database: {}",
+                        report_line(&error.into())
+                    ));
+                    (false, None)
+                }
+            }
         }
-        Err(error) => {
-            out(format_args!("live database: PROBLEMS"));
-            out(format_args!("  {}", report_line(&error)));
-            (false, None)
-        }
+        Err(error) => (live_failed(&error), None),
     };
 
     let root = args.to.clone().or(configured);
@@ -195,6 +205,13 @@ fn verify(db_path: &Path, args: &BackupArgs) -> Result<()> {
     }
     ensure!(live_ok && report.is_ok(), "verification found problems");
     Ok(())
+}
+
+/// Says that the live database could not be checked; always false.
+fn live_failed(error: &anyhow::Error) -> bool {
+    out(format_args!("live database: PROBLEMS"));
+    out(format_args!("  {}", report_line(error)));
+    false
 }
 
 fn restore(db_path: &Path, args: &BackupArgs) -> Result<()> {

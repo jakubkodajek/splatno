@@ -50,20 +50,9 @@ impl std::fmt::Debug for Io<'_> {
 /// Listing what is due is information, not a failure: an overdue invoice
 /// never fails the run, so a scheduler reports only real errors.
 ///
-/// Errors are printed as their codes; the programs use [`run_worded`].
-pub fn run(db: &mut Database, actor: Actor, today: NaiveDate, io: &Io<'_>) -> bool {
-    let word = with_code;
-    steps(db, actor, today, &Log { io, word })
-}
-
-/// The same with errors in sentences that say what to do, for a log that a
-/// person reads.
+/// Errors are sentences that say what to do, for a log that a person reads.
 pub fn run_worded(db: &mut Database, actor: Actor, today: NaiveDate, io: &Io<'_>) -> bool {
-    let word = terminal::describe;
-    steps(db, actor, today, &Log { io, word })
-}
-
-fn steps(db: &mut Database, actor: Actor, today: NaiveDate, log: &Log<'_>) -> bool {
+    let log = &Log { io };
     let steps = [
         create_drafts(db, actor, today, log),
         back_up(db, actor, log),
@@ -80,10 +69,9 @@ fn steps(db: &mut Database, actor: Actor, today: NaiveDate, log: &Log<'_>) -> bo
     ok
 }
 
-/// Where the lines go and how an error is written in them.
+/// Where the lines go.
 struct Log<'a> {
     io: &'a Io<'a>,
-    word: fn(&Error) -> String,
 }
 
 impl Log<'_> {
@@ -97,7 +85,7 @@ impl Log<'_> {
 
     /// Says why a step failed; always false, the step's result.
     fn failed(&self, step: &str, error: &Error) -> bool {
-        self.err(format_args!("{step}: {}", (self.word)(error)));
+        self.err(format_args!("{step}: {}", terminal::describe(error)));
         false
     }
 }
@@ -235,8 +223,7 @@ fn list_obligations(db: &Database, today: NaiveDate, log: &Log<'_>) -> bool {
 /// connected, and no names or amounts of movements, because a scheduler
 /// keeps the output in its log.
 pub fn sync_banks(db: &mut Database, actor: Actor, io: &Io<'_>) -> bool {
-    let word = terminal::describe;
-    sync_accounts(db, actor, &Log { io, word })
+    sync_accounts(db, actor, &Log { io })
 }
 
 fn sync_accounts(db: &mut Database, actor: Actor, log: &Log<'_>) -> bool {
@@ -279,14 +266,6 @@ pub fn print_sync(who: &str, report: &bank::SyncReport, io: &Io<'_>) {
             "{who}: the bank moved movement {} from {} to {}; Splatno keeps the first day",
             movement.bank_ref, movement.stored_on, movement.reported_on
         ));
-    }
-}
-
-/// The message with the code that `docs/bank-sync.md` explains.
-fn with_code(error: &Error) -> String {
-    match error {
-        Error::Bank(bank) => format!("{bank} ({})", bank.code()),
-        other => other.to_string(),
     }
 }
 

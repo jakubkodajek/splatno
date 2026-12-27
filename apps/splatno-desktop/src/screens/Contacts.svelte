@@ -40,6 +40,9 @@
   /** Counts the forms opened, so a save can tell whether its own is still
    *  the open one. */
   let opening = 0;
+  /** The running save; true once it is stored. Another contact opens only
+   *  then: a refused save has to be put right here, or its text is gone. */
+  let saving: Promise<boolean> | null = null;
 
   async function loadList(): Promise<void> {
     try {
@@ -64,6 +67,7 @@
   async function select(id: number): Promise<void> {
     try {
       const contact = await api.getContact(id);
+      if (saving && !(await saving)) return;
       opening += 1;
       selectedId = id;
       selectedDesign = contact.design_id;
@@ -93,7 +97,8 @@
     };
   }
 
-  function startNew(): void {
+  async function startNew(): Promise<void> {
+    if (saving && !(await saving)) return;
     opening += 1;
     selectedId = null;
     form = blank();
@@ -143,7 +148,13 @@
   }
 
   async function save(): Promise<void> {
-    if (!form) return;
+    saving = store();
+    await saving;
+    saving = null;
+  }
+
+  async function store(): Promise<boolean> {
+    if (!form) return false;
     const sent = $state.snapshot(form);
     const formId = selectedId;
     const opened = opening;
@@ -163,8 +174,10 @@
         error = null;
       }
       await loadList();
+      return true;
     } catch (e) {
       error = e as CommandError;
+      return false;
     } finally {
       busy = false;
     }

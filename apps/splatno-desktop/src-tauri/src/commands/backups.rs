@@ -90,9 +90,11 @@ fn set_folder(state: &AppState, folder: &str) -> CommandResult<()> {
         let issue = Issue::new(IssueCode::Required, "target_dir");
         return Err(CommandError::validation(vec![issue]));
     }
+    let current = state.with_db(|db| Ok(settings::backup_settings(db)?))?;
+    let changed = current.target_dir.as_deref() != Some(Path::new(folder));
     let settings = BackupSettings {
         target_dir: Some(folder.into()),
-        ..state.with_db(|db| Ok(settings::backup_settings(db)?))?
+        ..current
     };
     // Before the folder is looked up: a relative one would be looked up in
     // whatever folder the app was started from.
@@ -107,8 +109,9 @@ fn set_folder(state: &AppState, folder: &str) -> CommandResult<()> {
         backup::check_target(Path::new(folder), db_path)?;
     }
     state.with_db(|db| Ok(settings::save_backup_settings(db, Actor::Gui, settings)?))?;
-    // It was about the old folder, unless it is about the data.
-    if state.backup_problem() != Some(BACKUP_DATA_DAMAGED) {
+    // It was about the old folder, unless it is about the data. Saving the
+    // same folder again puts nothing right.
+    if changed && state.backup_problem() != Some(BACKUP_DATA_DAMAGED) {
         state.set_backup_problem(None);
     }
     Ok(())
@@ -190,6 +193,22 @@ mod tests {
         assert_eq!(gone.problem, Some("backup_folder_missing"));
         let error = back_up(&bench.state).expect_err("no folder");
         assert_eq!(error.code, "backup_folder_missing");
+    }
+
+    #[test]
+    fn only_another_folder_clears_what_went_wrong() {
+        let bench = Bench::new();
+        let folders = ["one", "two"].map(|name| {
+            let folder = bench.folder.join(name);
+            std::fs::create_dir(&folder).expect("backup folder");
+            folder.display().to_string()
+        });
+        set_folder(&bench.state, &folders[0]).expect("saved");
+        bench.state.set_backup_problem(Some("io_error"));
+        set_folder(&bench.state, &folders[0]).expect("saved again");
+        assert_eq!(bench.state.backup_problem(), Some("io_error"));
+        set_folder(&bench.state, &folders[1]).expect("another one");
+        assert_eq!(bench.state.backup_problem(), None);
     }
 
     #[test]

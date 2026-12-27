@@ -152,20 +152,43 @@
 // `width` is broken into lines that fit; all other text stays byte for byte
 // what the invoice holds. Plain line breaks, not zero-width spaces, so text
 // copied from the PDF has no invisible characters.
+//
+// Issuing renders while it holds the database's write lock, so this must be
+// cheap for the longest texts a draft may hold. Measuring after every letter
+// is not. A row holds about as many letters as the one before it, so the
+// search for its end starts there, in steps that double, and then halves the
+// interval found: a few measurements per row.
 // Needs a known context (`measure`).
 #let long-word = regex("\\S{16,}")
 #let fit(body, width) = body.replace(long-word, m => {
   if measure(m.text).width <= width { return m.text }
+  let letters = m.text.clusters()
   let rows = ()
-  let row = ""
-  for letter in m.text.clusters() {
-    if row != "" and measure(row + letter).width > width {
-      rows.push(row)
-      row = ""
+  let start = 0
+  let guess = calc.max(1, int(letters.len() * (width / measure(m.text).width)))
+  while start < letters.len() {
+    let left = letters.len() - start
+    let fits(count) = measure(letters.slice(start, count: count).join()).width <= width
+    // `good` letters fit (one always goes on the row), `bad` ones do not.
+    let good = 1
+    let bad = left + 1
+    let step = 1
+    let try = calc.min(guess, left)
+    while bad - good > 1 {
+      if try <= good or try >= bad { try = calc.quo(good + bad, 2) }
+      if fits(try) {
+        good = try
+        try += step
+      } else {
+        bad = try
+        try -= step
+      }
+      step *= 2
     }
-    row += letter
+    rows.push(letters.slice(start, count: good).join())
+    start += good
+    guess = good
   }
-  rows.push(row)
   rows.join("\n")
 })
 

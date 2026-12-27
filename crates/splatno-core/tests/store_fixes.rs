@@ -168,6 +168,70 @@ fn issued_rows_cannot_be_replaced() {
     service::documents::issued_pdf(&mut db, issued.id).expect("the PDF is still there");
 }
 
+/// `UPDATE OR REPLACE` on a draft deletes the issued row whose key it takes,
+/// also without firing a delete trigger. Outside tools have foreign keys off.
+#[test]
+fn an_update_of_a_draft_cannot_replace_issued_rows() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let issued =
+        service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
+    let other = demo_draft(&mut db, Actor::Gui, &customer);
+    let (issued_id, draft_id) = (issued.id.to_string(), other.id.to_string());
+    let line = "(SELECT min(id) FROM invoice_lines WHERE invoice_id = ?1)";
+    let draft_line = "(SELECT min(id) FROM invoice_lines WHERE invoice_id = ?2)";
+    let invoice_rowid = "(SELECT rowid FROM invoices WHERE id = ?1)";
+    let statements = [
+        (
+            format!("UPDATE OR REPLACE invoice_lines SET id = {line} WHERE id = {draft_line}"),
+            "invoice_locked",
+        ),
+        (
+            format!("UPDATE OR REPLACE invoice_lines SET rowid = {line} WHERE id = {draft_line}"),
+            "invoice_locked",
+        ),
+        (
+            "UPDATE OR REPLACE invoices SET id = ?1 WHERE id = ?2".to_owned(),
+            "invoice_locked",
+        ),
+        (
+            format!("UPDATE OR REPLACE invoices SET rowid = {invoice_rowid} WHERE id = ?2"),
+            "invoice_locked",
+        ),
+        (
+            "UPDATE OR REPLACE invoices
+             SET number = (SELECT number FROM invoices WHERE id = ?1) WHERE id = ?2"
+                .to_owned(),
+            "invoice_number_taken",
+        ),
+        (
+            format!(
+                "INSERT OR REPLACE INTO invoices (rowid, id, due_days, currency, language,
+                     created_by, created_at, updated_at, status)
+                 SELECT {invoice_rowid}, 'new', due_days, currency, language, created_by,
+                     created_at, updated_at, 'draft'
+                 FROM invoices WHERE id = ?2"
+            ),
+            "invoice_locked",
+        ),
+    ];
+    for foreign_keys in [true, false] {
+        db.conn()
+            .pragma_update(None, "foreign_keys", foreign_keys)
+            .expect("foreign keys");
+        for (sql, code) in &statements {
+            let err = db
+                .conn()
+                .execute(sql, params![issued_id, draft_id])
+                .expect_err(sql);
+            assert!(err.to_string().contains(code), "{sql}: {err}");
+        }
+    }
+    let kept = |id| db::invoices::get(db.conn(), id).expect("get");
+    assert_eq!(kept(issued.id), Some(issued));
+    assert_eq!(kept(other.id), Some(other));
+}
+
 /// A file at version 9 gains the triggers and keeps its rows.
 #[test]
 fn version_9_file_gains_the_replace_triggers() {

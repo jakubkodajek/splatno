@@ -211,6 +211,10 @@ impl AppState {
 /// The daily backup; returns the code of what was wrong. If today's backup
 /// exists already, the data are checked here: the earlier run may have been
 /// the OS scheduler's, whose findings only its log has.
+///
+/// The caller holds the shared connection meanwhile. That is short: under
+/// 10 ms on the demo data and 0.15 s for 1000 invoices (48 MB), in an
+/// unoptimised build and with the file in the disk cache.
 fn due_backup(db: &Database) -> Option<&'static str> {
     let damaged = match backup::run_due_backup(db, Actor::Gui, chrono::Utc::now()) {
         Ok(DueBackup::NotConfigured) => return None,
