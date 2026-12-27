@@ -1,4 +1,4 @@
-//! `splatno backup`, `splatno export` and the backup step of `run-due`.
+//! `splatno backup` and `splatno export`.
 //!
 //! ```text
 //! splatno backup                          back up now, then apply retention
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::Utc;
 use clap::Args;
-use splatno_core::backup::{self, BackupProblem, DueBackup, SNAPSHOTS_DIR};
+use splatno_core::backup::{self, BackupProblem, SNAPSHOTS_DIR};
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::backup::BackupSettings;
 use splatno_core::{Database, export, service};
@@ -290,30 +290,6 @@ pub fn export(db_path: &Path, to: &Path) -> Result<()> {
         "stored documents do not match their hashes",
         &report.problems,
     )
-}
-
-/// The backup step of `splatno run-due`.
-pub fn run_due_step(db: &Database) -> Result<()> {
-    match backup::run_due_backup(db, ACTOR, Utc::now())? {
-        DueBackup::NotConfigured => {
-            err(format_args!("backup: skipped, no backup folder configured"));
-            Ok(())
-        }
-        DueBackup::AlreadyDone { snapshot } => {
-            err(format_args!("backup: already done today ({snapshot})"));
-            Ok(())
-        }
-        DueBackup::Done(outcome) => {
-            out(format_args!(
-                "backup: {}",
-                outcome.snapshot.snapshot.path.display()
-            ));
-            fail_on_problems(
-                "stored documents do not match their hashes",
-                &outcome.snapshot.problems,
-            )
-        }
-    }
 }
 
 fn warn_same_volume() {

@@ -11,6 +11,7 @@ use splatno_core::domain::invoice::{DraftInput, Invoice};
 use splatno_core::domain::language::Language;
 use splatno_core::domain::profile::VatModeChange;
 use splatno_core::domain::vat::{VatMode, VatRate};
+use splatno_core::error::{Issue, IssueCode};
 use splatno_core::output::pdf::{self, RenderKind};
 use splatno_core::{Database, Error, db, service};
 
@@ -305,6 +306,30 @@ fn issue_fails_when_qr_platba_cannot_be_built() {
 
     // The preview still works, without the code.
     service::documents::render_preview(&mut db, draft.id, today()).expect("preview");
+}
+
+/// The refusal names the total. The last amount that fits is issued.
+#[test]
+fn a_total_too_large_for_the_qr_code_is_named() {
+    let (mut db, customer) = ready_db();
+    let mut draft = |price: &str| {
+        let input = DraftInput {
+            contact_id: Some(customer.id),
+            lines: vec![line("Big", dec!(1), price)],
+            ..DraftInput::default()
+        };
+        service::invoices::create_draft(&mut db, Actor::Gui, input, today()).expect("draft")
+    };
+    let (too_large, fits) = (draft("10000000"), draft("9999999.99"));
+    let issue_too_large = [Issue::new(IssueCode::QrAmountTooLarge, "total")];
+    let err = service::issuing::issue_invoice(&mut db, Actor::Gui, too_large.id, today())
+        .expect_err("no QR, no issue");
+    assert_eq!(err.issues(), issue_too_large);
+    // An AI hears it already when it asks.
+    let err = service::approvals::request_issue(&mut db, Actor::Mcp, too_large.id, today())
+        .expect_err("nobody could approve it");
+    assert_eq!(err.issues(), issue_too_large);
+    issue(&mut db, &fits);
 }
 
 #[test]

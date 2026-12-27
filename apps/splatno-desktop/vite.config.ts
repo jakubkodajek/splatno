@@ -14,6 +14,11 @@ export default defineConfig({
     fs: { allow: [".", "../../crates/splatno-core/assets/fonts"] },
   },
   build: {
+    // On macOS the window uses the web view of the system. Safari 16.1 is the
+    // first Safari of macOS 13; macOS 11 and 12 got Safari 16 only as an
+    // update (Apple, Safari 16 and 16.1 release notes). That is why
+    // tauri.conf.json sets minimumSystemVersion 13.0; Tauri's default is
+    // 10.13. Change the two together.
     target: ["es2022", "safari16"],
     outDir: "dist",
     emptyOutDir: true,

@@ -26,6 +26,7 @@ use crate::domain::vat::VatMode;
 use crate::error::{Error, Issue, IssueCode, Result, check};
 use crate::money::Currency;
 use crate::output::pdf::{self, RenderKind};
+use crate::output::spayd;
 use crate::service::invoices::{compute_totals, load_draft};
 use crate::service::{approvals, require_gui};
 
@@ -92,6 +93,7 @@ pub(crate) fn issue_in_transaction(
         ctx.invoice,
     ));
     check(issues)?;
+    check_qr_amount(&invoice).map_or(Ok(()), |issue| Err(Error::QrPlatba(issue)))?;
     let prints_dic = mode.prints_supplier_dic(validation::customer_is_domestic(&ctx));
     // check_issue reports a missing profile, contact or account as issues, so
     // these are present here; the `else` branch only satisfies the compiler.
@@ -158,6 +160,14 @@ pub(crate) fn issue_in_transaction(
         }),
     )?;
     Ok(invoice)
+}
+
+/// A total the QR Platba code cannot carry. A CZK invoice is never issued
+/// without its code (`output::pdf`), so the user has to hear about the total
+/// and not about a failed rendering.
+pub(crate) fn check_qr_amount(invoice: &Invoice) -> Option<Issue> {
+    let too_large = invoice.currency == Currency::Czk && invoice.totals.total > spayd::MAX_AMOUNT;
+    too_large.then(|| Issue::new(IssueCode::QrAmountTooLarge, "total"))
 }
 
 /// Removes the VAT rates from a draft written while the supplier was a VAT

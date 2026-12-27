@@ -37,6 +37,9 @@
   let error = $state<CommandError | null>(null);
   let notice = $state<string | null>(null);
   let busy = $state(false);
+  /** Counts the forms opened, so a save can tell whether its own is still
+   *  the open one. */
+  let opening = 0;
 
   async function loadList(): Promise<void> {
     try {
@@ -61,6 +64,7 @@
   async function select(id: number): Promise<void> {
     try {
       const contact = await api.getContact(id);
+      opening += 1;
       selectedId = id;
       selectedDesign = contact.design_id;
       form = toForm(contact);
@@ -90,6 +94,7 @@
   }
 
   function startNew(): void {
+    opening += 1;
     selectedId = null;
     form = blank();
     error = null;
@@ -139,18 +144,24 @@
 
   async function save(): Promise<void> {
     if (!form) return;
+    const sent = $state.snapshot(form);
+    const formId = selectedId;
+    const opened = opening;
     busy = true;
     try {
-      const data = payload($state.snapshot(form));
+      const data = payload(sent);
       const saved =
-        selectedId === null
-          ? await api.createContact(data)
-          : await api.updateContact(selectedId, data);
-      selectedId = saved.id;
-      selectedDesign = saved.design_id;
-      form = toForm(saved);
-      notice = i18n.m.common.saved;
-      error = null;
+        formId === null ? await api.createContact(data) : await api.updateContact(formId, data);
+      // Another contact opened meanwhile stays open.
+      if (opening === opened) {
+        selectedId = saved.id;
+        selectedDesign = saved.design_id;
+        // What was typed during the save stays, still unsaved.
+        const typedOn = JSON.stringify($state.snapshot(form)) !== JSON.stringify(sent);
+        if (!typedOn) form = toForm(saved);
+        notice = typedOn ? null : i18n.m.common.saved;
+        error = null;
+      }
       await loadList();
     } catch (e) {
       error = e as CommandError;

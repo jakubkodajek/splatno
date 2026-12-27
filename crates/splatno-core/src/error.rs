@@ -58,6 +58,12 @@ pub enum Error {
     #[error("PDF rendering failed: {0}")]
     Render(String),
 
+    /// The invoice cannot have the QR Platba code it must be issued with. The
+    /// same code as [`Error::Render`], because that is where it used to come
+    /// out; the issue says what is wrong.
+    #[error("PDF rendering failed: qr_platba: {0}")]
+    QrPlatba(Issue),
+
     /// A stored document no longer matches the SHA-256 recorded when it was
     /// written: the database file was changed outside Splatno or is damaged.
     #[error("stored {kind} of invoice {invoice_id} does not match its SHA-256")]
@@ -89,7 +95,7 @@ impl Error {
             Error::SchemaTooNew { .. } => "schema_too_new",
             Error::BackupInvalid(_) => "backup_invalid",
             Error::Bank(error) => error.code(),
-            Error::Render(_) => "render_failed",
+            Error::Render(_) | Error::QrPlatba(_) => "render_failed",
             Error::DocumentCorrupted { .. } => "document_corrupted",
             Error::Database(_) => "database_error",
             Error::Json(_) => "serialization_error",
@@ -97,10 +103,11 @@ impl Error {
         }
     }
 
-    /// The validation issues, if this is a validation error.
+    /// The fields that have to be put right, if the error is about any.
     pub fn issues(&self) -> &[Issue] {
         match self {
             Error::Validation(issues) => issues,
+            Error::QrPlatba(issue) => std::slice::from_ref(issue),
             _ => &[],
         }
     }
@@ -143,6 +150,8 @@ text_enum! {
         /// The text holds a character that is invisible or that no invoice
         /// font has (an emoji, for example).
         UnsupportedCharacter => "unsupported_character",
+        /// The total in CZK is more than a QR Platba code can carry.
+        QrAmountTooLarge => "qr_amount_too_large",
     }
 }
 

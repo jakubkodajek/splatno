@@ -5,10 +5,11 @@
   import PaymentSuggestions from "../components/PaymentSuggestions.svelte";
   import { api } from "../lib/api";
   import { date, money } from "../lib/format";
-  import { i18n } from "../lib/i18n/index.svelte";
+  import { errorMessage, i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
   import { router } from "../lib/router.svelte";
   import type {
+    BackupStatus,
     BankOverview,
     CommandError,
     ConnectionView,
@@ -26,6 +27,7 @@
   let bank = $state<BankOverview | null>(null);
   let connections = $state<ConnectionView[]>([]);
   let bankArea: HTMLDivElement | undefined = $state();
+  let backup = $state<BackupStatus | null>(null);
 
   const exact = $derived(
     (bank?.suggestions ?? []).filter((s) => s.candidates.some((c) => c.kind === "exact")),
@@ -42,11 +44,15 @@
     }
   }
 
-  /** The timer must not move the rows just before a click that cannot be
-   *  taken back. It tries again next time. */
-  function reloadBankUnlessInUse(): void {
-    if (!bankArea?.matches(":hover, :focus-within")) loadBank();
+  async function loadBackup(): Promise<void> {
+    try {
+      backup = await api.backupStatus();
+    } catch {
+      // An extra here too: Nastavení shows the error.
+      backup = null;
+    }
   }
+
 
   async function onBankChanged(): Promise<void> {
     await loadBank();
@@ -56,7 +62,18 @@
   $effect(() => {
     void refresh.tick;
     loadBank();
-    const timer = setInterval(reloadBankUnlessInUse, BANK_RELOAD_MS);
+    loadBackup();
+    // The backup at start ends within the first interval. Asking more often
+    // would keep waking up an external disk.
+    let backupChecked = false;
+    const timer = setInterval(() => {
+      // The timer must not move the rows just before a click that cannot be
+      // taken back. It tries again next time.
+      if (bankArea?.matches(":hover, :focus-within")) return;
+      loadBank();
+      if (!backupChecked) loadBackup();
+      backupChecked = true;
+    }, BANK_RELOAD_MS);
     return () => clearInterval(timer);
   });
 
@@ -137,6 +154,21 @@
     {/if}
 
     <div class="bank" bind:this={bankArea}>
+      {#if backup && (backup.folder === null || backup.problem !== null)}
+        <section class="card" aria-labelledby="backup-notice">
+          <h2 id="backup-notice">{i18n.m.backups.title}</h2>
+          <p class="warning">
+            {backup.problem === null
+              ? i18n.m.backups.off
+              : errorMessage({ code: backup.problem, issues: [] })}
+          </p>
+          <div>
+            <button onclick={() => router.go({ name: "settings", section: "backups" })}>
+              {i18n.m.backups.open}
+            </button>
+          </div>
+        </section>
+      {/if}
       <BankNotices
         {connections}
         reversed={bank?.reversed_payments ?? []}

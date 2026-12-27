@@ -49,8 +49,11 @@ Get-FileHash -Algorithm SHA256 *-setup.exe
 ```
 
 The `.dmg` needs macOS 13 or later (`minimumSystemVersion` in
-`tauri.conf.json`): the frontend is built for Safari 16 (`vite.config.ts`), and
-macOS 13 is the first version whose own web view is that new.
+`tauri.conf.json`; Tauri's default is 10.13): the frontend is built for Safari
+16 (`vite.config.ts`), and macOS 13 is the first version that came with it.
+macOS 11 and 12 got Safari 16 only as an update (Apple, [Safari 16
+release notes](https://developer.apple.com/documentation/safari-release-notes/safari-16-release-notes)
+and [16.1](https://developer.apple.com/documentation/safari-release-notes/safari-16_1-release-notes)).
 
 ## How the workflow keeps a compromised dependency out of reach
 

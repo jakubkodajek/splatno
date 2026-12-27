@@ -39,8 +39,14 @@ pub const BACKUP_DATA_DAMAGED: &str = "backup_data_damaged";
 /// `Splatno mcp` open the same file.
 pub fn database_path() -> Option<PathBuf> {
     std::env::var_os(DB_ENV)
-        .map(PathBuf::from)
+        .map(|path| absolute(PathBuf::from(path)))
         .or_else(paths::default_database_path)
+}
+
+/// AI apps get this path in their settings and start Splatno from a folder
+/// of their own, where a relative one would name another file.
+pub fn absolute(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 impl AppState {
@@ -246,6 +252,14 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_relative_database_path_becomes_absolute() {
+        let path = absolute(PathBuf::from("demo").join("splatno.db"));
+        assert!(path.is_absolute(), "{}", path.display());
+        assert!(path.ends_with(PathBuf::from("demo").join("splatno.db")));
+        assert_eq!(absolute(path.clone()), path);
     }
 
     /// While a sync waits for the bank, the other commands can read and

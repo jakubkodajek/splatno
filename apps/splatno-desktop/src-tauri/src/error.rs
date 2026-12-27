@@ -15,7 +15,8 @@ pub struct CommandError {
     /// Stable code such as `validation_failed`, `invoice_locked` or
     /// `draft_changed_since_request`.
     pub code: String,
-    /// Field problems for `validation_failed`; empty otherwise.
+    /// Field problems for `validation_failed` and a missing QR Platba code
+    /// (`render_failed`); empty otherwise.
     pub issues: Vec<Issue>,
     /// The booking day the error is about; only for `bank_movement_changed`.
     #[serde(skip_serializing_if = "Option::is_none")]

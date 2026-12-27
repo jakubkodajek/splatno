@@ -218,3 +218,19 @@ Template:
 - Blockers / open questions: unchanged: no real bank request and no real
   keychain yet; what a wrong clock can still hide is listed in
   `docs/bank-sync.md`.
+
+## 2026-12-27 - no-errors
+- Done: a bug hunt over the whole app and the fixes (8897383), then their
+  integration: `splatno-desktop run-due` and the CLI share one implementation,
+  backup folder and "back up now" in Settings, a notice on the dashboard while
+  backups are off or fail, restore over a damaged database, complete export,
+  migration 0010, date bounds, unprintable characters refused, new Windows data
+  folder, truthful message when a bank token may remain, no EUR in the draft
+  editor, a clear refusal of totals QR Platba cannot carry.
+- State: branch claude/project-thread-fc24au; reports with the check output in
+  `.work/no-errors/fix-*/report.md`. Run on Linux only.
+- Next: Jakub decides the open questions below, then PR and release.
+- Blockers / open questions: a wider number pattern within a year, a way to
+  change the default bank account, whether a new customer can be "late" for last
+  month; text typed during a save in Odvody a daně is still lost, and closing the
+  window with unsaved changes does not ask; nothing ran on Windows or macOS.

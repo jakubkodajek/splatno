@@ -116,6 +116,9 @@ fn a_failed_step_and_wrong_arguments_have_their_exit_codes() {
     let output = finish(start(&["--db", other_text], &folder.db()));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(other.exists());
+    // The words of `splatno run-due`.
+    assert!(text(&output.stderr).contains("note: no database at"));
+    assert!(text(&failed.stderr).contains("it is not created automatically"));
 }
 
 /// A scheduler or `| head` may close the streams while the work goes on.

@@ -4,7 +4,7 @@
 import type { Uuid } from "./types";
 
 /** A part of Settings that other screens link to. */
-export type SettingsSection = "obligations" | "bank";
+export type SettingsSection = "obligations" | "bank" | "backups";
 
 export type Route =
   | { name: "dashboard" }

@@ -271,3 +271,20 @@ fn a_full_disk_under_stdout_is_reported_but_does_not_fail_run_due() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(stderr(&output).contains("cannot print the results"));
 }
+
+/// The scheduler's log says what to do and names the failure once.
+#[test]
+fn a_failed_step_of_run_due_is_worded() {
+    let f = fixture();
+    std::fs::remove_dir(&f.backups).expect("unplug the disk");
+    let output = splatno(&f.db, &["run-due"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let errors = stderr(&output);
+    let line = "backup: the backup folder does not exist or is not connected; it is not created \
+                automatically (backup_folder_missing)\n";
+    assert!(errors.contains(line), "{errors}");
+    assert_eq!(errors.matches("Error: ").count(), 1, "{errors}");
+    assert!(errors.ends_with("Error: some scheduled work failed; see the messages above\n"));
+    // The later steps still ran.
+    assert!(stdout(&output).contains("obligations: "), "{output:?}");
+}

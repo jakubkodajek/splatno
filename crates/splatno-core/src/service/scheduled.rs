@@ -1,14 +1,13 @@
-//! Everything `run-due` does, for the OS scheduler: the desktop app serves
-//! it as `splatno-desktop run-due`, because its installers do not contain the
-//! CLI (`docs/scheduling.md`).
+//! Everything `run-due` does, for the OS scheduler: `splatno run-due`, and
+//! `splatno-desktop run-due`, because the desktop installers do not contain
+//! the CLI (`docs/scheduling.md`).
 //!
 //! The lines are a log in English for a scheduler, with stable codes in them,
-//! not wording for a window; that is why they may come from core. They match
-//! those of `splatno run-due`. The caller passes the two streams in, because
-//! only a front end may own stdout, and must not panic when nobody reads
-//! them any more: a scheduler may close them.
+//! not wording for a window; that is why they may come from core. The caller
+//! passes the two streams in, because only a front end may own stdout, and
+//! must not panic when nobody reads them any more: a scheduler may close them.
 
-use std::fmt::{Arguments, Display};
+use std::fmt::Arguments;
 
 use chrono::NaiveDate;
 
@@ -22,7 +21,7 @@ use crate::domain::language::Language;
 use crate::domain::obligations::deadlines::Deadline;
 use crate::error::Error;
 use crate::money::{Amount, Currency};
-use crate::output::format;
+use crate::output::{format, terminal};
 
 /// Where the steps reach out of the database. The traits let tests stand in
 /// for the bank and the keychain.
@@ -50,93 +49,125 @@ impl std::fmt::Debug for Io<'_> {
 ///
 /// Listing what is due is information, not a failure: an overdue invoice
 /// never fails the run, so a scheduler reports only real errors.
+///
+/// Errors are printed as their codes; the programs use [`run_worded`].
 pub fn run(db: &mut Database, actor: Actor, today: NaiveDate, io: &Io<'_>) -> bool {
+    let word = with_code;
+    steps(db, actor, today, &Log { io, word })
+}
+
+/// The same with errors in sentences that say what to do, for a log that a
+/// person reads.
+pub fn run_worded(db: &mut Database, actor: Actor, today: NaiveDate, io: &Io<'_>) -> bool {
+    let word = terminal::describe;
+    steps(db, actor, today, &Log { io, word })
+}
+
+fn steps(db: &mut Database, actor: Actor, today: NaiveDate, log: &Log<'_>) -> bool {
     let steps = [
-        create_drafts(db, actor, today, io),
-        back_up(db, actor, io),
-        list_payments(db, today, io),
-        list_obligations(db, today, io),
-        sync_banks(db, actor, io),
+        create_drafts(db, actor, today, log),
+        back_up(db, actor, log),
+        list_payments(db, today, log),
+        list_obligations(db, today, log),
+        sync_accounts(db, actor, log),
     ];
     let ok = steps.iter().all(|ok| *ok);
     if !ok {
-        (io.err)(format_args!(
+        log.err(format_args!(
             "Error: some scheduled work failed; see the messages above"
         ));
     }
     ok
 }
 
-fn failed(io: &Io<'_>, step: &str, error: &dyn Display) -> bool {
-    (io.err)(format_args!("{step}: {error}"));
-    false
+/// Where the lines go and how an error is written in them.
+struct Log<'a> {
+    io: &'a Io<'a>,
+    word: fn(&Error) -> String,
 }
 
-fn create_drafts(db: &mut Database, actor: Actor, today: NaiveDate, io: &Io<'_>) -> bool {
+impl Log<'_> {
+    fn out(&self, line: Arguments<'_>) {
+        (self.io.out)(line);
+    }
+
+    fn err(&self, line: Arguments<'_>) {
+        (self.io.err)(line);
+    }
+
+    /// Says why a step failed; always false, the step's result.
+    fn failed(&self, step: &str, error: &Error) -> bool {
+        self.err(format_args!("{step}: {}", (self.word)(error)));
+        false
+    }
+}
+
+fn create_drafts(db: &mut Database, actor: Actor, today: NaiveDate, log: &Log<'_>) -> bool {
     let report = match recurring::run_due(db, actor, today) {
         Ok(report) => report,
-        Err(error) => return failed(io, "recurring: recurring templates", &error),
+        Err(error) => return log.failed("recurring: recurring templates", &error),
     };
     for created in &report.created {
-        (io.out)(format_args!(
+        log.out(format_args!(
             "recurring: draft {} created from \"{}\" for {}",
             created.invoice_id, created.template_name, created.occurrence_on
         ));
     }
     for failure in &report.failed {
         let issues: Vec<String> = failure.issues.iter().map(ToString::to_string).collect();
-        (io.err)(format_args!(
-            "recurring: template {} \"{}\" failed ({}){}{}",
+        log.err(format_args!(
+            "recurring: template {} \"{}\" failed ({}){}{}{}",
             failure.template_id,
             failure.template_name,
             failure.code,
             if issues.is_empty() { "" } else { ": " },
-            issues.join(", ")
+            issues.join(", "),
+            terminal::hints(&failure.issues)
         ));
     }
     if report.created.is_empty() && report.failed.is_empty() {
-        (io.out)(format_args!("recurring: nothing due"));
+        log.out(format_args!("recurring: nothing due"));
     }
     report.failed.is_empty()
 }
 
-fn back_up(db: &Database, actor: Actor, io: &Io<'_>) -> bool {
-    match backup::run_due_backup(db, actor, (io.clock)()) {
+fn back_up(db: &Database, actor: Actor, log: &Log<'_>) -> bool {
+    match backup::run_due_backup(db, actor, (log.io.clock)()) {
         Ok(DueBackup::NotConfigured) => {
-            (io.err)(format_args!("backup: skipped, no backup folder configured"));
+            log.err(format_args!("backup: skipped, no backup folder configured"));
             true
         }
         Ok(DueBackup::AlreadyDone { snapshot }) => {
-            (io.err)(format_args!("backup: already done today ({snapshot})"));
+            log.err(format_args!("backup: already done today ({snapshot})"));
             true
         }
         Ok(DueBackup::Done(outcome)) => {
             let report = &outcome.snapshot;
-            (io.out)(format_args!("backup: {}", report.snapshot.path.display()));
+            log.out(format_args!("backup: {}", report.snapshot.path.display()));
             for problem in &report.problems {
-                (io.out)(format_args!("  {problem}"));
+                log.out(format_args!("  {problem}"));
             }
             if !report.problems.is_empty() {
-                (io.err)(format_args!(
+                log.err(format_args!(
                     "backup: stored documents do not match their hashes: {}",
                     report.problems.len()
                 ));
             }
             report.problems.is_empty()
         }
-        Err(error) => failed(io, "backup", &error),
+        Err(error) => log.failed("backup", &error),
     }
 }
 
 /// Lists overdue invoices, those due today or tomorrow, and invoices that
 /// should be sent soon.
-fn list_payments(db: &mut Database, today: NaiveDate, io: &Io<'_>) -> bool {
+fn list_payments(db: &mut Database, today: NaiveDate, log: &Log<'_>) -> bool {
     let alerts = match overview::payment_alerts(db, today) {
         Ok(alerts) => alerts,
-        Err(error) => return failed(io, "payments: payment alerts", &error),
+        Err(error) => return log.failed("payments: payment alerts", &error),
     };
     let line = |label: &str, inv: &OverdueInvoice| {
-        (io.out)(format_args!(
+        log.out(format_args!(
             "payments: {label} {} {} due {} {}",
             inv.number,
             inv.customer_name,
@@ -151,7 +182,7 @@ fn list_payments(db: &mut Database, today: NaiveDate, io: &Io<'_>) -> bool {
         line("due soon", inv);
     }
     for deadline in &alerts.send_deadlines {
-        (io.out)(format_args!(
+        log.out(format_args!(
             "invoicing: {} {:02}/{} send by {}{} ({})",
             deadline.contact_name,
             deadline.month,
@@ -162,7 +193,7 @@ fn list_payments(db: &mut Database, today: NaiveDate, io: &Io<'_>) -> bool {
         ));
     }
     if alerts.is_empty() {
-        (io.out)(format_args!(
+        log.out(format_args!(
             "payments: nothing overdue or due soon, no invoice waiting to be sent"
         ));
     }
@@ -171,10 +202,10 @@ fn list_payments(db: &mut Database, today: NaiveDate, io: &Io<'_>) -> bool {
 
 /// Lists tax and insurance deadlines of the next days. Kinds are the stable
 /// codes of `DeadlineKind` (e.g. `health_advance`); amounts are CZK.
-fn list_obligations(db: &Database, today: NaiveDate, io: &Io<'_>) -> bool {
+fn list_obligations(db: &Database, today: NaiveDate, log: &Log<'_>) -> bool {
     let alerts: Vec<Deadline> = match obligations::obligation_alerts(db, today) {
         Ok(alerts) => alerts,
-        Err(error) => return failed(io, "obligations: obligation alerts", &error),
+        Err(error) => return log.failed("obligations: obligation alerts", &error),
     };
     for deadline in &alerts {
         let period = match deadline.period.month {
@@ -185,13 +216,13 @@ fn list_obligations(db: &Database, today: NaiveDate, io: &Io<'_>) -> bool {
             .amount
             .map(|amount| format!(" {}", money(amount, Currency::Czk)))
             .unwrap_or_default();
-        (io.out)(format_args!(
+        log.out(format_args!(
             "obligations: {} for {period} due {}{amount}",
             deadline.kind, deadline.date
         ));
     }
     if alerts.is_empty() {
-        (io.out)(format_args!(
+        log.out(format_args!(
             "obligations: nothing due in the next {} days",
             obligations::ALERT_HORIZON_DAYS
         ));
@@ -199,13 +230,20 @@ fn list_obligations(db: &Database, today: NaiveDate, io: &Io<'_>) -> bool {
     true
 }
 
-/// Every connected account that was not asked within the last hour. Prints
-/// nothing when no account is connected, and no names or amounts of
-/// movements, because a scheduler keeps the output in its log.
-fn sync_banks(db: &mut Database, actor: Actor, io: &Io<'_>) -> bool {
+/// The bank step alone: every connected account that was not asked within the
+/// last hour. Returns false if one failed. Prints nothing when no account is
+/// connected, and no names or amounts of movements, because a scheduler
+/// keeps the output in its log.
+pub fn sync_banks(db: &mut Database, actor: Actor, io: &Io<'_>) -> bool {
+    let word = terminal::describe;
+    sync_accounts(db, actor, &Log { io, word })
+}
+
+fn sync_accounts(db: &mut Database, actor: Actor, log: &Log<'_>) -> bool {
+    let io = log.io;
     let runs = match bank::sync_due(db, actor, io.secrets, io.transport, io.clock) {
         Ok(runs) => runs,
-        Err(error) => return failed(io, "bank", &with_code(&error)),
+        Err(error) => return log.failed("bank", &error),
     };
     let mut ok = true;
     for run in &runs {
@@ -214,16 +252,17 @@ fn sync_banks(db: &mut Database, actor: Actor, io: &Io<'_>) -> bool {
             Ok(report) => print_sync(&who, report, io),
             // Another program (the open window) asked a moment ago, so the
             // movements are being downloaded anyway.
-            Err(Error::Bank(BankError::TooSoon)) => (io.out)(format_args!(
+            Err(Error::Bank(BankError::TooSoon)) => log.out(format_args!(
                 "{who}: asked less than 30 seconds ago, skipped"
             )),
-            Err(error) => ok = failed(io, &who, &with_code(error)),
+            Err(error) => ok = log.failed(&who, error),
         }
     }
     ok
 }
 
-fn print_sync(who: &str, report: &bank::SyncReport, io: &Io<'_>) {
+/// What one download brought; `who` names the account.
+pub fn print_sync(who: &str, report: &bank::SyncReport, io: &Io<'_>) {
     (io.out)(format_args!(
         "{who}: {} to {}, movements received: {}, new: {}, payments matching an invoice: {}, \
          to check: {}",

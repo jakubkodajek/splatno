@@ -17,6 +17,7 @@ mod forms;
 mod notify;
 mod state;
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
@@ -24,6 +25,7 @@ use std::path::PathBuf;
 use splatno_core::Database;
 use splatno_core::bank::fio::HttpTransport;
 use splatno_core::domain::actor::Actor;
+use splatno_core::output::terminal;
 use splatno_core::service::scheduled;
 use splatno_keychain::OsKeychain;
 use tauri::Manager;
@@ -43,7 +45,7 @@ pub const RUN_DUE_ARG: &str = "run-due";
 fn database_argument(command: &str, args: &[OsString]) -> Result<PathBuf, i32> {
     let path = match args {
         [] => state::database_path(),
-        [flag, path] if flag == DB_ARG => Some(PathBuf::from(path)),
+        [flag, path] if flag == DB_ARG => Some(state::absolute(PathBuf::from(path))),
         _ => {
             say(
                 std::io::stderr(),
@@ -78,24 +80,46 @@ pub fn run_due(args: Vec<OsString>) -> i32 {
         Err(code) => return code,
     };
     let err = |line: std::fmt::Arguments<'_>| say(std::io::stderr(), line);
+    // The same words as the CLI's: after a typo in `--db` the log says it.
+    if matches!(path.try_exists(), Ok(false)) {
+        err(format_args!(
+            "note: no database at {}; creating an empty one",
+            path.display()
+        ));
+    }
     let mut db = match Database::open(&path) {
         Ok(db) => db,
         Err(error) => {
             err(format_args!(
-                "Error: cannot open {}: {error}",
-                path.display()
+                "Error: cannot open {}: {}",
+                path.display(),
+                terminal::describe(&error)
             ));
             return 1;
         }
     };
+    let unprinted = RefCell::new(None);
     let io = scheduled::Io {
         secrets: &OsKeychain::new(),
         transport: &HttpTransport::new(),
         clock: &chrono::Utc::now,
-        out: &|line| say(std::io::stdout(), line),
+        out: &|line| {
+            if let Err(error) = writeln!(std::io::stdout(), "{line}") {
+                unprinted.borrow_mut().get_or_insert(error);
+            }
+        },
         err: &err,
     };
-    i32::from(!scheduled::run(&mut db, Actor::Cli, commands::today(), &io))
+    let ok = scheduled::run_worded(&mut db, Actor::Cli, commands::today(), &io);
+    // A full disk under the log is worth a word, but the work is done. A
+    // reader that closed the pipe has what it wanted.
+    if let Some(error) = unprinted.into_inner()
+        && ok
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        err(format_args!("warning: cannot print the results: {error}"));
+    }
+    i32::from(!ok)
 }
 
 /// Serves MCP on stdin/stdout instead of opening a window, for an AI app
@@ -298,10 +322,9 @@ mod tests {
         for name in called {
             assert!(registered.contains(name), "{name} is not registered");
         }
-        let backups = include_str!("../../src/lib/backups.ts");
         for command in commands_of(include_str!("commands/backups.rs")) {
             assert!(registered.contains(command), "{command}");
-            assert!(backups.contains(&format!("(\"{command}\"")), "{command}");
+            assert!(object.contains(&format!("(\"{command}\"")), "{command}");
         }
     }
 

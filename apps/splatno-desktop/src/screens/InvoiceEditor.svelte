@@ -400,7 +400,7 @@
 
     <ErrorBox
       {error}
-      title={issuing && error?.code === "validation_failed" ? m.issueBlocked : undefined}
+      title={issuing && error?.issues.length ? m.issueBlocked : undefined}
       bind:this={errorBox}
     />
 
@@ -473,7 +473,11 @@
           {m.currency}
           <select bind:value={form.currency} onchange={touch}>
             <option value="CZK">CZK</option>
-            <option value="EUR">EUR</option>
+            {#if form.currency !== "CZK"}
+              <!-- A draft from before: it cannot be issued, but must show
+                   what it is until the user changes it. -->
+              <option value={form.currency}>{form.currency}</option>
+            {/if}
           </select>
         </label>
         <label class="field">

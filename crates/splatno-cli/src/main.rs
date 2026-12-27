@@ -30,10 +30,10 @@ use splatno_core::domain::invoice::Invoice;
 use splatno_core::domain::recurring::{RecurringTemplate, Schedule, TemplateData};
 use splatno_core::output::email::EmailText;
 use splatno_core::service;
-use splatno_core::service::recurring;
+use splatno_core::service::{recurring, scheduled};
 use splatno_keychain::OsKeychain;
 
-use console::{err, out, report_line};
+use console::{err, out};
 
 /// Every change made through this tool is recorded with this actor.
 const ACTOR: Actor = Actor::Cli;
@@ -178,8 +178,9 @@ enum RecurringCommand {
     },
     /// Create a template from a JSON file. Fields: name, contact_id,
     /// schedule {day_of_month, interval_months}, starts_on, ends_on, active,
-    /// due_days, currency, language, note, lines [{description, quantity,
-    /// unit, unit_price, vat_rate}]. `unit_price` is in minor units
+    /// due_days, currency (CZK; an EUR invoice cannot be issued yet),
+    /// language, note, lines [{description, quantity, unit, unit_price,
+    /// vat_rate}]. `unit_price` is in minor units
     /// (haléře): 800 CZK is 80000. Note and descriptions may contain {MM},
     /// {YYYY}, {PREV_MM} and {PREV_YYYY}.
     Create {
@@ -219,7 +220,9 @@ fn main() -> ExitCode {
     });
     let scheduled = matches!(cli.command, Command::RunDue);
     if let Err(error) = run(cli) {
-        err(format_args!("Error: {}", console::report(&error)));
+        if !error.is::<AlreadyReported>() {
+            err(format_args!("Error: {}", console::report(&error)));
+        }
         return ExitCode::FAILURE;
     }
     match console::stdout_error() {
@@ -407,150 +410,27 @@ fn with_bank_io<T>(f: impl FnOnce(&bank_cmd::Io<'_>) -> T) -> T {
     })
 }
 
-/// Every scheduled step, in order. Each step runs even if an earlier one
-/// failed; the command fails if any step did. The backup comes after the
-/// drafts so it includes them. The bank comes last: the keychain may ask the
-/// user for permission and wait without a limit, and nothing else may wait
-/// with it. New movements are in the next backup; until then the bank has
-/// them too.
-fn run_due(db: &mut Database, today: NaiveDate, bank: &bank_cmd::Io<'_>) -> Result<()> {
-    let mut failed = false;
-
-    match recurring::run_due(db, ACTOR, today).context("recurring templates") {
-        Ok(report) => failed |= print_recurring_report(&report),
-        Err(error) => {
-            err(format_args!("recurring: {}", report_line(&error)));
-            failed = true;
-        }
-    }
-
-    if let Err(error) = backup_cmd::run_due_step(db) {
-        err(format_args!("backup: {}", report_line(&error)));
-        failed = true;
-    }
-
-    // Listing is information, not a failure: overdue invoices never fail
-    // the run, so a scheduler only reports real errors.
-    match service::overview::payment_alerts(db, today).context("payment alerts") {
-        Ok(alerts) => print_payment_alerts(&alerts),
-        Err(error) => {
-            err(format_args!("payments: {}", report_line(&error)));
-            failed = true;
-        }
-    }
-
-    match service::obligations::obligation_alerts(db, today).context("obligation alerts") {
-        Ok(alerts) => print_obligation_alerts(&alerts),
-        Err(error) => {
-            err(format_args!("obligations: {}", report_line(&error)));
-            failed = true;
-        }
-    }
-
-    failed |= bank_cmd::run_due_step(db, bank);
-
-    if failed {
-        bail!("some scheduled work failed; see the messages above");
-    }
-    Ok(())
-}
-
-/// Lists overdue invoices and those due today or tomorrow.
-fn print_payment_alerts(alerts: &service::overview::PaymentAlerts) {
-    use splatno_core::domain::language::Language;
-    use splatno_core::output::format;
-    let line = |label: &str, inv: &splatno_core::db::overview::OverdueInvoice| {
-        out(format_args!(
-            "payments: {label} {} {} due {} {}",
-            inv.number,
-            inv.customer_name,
-            inv.due_date,
-            format::money(inv.total, inv.currency, Language::Czech).replace('\u{a0}', " ")
-        ));
-    };
-    for inv in &alerts.overdue {
-        line("overdue", inv);
-    }
-    for inv in &alerts.due_soon {
-        line("due soon", inv);
-    }
-    for deadline in &alerts.send_deadlines {
-        out(format_args!(
-            "invoicing: {} {:02}/{} send by {}{} ({})",
-            deadline.contact_name,
-            deadline.month,
-            deadline.year,
-            deadline.deadline,
-            if deadline.late { ", late" } else { "" },
-            deadline.state.as_str()
-        ));
-    }
-    if alerts.is_empty() {
-        out(format_args!(
-            "payments: nothing overdue or due soon, no invoice waiting to be sent"
-        ));
+/// The scheduled work. It says itself what failed, so the error only carries
+/// the exit status.
+fn run_due(db: &mut Database, today: NaiveDate, io: &bank_cmd::Io<'_>) -> Result<()> {
+    if scheduled::run_worded(db, ACTOR, today, io) {
+        Ok(())
+    } else {
+        Err(AlreadyReported.into())
     }
 }
 
-/// Lists tax and insurance deadlines of the next days. Kinds are the stable
-/// codes of `DeadlineKind` (e.g. `health_advance`); amounts are CZK.
-fn print_obligation_alerts(alerts: &[splatno_core::domain::obligations::deadlines::Deadline]) {
-    use splatno_core::domain::language::Language;
-    use splatno_core::money::Currency;
-    use splatno_core::output::format;
-    for deadline in alerts {
-        let period = match deadline.period.month {
-            Some(month) => format!("{}-{month:02}", deadline.period.year),
-            None => deadline.period.year.to_string(),
-        };
-        let amount = deadline
-            .amount
-            .map(|amount| {
-                format!(
-                    " {}",
-                    format::money(amount, Currency::Czk, Language::Czech).replace('\u{a0}', " ")
-                )
-            })
-            .unwrap_or_default();
-        out(format_args!(
-            "obligations: {} for {period} due {}{amount}",
-            deadline.kind, deadline.date
-        ));
-    }
-    if alerts.is_empty() {
-        out(format_args!(
-            "obligations: nothing due in the next {} days",
-            service::obligations::ALERT_HORIZON_DAYS
-        ));
+/// An error whose message is on stderr already.
+#[derive(Debug)]
+struct AlreadyReported;
+
+impl std::fmt::Display for AlreadyReported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("some scheduled work failed")
     }
 }
 
-/// Prints what `recurring::run_due` did; returns true if any template failed.
-fn print_recurring_report(report: &recurring::RunReport) -> bool {
-    let mut failed = false;
-    for created in &report.created {
-        out(format_args!(
-            "recurring: draft {} created from \"{}\" for {}",
-            created.invoice_id, created.template_name, created.occurrence_on
-        ));
-    }
-    for failure in &report.failed {
-        failed = true;
-        let issues: Vec<String> = failure.issues.iter().map(ToString::to_string).collect();
-        err(format_args!(
-            "recurring: template {} \"{}\" failed ({}){}{}",
-            failure.template_id,
-            failure.template_name,
-            failure.code,
-            if issues.is_empty() { "" } else { ": " },
-            issues.join(", ")
-        ));
-    }
-    if report.created.is_empty() && report.failed.is_empty() {
-        out(format_args!("recurring: nothing due"));
-    }
-    failed
-}
+impl std::error::Error for AlreadyReported {}
 
 fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
     use service::designs;

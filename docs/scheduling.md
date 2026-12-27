@@ -44,7 +44,9 @@ folder ([backups.md](backups.md#where-the-database-is)).
 `run-due` prints what it did. It exits with 0 when everything went well, 1 if
 a step failed and 2 for wrong arguments; every scheduler below records that.
 If its output cannot be written (a full disk under the log file), it still does
-all the work. If the database does not exist yet, `run-due` creates it.
+all the work. If the database does not exist yet, `run-due` creates it and
+says so in a note. Both programs run the same code (`service/scheduled.rs`) and
+print the same lines.
 
 ## Bank sync and the keychain
 

@@ -643,3 +643,75 @@ fn version_8_file_migrates_to_bank_sync() {
         assert_eq!(count(table).expect(table), 0);
     }
 }
+
+/// A version 9 file with an issued invoice upgrades with all its rows, and
+/// 0010 then protects them. The rows it refuses cannot be in an old file:
+/// the UNIQUE constraints of 0001 have always refused a second one.
+#[test]
+fn version_9_file_with_issued_invoices_migrates_to_no_replace() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("splatno.db");
+    let (mut db, customer) = ready_db_at(&path);
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let issued =
+        service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
+    let open_draft = demo_draft(&mut db, Actor::Gui, &customer);
+    db.conn()
+        .execute_batch(
+            "DROP TRIGGER invoices_no_replace;
+             DROP TRIGGER invoice_lines_no_replace;
+             DROP TRIGGER invoice_documents_no_replace;
+             DROP TRIGGER audit_log_no_replace;
+             PRAGMA user_version = 9;",
+        )
+        .expect("back to version 9");
+    assert_eq!(
+        db::migrations::schema_of(db.conn()).expect("schema"),
+        db::migrations::expected_schema(9).expect("version 9"),
+    );
+    let columns = "number, status, kind, supplier_snapshot, customer_snapshot, issue_date,
+        due_days, due_date, currency, language, total_base_minor, total_vat_minor, total_minor,
+        revision, created_by, created_at, updated_at, issued_at";
+    let id = issued.id.to_string();
+    let copy_invoice = |verb: &str| {
+        format!(
+            "{verb} INTO invoices (id, {columns}) SELECT 'x', {columns} FROM invoices WHERE id = ?1"
+        )
+    };
+    let copy_document = |verb: &str| {
+        format!(
+            "{verb} INTO invoice_documents (invoice_id, kind, content, sha256, created_at)
+             SELECT invoice_id, kind, content, sha256, created_at FROM invoice_documents
+             WHERE invoice_id = ?1"
+        )
+    };
+    for sql in [copy_invoice("INSERT"), copy_document("INSERT")] {
+        let err = db.conn().execute(&sql, [&id]).expect_err("a duplicate");
+        assert!(err.to_string().contains("UNIQUE"), "{err}");
+    }
+    drop(db);
+
+    let mut db = Database::open(&path).expect("migrate");
+    assert_eq!(db.schema_version().expect("version"), LATEST_VERSION);
+    assert_eq!(
+        db::migrations::schema_of(db.conn()).expect("schema"),
+        db::migrations::expected_schema(LATEST_VERSION).expect("latest"),
+    );
+    let kept = db::invoices::get(db.conn(), issued.id).expect("get");
+    assert_eq!(kept.as_ref(), Some(&issued));
+    service::documents::issued_pdf(&mut db, issued.id).expect("the PDF is still there");
+    assert_refused(
+        db.conn().execute(&copy_invoice("INSERT OR REPLACE"), [&id]),
+        "invoice_locked",
+    );
+    assert_refused(
+        db.conn()
+            .execute(&copy_document("INSERT OR REPLACE"), [&id]),
+        "document_immutable",
+    );
+
+    // Splatno's own writes go on.
+    let next = service::issuing::issue_invoice(&mut db, Actor::Gui, open_draft.id, today())
+        .expect("issue after the upgrade");
+    assert_ne!(next.number, issued.number);
+}

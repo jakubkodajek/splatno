@@ -159,7 +159,7 @@ pub fn parse_snapshot_name(name: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Backs up now into `root` and applies retention. This is what the
-/// desktop app calls on close and what `splatno backup` runs.
+/// desktop app calls for "Zálohovat teď" and what `splatno backup` runs.
 ///
 /// Snapshot names have whole seconds. If this one is taken (two backups in
 /// one second), the snapshot gets the next free second instead of failing.

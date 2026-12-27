@@ -433,7 +433,7 @@ export type IssueCode =
   | "svg_doctype"
   | "cmyk_image"
   | "not_allowed_in_design"
-  | "unsupported_character";
+  | "qr_amount_too_large";
 
 export interface Issue {
   code: IssueCode;
@@ -768,4 +768,14 @@ export type LinkedPayment = MovementView & { reversed: boolean };
 export interface InvoicePayments {
   linked: LinkedPayment[];
   suggestions: PaymentSuggestion[];
+}
+
+/** Settings › Zálohy (src-tauri/src/commands/backups.rs). */
+export interface BackupStatus {
+  /** `null` until the user has chosen one: nothing is backed up. */
+  folder: string | null;
+  last_backup_at: string | null;
+  same_volume: boolean;
+  /** Error code of what is wrong with the backups. */
+  problem: string | null;
 }

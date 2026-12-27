@@ -10,7 +10,8 @@ synced folder; a backup on the same disk does not survive a disk failure.
 In the desktop app: **Nastavení → Zálohy**. Type the full path of a folder
 and save it, then press **Zálohovat teď** for the first backup. While no
 folder is set the section says that backups are off. It also shows the last
-backup and what went wrong with it.
+backup and what went wrong with it. The overview (Přehled) shows a notice while
+backups are off or failing, with a button that opens this section.
 
 With the CLI, which is not part of the installers (build it with
 `cargo build --release -p splatno-cli`):

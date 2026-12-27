@@ -26,7 +26,7 @@ use crate::domain::vat::VatMode;
 use crate::error::{Error, Issue, IssueCode, Result, check};
 use crate::money::Currency;
 use crate::service::invoices::load_draft;
-use crate::service::issuing::issue_in_transaction;
+use crate::service::issuing::{check_qr_amount, issue_in_transaction};
 use crate::service::require_gui;
 
 /// Reason stored on a request replaced by a newer one for a changed draft.
@@ -39,7 +39,7 @@ pub const ISSUED_DIRECTLY_REASON: &str = "superseded_by_direct_issue";
 /// Repeating the request for an unchanged draft returns the open request. If
 /// the draft or anything it prints changed since the open request, that
 /// request is rejected as superseded and a new one is created. A draft without
-/// lines and a date or a text that could never be issued are refused now,
+/// lines and a date, a text or a total that could never be issued are refused now,
 /// while the client that wrote them can still fix them; other missing data
 /// waits for the approval.
 pub fn request_issue(
@@ -104,6 +104,8 @@ fn check_requested(conn: &Connection, invoice: &Invoice, today: NaiveDate) -> Re
     if invoice.lines.is_empty() {
         issues.push(Issue::new(IssueCode::Required, "lines"));
     }
+    // A request nobody could approve; the draft may still change.
+    issues.extend(check_qr_amount(invoice));
     check(issues)
 }
 

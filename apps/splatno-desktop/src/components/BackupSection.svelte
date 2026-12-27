@@ -4,10 +4,10 @@
   // looks the same as one with them until the disk fails.
   import { tick } from "svelte";
   import ErrorBox from "./ErrorBox.svelte";
-  import { backups, type BackupStatus } from "../lib/backups";
+  import { api } from "../lib/api";
   import { timestamp } from "../lib/format";
   import { errorMessage, i18n } from "../lib/i18n/index.svelte";
-  import type { CommandError } from "../lib/types";
+  import type { BackupStatus, CommandError } from "../lib/types";
 
   let status = $state<BackupStatus | null>(null);
   let folder = $state("");
@@ -20,7 +20,7 @@
 
   async function load(): Promise<void> {
     try {
-      status = await backups.status();
+      status = await api.backupStatus();
       folder = status?.folder ?? "";
     } catch (e) {
       error = e as CommandError;
@@ -42,14 +42,14 @@
     busy = null;
     if (error) {
       // What the refused backup says about the folder is in the status too.
-      if (what === "backup") status = await backups.status().catch(() => status);
+      if (what === "backup") status = await api.backupStatus().catch(() => status);
       await tick();
       errorBox?.focus();
     }
   }
 
-  const save = () => run("save", () => backups.setFolder(folder));
-  const backUp = () => run("backup", backups.backUpNow);
+  const save = () => run("save", () => api.setBackupFolder(folder));
+  const backUp = () => run("backup", api.backUpNow);
 
   load();
 </script>

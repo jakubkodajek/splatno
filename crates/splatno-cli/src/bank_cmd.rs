@@ -1,4 +1,4 @@
-//! `splatno bank ...` and the bank step of `run-due`.
+//! `splatno bank ...`.
 //!
 //! ```text
 //! splatno bank status
@@ -19,17 +19,20 @@
 //! desktop app.
 
 use std::ffi::OsString;
-use std::fmt::Arguments;
 use std::io::{BufRead, Read};
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Subcommand, ValueEnum};
-use splatno_core::bank::{BankError, SecretStore, Transport};
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::bank_movement::BankProvider;
-use splatno_core::service::bank::{self, Clock, ConnectionView, DateGap, SyncReport};
+use splatno_core::output::terminal;
+use splatno_core::service::bank::{self, ConnectionView, DateGap, Disconnected};
+/// The outside world, passed in so tests need no keychain, network or
+/// terminal.
+pub use splatno_core::service::scheduled::Io;
+use splatno_core::service::scheduled::print_sync;
 use splatno_core::{Database, Error};
 
 const ACTOR: Actor = Actor::Cli;
@@ -154,18 +157,6 @@ impl From<ProviderArg> for BankProvider {
     }
 }
 
-/// The outside world, passed in so tests need no keychain, network or
-/// terminal.
-pub struct Io<'a> {
-    pub secrets: &'a dyn SecretStore,
-    pub transport: &'a dyn Transport,
-    pub clock: Clock<'a>,
-    /// Prints one line of results (stdout).
-    pub out: &'a dyn Fn(Arguments<'_>),
-    /// Prints one line of diagnostics (stderr).
-    pub err: &'a dyn Fn(Arguments<'_>),
-}
-
 /// Where `set-token` reads the token from.
 pub struct TokenInput<'a> {
     pub reader: &'a mut dyn BufRead,
@@ -186,9 +177,10 @@ pub fn run(
             provider,
         } => {
             let provider = BankProvider::from(provider);
-            bank::set_provider(db, ACTOR, account_id, provider, io.secrets)
+            let done = bank::set_provider(db, ACTOR, account_id, provider, io.secrets)
                 .map_err(|error| failure("cannot set the provider of", account_id, &error))?;
             (io.out)(format_args!("account {account_id}: provider {provider}"));
+            warn_token_may_remain(done, account_id, io);
             Ok(())
         }
         BankCommand::SetToken { account_id } => {
@@ -205,9 +197,14 @@ pub fn run(
             Ok(())
         }
         BankCommand::RemoveToken { account_id } => {
-            bank::remove_token(db, ACTOR, account_id, io.secrets)
+            let done = bank::remove_token(db, ACTOR, account_id, io.secrets)
                 .map_err(|error| failure("cannot remove the token of", account_id, &error))?;
-            (io.out)(format_args!("account {account_id}: token removed"));
+            if done.token_may_remain {
+                (io.out)(format_args!("account {account_id}: token forgotten"));
+            } else {
+                (io.out)(format_args!("account {account_id}: token removed"));
+            }
+            warn_token_may_remain(done, account_id, io);
             Ok(())
         }
         BankCommand::Verify { account_id } => {
@@ -223,7 +220,7 @@ pub fn run(
         } => {
             let report = bank::sync(db, ACTOR, id, io.secrets, io.transport, io.clock)
                 .map_err(|error| failure("cannot sync", id, &error))?;
-            print_report(&format!("account {id}"), &report, io);
+            print_sync(&format!("account {id}"), &report, io);
             Ok(())
         }
         BankCommand::Sync { account_id: None } => sync_all(db, io),
@@ -242,36 +239,16 @@ pub fn run(
     }
 }
 
-/// The bank step of `run-due`: every connected account that was not asked
-/// within the last hour. Returns true if any account failed. Prints nothing
-/// when no account is connected.
-pub fn run_due_step(db: &mut Database, io: &Io<'_>) -> bool {
-    let runs = match bank::sync_due(db, ACTOR, io.secrets, io.transport, io.clock) {
-        Ok(runs) => runs,
-        Err(error) => {
-            (io.err)(format_args!("bank: {}", describe(&error)));
-            return true;
-        }
-    };
-    let mut failed = false;
-    for run in &runs {
-        let who = format!("bank: account {} ({})", run.bank_account_id, run.label);
-        match &run.result {
-            Ok(report) => print_report(&who, report, io),
-            // Another program (the desktop app) asked a moment ago, so the
-            // movements are being downloaded anyway.
-            Err(Error::Bank(BankError::TooSoon)) => {
-                (io.out)(format_args!(
-                    "{who}: asked less than 30 seconds ago, skipped"
-                ));
-            }
-            Err(error) => {
-                (io.err)(format_args!("{who}: {}", describe(error)));
-                failed = true;
-            }
-        }
+/// Without a working keychain the connection ends, but nobody can look
+/// whether the token is still in there.
+fn warn_token_may_remain(done: Disconnected, account_id: i64, io: &Io<'_>) {
+    if done.token_may_remain {
+        (io.err)(format_args!(
+            "warning: account {account_id}: Splatno will not use the token again, but the system \
+             keychain is not available, so the token may still be in it; to be sure, cancel the \
+             token at the bank"
+        ));
     }
-    failed
 }
 
 /// One account's failure does not stop the others.
@@ -288,9 +265,9 @@ fn sync_all(db: &mut Database, io: &Io<'_>) -> Result<()> {
         let id = view.bank_account_id;
         let who = format!("account {id} ({})", view.label);
         match bank::sync(db, ACTOR, id, io.secrets, io.transport, io.clock) {
-            Ok(report) => print_report(&who, &report, io),
+            Ok(report) => print_sync(&who, &report, io),
             Err(error) => {
-                (io.err)(format_args!("{who}: {}", describe(&error)));
+                (io.err)(format_args!("{who}: {}", terminal::describe(&error)));
                 failed = true;
             }
         }
@@ -347,26 +324,6 @@ fn status(db: &mut Database, io: &Io<'_>) -> Result<()> {
     Ok(())
 }
 
-fn print_report(who: &str, report: &SyncReport, io: &Io<'_>) {
-    (io.out)(format_args!(
-        "{who}: {} to {}, movements received: {}, new: {}, payments matching an invoice: {}, \
-         to check: {}",
-        report.from, report.to, report.received, report.inserted, report.exact, report.to_check
-    ));
-    if let Some(gap) = report.gap {
-        (io.out)(format_args!(
-            "{who}: {} to {} can no longer be downloaded; check these days in internet banking",
-            gap.from, gap.to
-        ));
-    }
-    for movement in &report.changed {
-        (io.out)(format_args!(
-            "{who}: the bank moved movement {} from {} to {}; Splatno keeps the first day",
-            movement.bank_ref, movement.stored_on, movement.reported_on
-        ));
-    }
-}
-
 /// Reads one line. Whether it is a token is decided in core; the text itself
 /// must not get into any message here.
 fn read_token(input: TokenInput<'_>, io: &Io<'_>) -> Result<String> {
@@ -391,15 +348,7 @@ fn read_token(input: TokenInput<'_>, io: &Io<'_>) -> Result<String> {
 }
 
 fn failure(what: &str, account_id: i64, error: &Error) -> anyhow::Error {
-    anyhow!("{what} account {account_id}: {}", describe(error))
-}
-
-/// The message with the code that `docs/bank-sync.md` explains.
-fn describe(error: &Error) -> String {
-    match error {
-        Error::Bank(bank) => format!("{bank} ({})", bank.code()),
-        other => other.to_string(),
-    }
+    anyhow!("{what} account {account_id}: {}", terminal::describe(error))
 }
 
 fn local(at: DateTime<Utc>) -> impl std::fmt::Display {
@@ -413,12 +362,20 @@ mod tests {
 
     use chrono::{Duration, TimeZone};
     use splatno_core::bank::fio::FioRequest;
-    use splatno_core::bank::{BankToken, MemorySecretStore, Reply, SecretError, TransportFailure};
+    use splatno_core::bank::{
+        BankToken, MemorySecretStore, Reply, SecretError, SecretStore, Transport, TransportFailure,
+    };
     use splatno_core::domain::profile::NewBankAccount;
     use splatno_core::money::Currency;
     use splatno_core::service;
+    use splatno_core::service::scheduled;
 
     use super::*;
+
+    /// The bank step of `run-due`; true if any account failed.
+    fn run_due_step(db: &mut Database, io: &Io<'_>) -> bool {
+        !scheduled::sync_banks(db, ACTOR, io)
+    }
 
     /// 64 characters, obviously not a real token.
     const TOKEN: &str = "FakeTokenFakeTokenFakeTokenFakeTokenFakeTokenFakeTokenFakeTokenF";
@@ -454,6 +411,21 @@ mod tests {
         }
         fn delete(&self, _key: &str) -> Result<(), SecretError> {
             Err(SecretError::Locked)
+        }
+    }
+
+    /// A computer without a password store.
+    struct NoKeychain;
+
+    impl SecretStore for NoKeychain {
+        fn get(&self, _key: &str) -> Result<Option<BankToken>, SecretError> {
+            Err(SecretError::Unavailable)
+        }
+        fn set(&self, _key: &str, _token: &BankToken) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable)
+        }
+        fn delete(&self, _key: &str) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable)
         }
     }
 
@@ -920,6 +892,47 @@ mod tests {
         assert_eq!(
             bench.secrets.get("fio:CZ8920100000001000000005:CZK"),
             Ok(None)
+        );
+    }
+
+    /// The token may still be in the store, so the tool must not say that it
+    /// was removed.
+    #[test]
+    fn without_a_keychain_the_token_is_not_called_removed() {
+        for command in [
+            BankCommand::RemoveToken { account_id: 1 },
+            BankCommand::SetProvider {
+                account_id: 1,
+                provider: ProviderArg::None,
+            },
+        ] {
+            let mut bench = Bench::connected();
+            bench.secrets = Box::new(NoKeychain);
+            let printed = bench.run(command);
+            printed.result.expect("the connection ends anyway");
+            assert!(!printed.out.contains("removed"), "{}", printed.out);
+            assert!(
+                printed.err.contains("may still be in it"),
+                "{}",
+                printed.err
+            );
+            assert!(!bench.token_set());
+        }
+        let mut bench = Bench::connected();
+        let printed = bench.run(BankCommand::RemoveToken { account_id: 1 });
+        printed.result.expect("remove");
+        assert_eq!(printed.out, "account 1: token removed\n");
+        assert_eq!(printed.err, "");
+    }
+
+    /// A refusal is a sentence, not only a code.
+    #[test]
+    fn a_refused_bank_command_is_worded() {
+        let mut bench = Bench::new();
+        let text = message(bench.sync(Some(1)).result);
+        assert!(
+            text.contains("is not connected to a bank (bank_not_connected)"),
+            "{text}"
         );
     }
 }

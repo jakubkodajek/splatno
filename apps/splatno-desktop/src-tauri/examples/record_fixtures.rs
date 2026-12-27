@@ -95,6 +95,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "bank_connections".into(),
         serde_json::to_value(bank::connections(&mut db, Actor::Gui)?)?,
     );
+    // Made up: the demo data have no backup folder, and the overview would
+    // show the notice about it on every screenshot.
+    f.insert(
+        "backup_status".into(),
+        json!({
+            "folder": "/media/disk/Splatno",
+            "last_backup_at": format!("{today}T08:00:00Z"),
+            "same_volume": false,
+            "problem": null,
+        }),
+    );
     let payments = bank::overview(&mut db, Actor::Gui)?;
     let unmatched = payments.unmatched.iter().filter(|item| !item.reversed);
     let assignable = unmatched

@@ -10,6 +10,7 @@ import type {
   AiSetup,
   AppInfo,
   ApprovalItem,
+  BackupStatus,
   BankOverview,
   BankProvider,
   CommandError,
@@ -187,6 +188,10 @@ export const api = {
   obligations: (year: number | null) => call<ObligationsReport>("obligations", { year }),
   /** Deadlines in the next few days, the ones the screen highlights. */
   obligationAlerts: () => call<Deadline[]>("obligation_alerts"),
+
+  backupStatus: () => call<BackupStatus>("backup_status"),
+  setBackupFolder: (folder: string) => call<BackupStatus>("set_backup_folder", { folder }),
+  backUpNow: () => call<BackupStatus>("back_up_now"),
 
   bankConnections: () => call<ConnectionView[]>("bank_connections"),
   setBankProvider: (accountId: number, provider: BankProvider) =>

@@ -736,6 +736,7 @@ export const cs = {
     sameVolume:
       "Složka je na stejném disku jako databáze, takže poruchu disku nepřežije. Lepší je jiný disk nebo cloud.",
     backUpNow: "Zálohovat teď",
+    open: "Nastavit zálohy",
     running: "Zálohuji…",
     done: "Záloha je hotová.",
   },
@@ -872,6 +873,8 @@ export const cs = {
   /** Whole sentences for one field and issue code, where the generic
    *  "field: problem" wording would not say what to do. */
   issueText: {
+    "total.qr_amount_too_large":
+      "Celková částka je 10 000 000 Kč nebo víc. Tolik QR Platba neumí zapsat a bez ní Splatno fakturu nevystaví. Rozdělte ji na víc faktur.",
     "bank.token.required": "Vložte token z internetbankingu.",
     "bank.token.invalid_format":
       "Token má mít přesně 64 písmen a číslic. Zkopírujte ho celý a vložte znovu.",
@@ -890,6 +893,7 @@ export const cs = {
     svg_doctype: "je SVG s řádkem <!DOCTYPE>, který Splatno nepřijímá (řádek smažte nebo SVG uložte bez něj)",
     cmyk_image: "je JPEG v barvách CMYK pro tisk (uložte ho v RGB)",
     not_allowed_in_design: "nesmí obsahovat platební údaje (číslo účtu, IBAN); ty bere Splatno jen z profilu",
+    qr_amount_too_large: "je 10 000 000 Kč nebo víc a tolik QR Platba neumí zapsat",
     unsupported_character: "obsahuje znak, který nejde vytisknout (například emoji nebo neviditelný znak)",
     onLine: (n: number) => `řádek ${n}`,
   },
@@ -925,6 +929,7 @@ export const cs = {
     bank_account: "Bankovní účet",
     "supplier.bank_account": "Bankovní účet dodavatele",
     due_date: "Datum splatnosti",
+    total: "Celková částka",
     customer: "Odběratel",
     "customer.name": "Název odběratele",
     "customer.address": "Adresa odběratele",
