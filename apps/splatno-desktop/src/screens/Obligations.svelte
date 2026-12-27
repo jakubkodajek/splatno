@@ -417,6 +417,7 @@
           </tbody>
         </table>
         <p class="hint">{m.deadlinesNote(report.horizon_days, report.alert_days)}</p>
+        {#if s.tax_regime === "standard"}<p class="hint">{m.alternativesNote}</p>{/if}
         <p class="hint">{m.creditedNote}</p>
       {/if}
     </section>

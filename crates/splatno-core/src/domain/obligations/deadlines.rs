@@ -8,6 +8,10 @@
 //!   <https://www.vzp.cz/platci/informace/osvc/prehled-o-vysi-danoveho-zakladu-osvc-a-doplatek-pojistneho>
 //! - FS-G: Finanční správa, "Daň z příjmů fyzických osob: obecné informace",
 //!   <https://financnisprava.gov.cz/cs/dane/dane/dan-z-prijmu/fyzicke-osoby/obecne-informace>
+//! - CSSZ-PR: ČSSZ, "Přehled o příjmech a výdajích",
+//!   <https://www.cssz.gov.cz/web/cz/prehled-o-prijmech-a-vydajich>
+//! - VZP-T: VZP, "Aktuální termíny pro podání přehledu",
+//!   <https://www.vzp.cz/platci/informace/osvc/prehled-o-vysi-danoveho-zakladu-osvc-a-doplatek-pojistneho/aktualni-terminy-pro-podani-prehledu>
 //! - FO-K (secondary): Fakturaonline, "Daňový kalendář 2027",
 //!   <https://www.fakturaonline.cz/podnikateluv-pruvodce/dane/danova-administrativa/danovy-kalendar-2027>
 //!
@@ -43,14 +47,23 @@ text_enum! {
         /// Monthly health advance, due by the 8th of the following month
         /// (VZP-S).
         HealthAdvance => "health_advance",
-        /// Income-tax return on paper (or electronic by this date), and the
-        /// tax payment: 1 April for the previous year (FS-G).
+        /// Income-tax return in the basic period, on paper or electronic,
+        /// and the tax payment: 1 April for the previous year (FS-G).
         TaxReturn => "tax_return",
-        /// Electronic income-tax return filed after 1 April: 1 May (FS-G).
+        /// The alternative to `TaxReturn`: an electronic return filed after
+        /// 1 April, by 1 May (FS-G).
         TaxReturnElectronic => "tax_return_electronic",
-        /// Social-insurance overview (přehled) for the previous year.
+        /// Social-insurance overview (přehled) for the previous year when
+        /// the return was filed by 1 April (CSSZ-PR).
+        SocialOverviewBasic => "social_overview_basic",
+        /// Health-insurance overview (přehled) for the previous year when
+        /// the return was filed by 1 April (VZP-T).
+        HealthOverviewBasic => "health_overview_basic",
+        /// The alternative to `SocialOverviewBasic`: the return was filed
+        /// electronically after 1 April (CSSZ-PR).
         SocialOverview => "social_overview",
-        /// Health-insurance overview (přehled) for the previous year.
+        /// The alternative to `HealthOverviewBasic`: the return was filed
+        /// electronically after 1 April (VZP-T).
         HealthOverview => "health_overview",
         /// Income-tax advance (§ 38a of act 586/1992 Sb.; FS-O).
         IncomeTaxAdvance => "income_tax_advance",
@@ -194,22 +207,41 @@ fn standard_monthly(settings: &ObligationSettings, year: i32, out: &mut Vec<Dead
     }
 }
 
+/// The tax return, the overviews and the income-tax advances of `year`.
+///
+/// Splatno does not know when or how the return is filed, so the basic and
+/// the electronic dates are separate entries that the front ends word as
+/// alternatives. The third one, a tax adviser filing after 1 April (overviews
+/// for 2026 by 2 August 2027, CSSZ-P26), is only a hint on the screen.
 fn standard_yearly(settings: &ObligationSettings, year: i32, out: &mut Vec<Deadline>) {
     let previous = year_period(year - 1);
-    if let Some(statutory) = ymd(year, 4, 1) {
-        out.push(shifted(DeadlineKind::TaxReturn, statutory, previous, None));
-    }
-    if let Some(statutory) = ymd(year, 5, 1) {
-        let electronic = shifted(DeadlineKind::TaxReturnElectronic, statutory, previous, None);
-        out.push(electronic);
+    for (month, tax_return, overviews) in [
+        (
+            4,
+            DeadlineKind::TaxReturn,
+            [
+                DeadlineKind::SocialOverviewBasic,
+                DeadlineKind::HealthOverviewBasic,
+            ],
+        ),
+        (
+            5,
+            DeadlineKind::TaxReturnElectronic,
+            [DeadlineKind::SocialOverview, DeadlineKind::HealthOverview],
+        ),
+    ] {
+        let Some(statutory) = ymd(year, month, 1) else {
+            continue;
+        };
+        let filed = shifted(tax_return, statutory, previous, None);
+        out.push(filed);
         // The overviews are due one month after the return deadline ends
         // (ČSSZ: "do jednoho měsíce ode dne uplynutí lhůty pro podání
         // daňového přiznání", CSSZ-K; VZP-P), counted from the shifted
-        // electronic deadline (2027: 3 May -> 3 June) and shifted again.
-        // When the return was filed by 1 April the overviews are due by
-        // 1 May instead; Splatno shows the later date.
-        if let Some(overview) = electronic.date.checked_add_months(Months::new(1)) {
-            for kind in [DeadlineKind::SocialOverview, DeadlineKind::HealthOverview] {
+        // return deadline and shifted again. 2027: 1 April -> 1 May -> 3 May,
+        // and 3 May -> 3 June (CSSZ-P26, CSSZ-PR, VZP-T).
+        if let Some(overview) = filed.date.checked_add_months(Months::new(1)) {
+            for kind in overviews {
                 out.push(shifted(kind, overview, previous, None));
             }
         }
@@ -332,6 +364,17 @@ mod tests {
         let social = one(DeadlineKind::SocialOverview);
         assert_eq!(social.date, date(2027, 6, 3));
         assert_eq!(one(DeadlineKind::HealthOverview).date, date(2027, 6, 3));
+        for kind in [
+            DeadlineKind::SocialOverviewBasic,
+            DeadlineKind::HealthOverviewBasic,
+        ] {
+            let basic = one(kind);
+            assert_eq!(
+                (basic.statutory_date, basic.date),
+                (date(2027, 5, 1), date(2027, 5, 3))
+            );
+            assert_eq!(basic.period, year_period(2026));
+        }
         let reg = one(DeadlineKind::FlatTaxRegistration);
         assert_eq!(
             (reg.statutory_date, reg.date),

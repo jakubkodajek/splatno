@@ -477,6 +477,8 @@ export type DeadlineKind =
   | "health_advance"
   | "tax_return"
   | "tax_return_electronic"
+  | "social_overview_basic"
+  | "health_overview_basic"
   | "social_overview"
   | "health_overview"
   | "income_tax_advance"

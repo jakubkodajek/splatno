@@ -845,3 +845,30 @@ fn unfinished_flat_tax_year_has_no_set_aside_share() {
     assert!(e["set_aside_share"].is_null(), "{e}");
     assert_eq!(e["total"], 12 * 966_100);
 }
+
+/// Overviews (CSSZ-P26, CSSZ-PR, VZP-T): one month after the return deadline
+/// that was used, so each has a basic and an electronic date.
+#[test]
+fn overviews_have_a_basic_and_an_electronic_date() {
+    for (year, basic, electronic) in [
+        // 1 May 2026 is a holiday on Friday; electronic return by 4 May.
+        (2026, date(2026, 5, 4), date(2026, 6, 4)),
+        // The published dates: 3 May and 3 June 2027.
+        (2027, date(2027, 5, 3), date(2027, 6, 3)),
+        // 1 April 2028 is a Saturday, so the return is due on 3 April;
+        // 1 May 2028 is a holiday, so the electronic one is due on 2 May.
+        (2028, date(2028, 5, 3), date(2028, 6, 2)),
+    ] {
+        let list = upcoming(&main_activity(), date(year, 4, 1), 90);
+        let date_of = |code: &str| {
+            let found: Vec<_> = list.iter().filter(|d| d.kind.as_str() == code).collect();
+            assert_eq!(found.len(), 1, "{code} {year}");
+            assert_eq!(found[0].period.year, year - 1);
+            found[0].date
+        };
+        assert_eq!(date_of("social_overview_basic"), basic);
+        assert_eq!(date_of("health_overview_basic"), basic);
+        assert_eq!(date_of("social_overview"), electronic);
+        assert_eq!(date_of("health_overview"), electronic);
+    }
+}

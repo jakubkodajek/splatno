@@ -194,6 +194,8 @@ export const cs = {
     deadlinesTitle: "Nejbližší termíny",
     deadlinesNote: (horizon: number, soon: number) =>
       `Termíny na ${horizon} ${horizon === 1 ? "den" : horizon < 5 ? "dny" : "dní"} dopředu. Zvýrazněné jsou ty do ${soon} ${soon === 1 ? "dne" : "dnů"}.`,
+    alternativesNote:
+      "U přiznání a přehledů platí vždy jen jeden z termínů podle toho, kdy a jak přiznání podáte. Podává-li ho po 1. 4. daňový poradce, je lhůta pro přiznání do 1. 7. a pro přehledy do 1. 8. (v roce 2027 do 2. 8.).",
     creditedNote: "Termín platby je den, kdy musí být peníze připsané na účtu úřadu nebo pojišťovny, plaťte proto o pár dní dřív.",
     noDeadlines: (horizon: number) =>
       `V ${horizon === 1 ? "nejbližším 1 dni" : `nejbližších ${horizon} dnech`} není žádný termín.`,
@@ -208,10 +210,12 @@ export const cs = {
     kind: {
       social_advance: "Záloha na sociální pojištění",
       health_advance: "Záloha na zdravotní pojištění",
-      tax_return: "Daňové přiznání a úhrada daně",
-      tax_return_electronic: "Elektronické daňové přiznání a úhrada daně",
-      social_overview: "Přehled pro ČSSZ",
-      health_overview: "Přehled pro zdravotní pojišťovnu",
+      tax_return: "Daňové přiznání a úhrada daně (základní lhůta)",
+      tax_return_electronic: "Daňové přiznání a úhrada daně (elektronicky)",
+      social_overview_basic: "Přehled pro ČSSZ (přiznání podáno do 1. 4.)",
+      health_overview_basic: "Přehled pro zdravotní pojišťovnu (přiznání podáno do 1. 4.)",
+      social_overview: "Přehled pro ČSSZ (přiznání podáno elektronicky po 1. 4.)",
+      health_overview: "Přehled pro zdravotní pojišťovnu (přiznání podáno elektronicky po 1. 4.)",
       income_tax_advance: "Záloha na daň z příjmů",
       flat_tax_advance: "Paušální daň",
       flat_tax_registration: "Vstup do paušální daně nebo změna pásma",
