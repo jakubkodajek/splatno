@@ -200,8 +200,9 @@ const TOOLS: &[Tool] = &[
         name: "update_draft",
         title: "Update draft invoice",
         description: "Changes the given fields of a draft; fields left out stay as they \
-            are, lines, when given, replace all lines, and an empty note clears the note. Refused once the invoice is \
-            issued (error invoice_locked).",
+            are, lines, when given, replace all lines, and an empty note clears the note. \
+            Changing the customer without due_days takes over the new customer's due days, \
+            if it has any. Refused once the invoice is issued (error invoice_locked).",
         schema: update_draft_schema,
         read_only: false,
         open_world: false,

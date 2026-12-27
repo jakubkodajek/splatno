@@ -2015,7 +2015,7 @@ fn ai_clients_are_refused_everywhere() {
         bank::overview(db, mcp).map(drop),
         bank::invoice_payments(db, mcp, nobody).map(drop),
         bank::assignable_invoices(db, mcp, 1).map(drop),
-        bank::confirm_payment(db, mcp, 1, nobody, MatchKind::Exact, &[]),
+        bank::confirm_payment(db, mcp, 1, nobody, MatchKind::Exact, &[], any_gap.to),
         bank::reject_match(db, mcp, 1, nobody),
         bank::set_dismissed(db, mcp, &[1], true),
     ];

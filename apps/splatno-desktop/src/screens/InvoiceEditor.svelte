@@ -387,7 +387,9 @@
     // The contact's invoice language is the default for its invoices.
     const contact = contacts.find((c) => c.id === contactId);
     if (contact) form.language = contact.language;
-    // So is its rule for counting the due days from delivery.
+    // So are its due days, if it has any, as in core's `update_draft`.
+    if (contact && contact.default_due_days !== null) form.due_days = contact.default_due_days;
+    // And its rule for counting them from delivery.
     form.due_from_delivery = contact?.due_from_delivery ?? false;
     touch();
   }
@@ -839,9 +841,15 @@
             <span class="spacer"></span>
             <label class="field">
               {m.paidOn}
-              <input type="date" bind:value={paidOn} />
+              <input
+                type="date"
+                bind:value={paidOn}
+                max={localToday()}
+                aria-describedby="paid-on-hint"
+              />
             </label>
             <button disabled={busy || !paidOn} onclick={onMarkPaid}>{m.markPaid}</button>
+            <p id="paid-on-hint" class="hint paid-hint">{m.paidOnHint}</p>
           {/if}
         {/if}
       </div>
@@ -1012,6 +1020,11 @@
   }
   .confirm {
     width: 100%;
+  }
+  .paid-hint {
+    width: 100%;
+    margin: 0;
+    text-align: right;
   }
   .warning {
     color: var(--warning);

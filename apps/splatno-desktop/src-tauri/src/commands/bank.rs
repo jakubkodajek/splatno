@@ -13,6 +13,7 @@ use splatno_core::bank::fio::HttpTransport;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::bank_movement::BankProvider;
 use splatno_core::domain::payment_match::{CheckReason, MatchKind};
+use splatno_core::domain::prague_time::prague_day;
 use splatno_core::service::bank::{
     self, BankOverview, ConnectionView, DateGap, Disconnected, InvoiceCandidate, InvoicePayments,
     SyncReport,
@@ -168,6 +169,9 @@ pub fn confirm_bank_payment(
             invoice_id,
             expected,
             &expected_reasons,
+            // The bank books in Prague days, so "not in the future" is
+            // judged by the Prague date, not the computer's time zone.
+            prague_day(chrono::Utc::now()),
         )?)
     })
 }

@@ -130,6 +130,7 @@ export const cs = {
     noIncome: (year: number) =>
       `V roce ${year} zatím nepřišla žádná platba. Odhad ukazuje jen minimální odvody, pokud se na vás vztahují.`,
     estimateTitle: (year: number) => `Odhad za rok ${year}`,
+    soFar: "Rok ještě neskončil: čísla jsou spočítaná z dosud přijatých plateb, není to předpověď za celý rok.",
     income: "Přijaté platby",
     expenses: (rate: string) => `Výdaje paušálem ${rate} %`,
     expensesCapped: "omezeno stropem",
@@ -193,6 +194,9 @@ export const cs = {
     deadlinesTitle: "Nejbližší termíny",
     deadlinesNote: (horizon: number, soon: number) =>
       `Termíny na ${horizon} ${horizon === 1 ? "den" : horizon < 5 ? "dny" : "dní"} dopředu. Zvýrazněné jsou ty do ${soon} ${soon === 1 ? "dne" : "dnů"}.`,
+    alternativesNote:
+      "U přiznání a přehledů platí vždy jen jeden z termínů podle toho, kdy a jak přiznání podáte. Podává-li ho po 1. 4. daňový poradce, je lhůta pro přiznání do 1. 7. a pro přehledy do 1. 8. (v roce 2027 do 2. 8.).",
+    creditedNote: "Termín platby je den, kdy musí být peníze připsané na účtu úřadu nebo pojišťovny, plaťte proto o pár dní dřív.",
     noDeadlines: (horizon: number) =>
       `V ${horizon === 1 ? "nejbližším 1 dni" : `nejbližších ${horizon} dnech`} není žádný termín.`,
     date: "Do kdy",
@@ -206,10 +210,12 @@ export const cs = {
     kind: {
       social_advance: "Záloha na sociální pojištění",
       health_advance: "Záloha na zdravotní pojištění",
-      tax_return: "Daňové přiznání a úhrada daně",
-      tax_return_electronic: "Elektronické daňové přiznání a úhrada daně",
-      social_overview: "Přehled pro ČSSZ",
-      health_overview: "Přehled pro zdravotní pojišťovnu",
+      tax_return: "Daňové přiznání a úhrada daně (základní lhůta)",
+      tax_return_electronic: "Daňové přiznání a úhrada daně (elektronicky)",
+      social_overview_basic: "Přehled pro ČSSZ (přiznání podáno do 1. 4.)",
+      health_overview_basic: "Přehled pro zdravotní pojišťovnu (přiznání podáno do 1. 4.)",
+      social_overview: "Přehled pro ČSSZ (přiznání podáno elektronicky po 1. 4.)",
+      health_overview: "Přehled pro zdravotní pojišťovnu (přiznání podáno elektronicky po 1. 4.)",
       income_tax_advance: "Záloha na daň z příjmů",
       flat_tax_advance: "Paušální daň",
       flat_tax_registration: "Vstup do paušální daně nebo změna pásma",
@@ -331,6 +337,7 @@ export const cs = {
     openPdf: "Otevřít PDF",
     markPaid: "Označit jako uhrazenou",
     paidOn: "Uhrazeno dne",
+    paidOnHint: "Den připsání na účet. Příjem se daní v roce, kdy peníze přišly.",
     preview: "Náhled",
     previewNote: "Náhled uloženého konceptu, jak by vypadal vystavený dnes.",
     previewStale: "Náhled ukazuje poslední uloženou verzi. Uložte koncept pro aktualizaci.",
@@ -689,9 +696,9 @@ export const cs = {
     healthMinimum: "Platím alespoň minimum na zdravotním pojištění",
     healthMinimumHint:
       "Minimum neplatí ten, za koho platí pojistné stát (např. student, důchodce, rodič na rodičovské), nebo zaměstnanec, za kterého zaměstnavatel odvádí alespoň z minimální mzdy. Takový podnikatel neplatí ani zálohy a pojistné doplácí až po přehledu. U vedlejší činnosti to bývá právě tento případ.",
-    student: "Jsem student (sleva na dani)",
+    student: "Jsem student (mění jen slevu na dani; vedlejší činnost a minimum na zdravotním nastavte zvlášť)",
     reducedStart: "Snížené minimum na sociálním pojištění na začátku podnikání",
-    reducedStartHint: "Jen pro hlavní činnost v roce zahájení a dvou dalších; vyžaduje datum zahájení.",
+    reducedStartHint: "Jen pro hlavní činnost v roce zahájení a dvou dalších, pokud jste v předchozích 20 letech nepodnikali; vyžaduje datum zahájení.",
     startedOn: "Datum zahájení činnosti",
     startedOnHint: "Nechte prázdné, pokud podnikáte celý rok. První rok se počítá od měsíce zahájení.",
     socialAdvance: "Měsíční záloha na sociální pojištění",
@@ -878,6 +885,13 @@ export const cs = {
     "bank.token.required": "Vložte token z internetbankingu.",
     "bank.token.invalid_format":
       "Token má mít přesně 64 písmen a číslic. Zkopírujte ho celý a vložte znovu.",
+    "supplier.bank_account.iban.invalid_format":
+      "IBAN uložený u bankovního účtu nepatří k jeho číslu účtu, QR kód by platil jinam. V Nastavení přidejte účet znovu se správným IBANem (nebo bez něj) a označte ho jako výchozí.",
+    "bank_account.iban.invalid_format":
+      "IBAN nemá správný formát nebo nepatří k zadanému číslu účtu a kódu banky. Opravte ho, nebo pole nechte prázdné.",
+    "total.negative_total":
+      "Celkem k úhradě nesmí být záporné. Slevu zapište jako zápornou položku, ale součet musí být aspoň nula.",
+    "paid_on.date_order": "Datum úhrady nemůže být v budoucnosti.",
     "started_on.required":
       "Datum zahájení činnosti: vyplňte ho, pokud chcete snížené minimum na sociálním pojištění.",
   } as Record<string, string>,
@@ -887,6 +901,7 @@ export const cs = {
     invalid_checksum: "nemá platný kontrolní součet",
     out_of_range: "je mimo povolený rozsah",
     not_allowed_for_vat_mode: "nesmí být vyplněno v tomto režimu DPH",
+    negative_total: "nesmí být záporná",
     date_order: "má datum ve špatném pořadí",
     sequence_exhausted: "došla čísla v řadě pro tento rok",
     not_utf8: "není uložený jako UTF-8 (uložte ho znovu v kódování UTF-8, ne UTF-16)",
@@ -928,6 +943,7 @@ export const cs = {
     "supplier.phone": "Telefon dodavatele",
     bank_account: "Bankovní účet",
     "supplier.bank_account": "Bankovní účet dodavatele",
+    "supplier.bank_account.iban": "IBAN u bankovního účtu",
     due_date: "Datum splatnosti",
     total: "Celková částka",
     customer: "Odběratel",
@@ -978,6 +994,7 @@ export const cs = {
     "bank_account.bank_code": "Kód banky",
     "bank_account.iban": "IBAN",
     "bank.token": "Token z Fio",
+    total: "Celková částka",
     lines: "Položky",
     "lines.description": "Popis položky",
     "lines.quantity": "Množství",

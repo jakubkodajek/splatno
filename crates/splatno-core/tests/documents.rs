@@ -12,7 +12,9 @@ use splatno_core::domain::language::Language;
 use splatno_core::domain::profile::VatModeChange;
 use splatno_core::domain::vat::{VatMode, VatRate};
 use splatno_core::error::{Issue, IssueCode};
+use splatno_core::money::{Amount, Currency};
 use splatno_core::output::pdf::{self, RenderKind};
+use splatno_core::output::{email, isdoc};
 use splatno_core::{Database, Error, db, service};
 
 fn issue(db: &mut Database, draft: &Invoice) -> Invoice {
@@ -350,4 +352,62 @@ fn email_text_for_issued_invoice() {
     assert!(email.body.contains("splatností 16. 11. 2026"));
     assert!(email.body.contains("1000000005/2010"));
     assert!(email.body.contains("symbolem 20260001"));
+}
+
+#[test]
+fn isdoc_carries_the_iban_derived_from_the_czech_account() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let mut invoice = issue(&mut db, &draft);
+    let account = &mut invoice.supplier.as_mut().expect("supplier").bank_account;
+    account.account_number = "19-2000145399".into();
+    account.bank_code = "0800".into();
+    account.iban = None;
+    let xml = isdoc::render(&invoice).expect("isdoc");
+    assert!(
+        xml.contains("<IBAN>CZ6508000000192000145399</IBAN>"),
+        "{xml}"
+    );
+}
+
+/// The e-mail and the reminder point to the QR code only when the PDF has one.
+#[test]
+fn emails_mention_the_qr_code_only_when_the_invoice_has_one() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let issued = issue(&mut db, &draft);
+    let bodies = |invoice: &Invoice| {
+        [
+            email::email_text(invoice).expect("email").body,
+            email::reminder_text(invoice).expect("reminder").body,
+        ]
+    };
+
+    for (language, mention) in [
+        (Language::Czech, ", případně použijte QR kód na faktuře."),
+        (Language::English, ", or scan the QR code on the invoice."),
+    ] {
+        let with_qr = Invoice {
+            language,
+            ..issued.clone()
+        };
+        for body in bodies(&with_qr) {
+            assert!(body.contains(mention), "{body}");
+        }
+
+        let mut zero = with_qr.clone();
+        zero.totals.total = Amount::ZERO;
+        let mut negative = with_qr.clone();
+        negative.totals.total = Amount::from_minor(-10_000);
+        let mut too_big = with_qr.clone();
+        too_big.totals.total = Amount::from_minor(1_000_000_000);
+        let mut eur = with_qr.clone();
+        eur.currency = Currency::Eur;
+        for invoice in [zero, negative, too_big, eur] {
+            for body in bodies(&invoice) {
+                assert!(!body.contains("QR"), "{body}");
+                assert!(body.contains("20260001.\n\n"), "{body}");
+            }
+        }
+    }
 }

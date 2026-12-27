@@ -17,6 +17,8 @@
 //!   persons invoicing at home.
 //! - The whole street line goes into `StreetName` and `BuildingNumber` stays
 //!   empty, because Splatno stores the street and number as one field.
+//! - `IBAN` is the one the PDF and QR Platba use: the stored one, or the one
+//!   derived from the Czech account number.
 //! - `PaymentMeansCode` 42 is payment to a bank account (schema enumeration).
 
 use std::fmt::Write as _;
@@ -27,6 +29,7 @@ use crate::domain::address::Address;
 use crate::domain::invoice::{Invoice, InvoiceKind};
 use crate::domain::totals;
 use crate::money::{self, Amount};
+use crate::output::pdf::payee_iban;
 
 /// ISDOC namespace and version this module writes.
 pub const NAMESPACE: &str = "http://isdoc.cz/namespace/2013";
@@ -203,7 +206,7 @@ pub fn render(invoice: &Invoice) -> Option<String> {
     el(&mut x, 4, "ID", &account.account_number);
     el(&mut x, 4, "BankCode", &account.bank_code);
     el(&mut x, 4, "Name", "");
-    el(&mut x, 4, "IBAN", account.iban.as_deref().unwrap_or(""));
+    el(&mut x, 4, "IBAN", &payee_iban(account).unwrap_or_default());
     el(&mut x, 4, "BIC", "");
     el(
         &mut x,

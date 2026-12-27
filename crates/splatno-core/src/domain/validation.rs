@@ -17,7 +17,9 @@ use rust_decimal::Decimal;
 
 use crate::domain::contact::ContactData;
 use crate::domain::glyphs;
-use crate::domain::invoice::{DraftPatch, Invoice, InvoiceLine, IssueDates, LineInput, MAX_LINES};
+use crate::domain::invoice::{
+    DraftPatch, Invoice, InvoiceKind, InvoiceLine, IssueDates, LineInput, MAX_LINES,
+};
 use crate::domain::profile::{BankAccount, MAX_DUE_DAYS, Profile};
 use crate::domain::tax_ids::{self, IcoCheck};
 use crate::domain::text;
@@ -120,6 +122,7 @@ pub fn check_issue(ctx: &IssueContext<'_>) -> Vec<Issue> {
     check_supplier(ctx, &mut issues);
     check_customer(ctx, &mut issues);
     check_lines(&ctx.invoice.lines, ctx.mode, &mut issues);
+    check_total(ctx.invoice, &mut issues);
     check_dates(ctx, &mut issues);
     check_payment(ctx, &mut issues);
     issues
@@ -228,6 +231,15 @@ fn check_lines(lines: &[InvoiceLine], mode: VatMode, issues: &mut Vec<Issue>) {
     }
 }
 
+/// Not in the legal table: an ordinary invoice asks for a payment, so its
+/// total cannot be negative. Money goes back through a credit note (F6).
+/// Negative lines (discounts) and a zero total are fine.
+fn check_total(invoice: &Invoice, issues: &mut Vec<Issue>) {
+    if invoice.kind == InvoiceKind::Invoice && invoice.totals.total < Amount::ZERO {
+        issues.push(Issue::new(IssueCode::NegativeTotal, "total"));
+    }
+}
+
 fn check_dates(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
     let dates = ctx.dates;
     // Row "Due date": always printed; it cannot precede the issue date.
@@ -258,6 +270,21 @@ fn check_payment(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
         .is_none_or(|account| account.currency != ctx.invoice.currency)
     {
         issues.push(Issue::new(IssueCode::Required, "supplier.bank_account"));
+    }
+    // A Czech account number and bank code give exactly one IBAN (§ 4 of
+    // ČNB decree 169/2011 Sb.). QR Platba pays the stored IBAN while the
+    // invoice prints the domestic number, so the two must be the same
+    // account. Saving an account checks this too; this catches rows stored
+    // before that check covered foreign IBANs.
+    if let Some(account) = ctx.bank_account
+        && let Some(iban) = &account.iban
+        && crate::domain::bank::czech_iban(&account.account_number, &account.bank_code)
+            .is_some_and(|derived| &derived != iban)
+    {
+        issues.push(Issue::new(
+            IssueCode::InvalidFormat,
+            "supplier.bank_account.iban",
+        ));
     }
     // Foreign-currency invoices store the ČNB rate of the issue date (F7).
     if ctx.invoice.currency != Currency::Czk && ctx.invoice.exchange_rate.is_none() {

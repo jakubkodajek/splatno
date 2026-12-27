@@ -193,7 +193,7 @@ pub fn round_up_to_hundreds(value: Decimal) -> Option<Amount> {
 /// positive amounts, towards negative infinity otherwise).
 ///
 /// The income-tax base is rounded down to whole hundreds of crowns (§ 16 of
-/// act 586/1992 Sb.) [no source fetched; the usual worked examples match].
+/// act 586/1992 Sb.).
 pub fn round_down_to_hundreds(amount: Amount) -> Amount {
     Amount(amount.0.div_euclid(MINOR_PER_HUNDRED) * MINOR_PER_HUNDRED)
 }

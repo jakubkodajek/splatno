@@ -107,6 +107,9 @@ fn hint(code: IssueCode) -> Option<&'static str> {
         IssueCode::QrAmountTooLarge => {
             Some("a QR Platba code carries less than 10 000 000 CZK; split it into more invoices")
         }
+        IssueCode::NegativeTotal => {
+            Some("an ordinary invoice cannot have a negative total; check the lines")
+        }
         IssueCode::Required
         | IssueCode::InvalidFormat
         | IssueCode::InvalidChecksum

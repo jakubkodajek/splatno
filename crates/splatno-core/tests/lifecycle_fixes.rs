@@ -283,7 +283,8 @@ fn a_paid_invoice_is_not_late_to_send() {
     let open = service::overview::payment_alerts(&mut db, later).expect("alerts");
     assert_eq!(open.send_deadlines.len(), 1, "issued only: still to send");
 
-    service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, date(2026, 11, 4)).expect("paid");
+    service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, date(2026, 11, 4), later)
+        .expect("paid");
     let open = service::overview::payment_alerts(&mut db, later).expect("alerts");
     assert_eq!(open.send_deadlines, []);
 }

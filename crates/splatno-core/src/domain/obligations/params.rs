@@ -1,8 +1,8 @@
 //! Yearly parameters of income tax, social and health insurance for a sole
 //! trader (OSVČ), one table entry per year.
 //!
-//! Every number carries its source. Keys used in the comments (all verified
-//! 2026-12-13):
+//! Every number carries its source. Keys used in the comments. Verified
+//! 2026-12-13:
 //!
 //! - CSSZ-Z: ČSSZ, "Zálohy na pojistné na důchodové pojištění",
 //!   <https://www.cssz.gov.cz/zalohy-na-pojistne-na-duchodove-pojisteni>
@@ -18,12 +18,28 @@
 //!   <https://financnisprava.gov.cz/cs/financni-sprava/media-a-verejnost/tiskove-zpravy-gfr/tiskove-zpravy-2026/pausalni-dan-2027-nove-zalohy-a-moznost-eet-off>
 //! - FS-O: Finanční správa, "Podnikatel (OSVČ)",
 //!   <https://financnisprava.gov.cz/cs/dane/dane/dan-z-prijmu/fyzicke-osoby/podnikatel-osvc>
-//! - PP-Z (secondary source): ČSOB Průvodce podnikáním, "Minimální zálohy
-//!   OSVČ v roce 2027 přehledně",
-//!   <https://www.pruvodcepodnikanim.cz/clanek/minimalni-zalohy-osvc-v-roce-2027-prehledne/>
 //! - PP-S (secondary source): ČSOB Průvodce podnikáním, "Jaké slevy na dani a
 //!   nezdanitelné položky uplatníte v roce 2027?",
 //!   <https://www.pruvodcepodnikanim.cz/clanek/slevy-na-dani-a-nezdanitelne-polozky-2027/>
+//!
+//! Verified 2026-12-27:
+//!
+//! - CSSZ-P26: ČSSZ, "Pokyny k vyplnění Přehledu OSVČ za rok 2026",
+//!   <https://www.cssz.gov.cz/documents/20143/3378110/OSVC_2026_Pokyny%2Bk%2Bvypln%C4%9Bn%C3%AD.pdf/1bfde017-7f6a-6555-5c71-5bdeb4cedb3a>
+//! - CSSZ-2027: ČSSZ, key figures for 2027,
+//!   <https://www.cssz.gov.cz/web/cz/uvod/-/asset_publisher/GQ48v1KeNe0J/content/id/3375422>
+//! - FS-P26: Finanční správa, "Poplatníkům v prvním pásmu paušálního režimu
+//!   ... snížení zálohy",
+//!   <https://financnisprava.gov.cz/cs/financni-sprava/media-a-verejnost/tiskove-zpravy-gfr/tiskove-zpravy-2026/poplatnikum-v-prvnim-pasmu-pausalniho-rezimu-snizeni-zalohy>
+//! - FS-PO: Finanční správa, "Paušální daň: obecné informace",
+//!   <https://financnisprava.gov.cz/cs/dane/dane/dan-z-prijmu/pausalni-dan/obecne-informace>
+//! - CSSZ-ZM: ČSSZ, "Informace pro OSVČ o změně pojistného na důchodové
+//!   pojištění od 1. 7. 2026",
+//!   <https://www.cssz.gov.cz/-/informace-pro-osvc-o-zmene-pojistneho-na-duchodove-pojisteni-od-1-7-2026>
+//!
+//! - NV-2026: nařízení vlády 365/2025 Sb., average wage of 2026
+//! - NV-2027: nařízení vlády 177/2026 Sb., average wage of 2027
+//! - act 180/2026 Sb.: new § 35bc of act 586/1992 Sb. (student credit)
 //!
 //! `[derived]` marks a value computed by arithmetic from a sourced one, the
 //! way the law defines it; `(secondary)` marks a value only a secondary
@@ -69,8 +85,16 @@ pub struct YearParams {
     pub social_rate: Decimal,
     /// Share of the tax base that is the social assessment base.
     pub social_base_share: Decimal,
-    /// Minimum monthly base and advance for a main activity, by month.
+    /// Minimum monthly base and advance for a main activity, by month: what
+    /// the monthly advances follow. Not the yearly minimum, see
+    /// `social_min_main_year_base`.
     pub social_min_main: &'static [MinimumStep],
+    /// Monthly base behind the yearly minimum for a main activity: the
+    /// year's minimum is this times the months of activity. Separate from
+    /// `social_min_main` because in 2026 the lowered base counts for the
+    /// whole year, while the advances paid until June did not change
+    /// (CSSZ-P26, row 27; act 90/2026 Sb., Čl. II bod 5).
+    pub social_min_main_year_base: Amount,
     pub social_min_secondary_base: Amount,
     pub social_min_secondary_advance: Amount,
     /// Reduced minimum for a person starting a main activity (25 %).
@@ -120,7 +144,8 @@ impl YearParams {
         }
     }
 
-    /// The minimum monthly base and advance for a main activity in `month`.
+    /// The minimum monthly base and advance for a main activity in `month`,
+    /// for the advances (the yearly minimum is `social_min_main_year_base`).
     pub fn social_min_main_in(&self, month: u32) -> MinimumStep {
         self.social_min_main
             .iter()
@@ -204,7 +229,7 @@ const Y2026_SOCIAL_MAIN: &[MinimumStep] = &[
         from_month: 1,
         // [derived: 40 % of the average wage rounded up]
         base: czk(19_587),
-        // CSSZ-K
+        // CSSZ-K; CSSZ-ZM
         advance: czk(5_720),
     },
     MinimumStep {
@@ -218,13 +243,16 @@ const Y2026_SOCIAL_MAIN: &[MinimumStep] = &[
 
 const Y2026: YearParams = YearParams {
     year: 2026,
-    // [derived: VZP-M minimum health base 24 483.50 is half of it]
+    // NV-2026: 46 278 x 1.0581, rounded up
     average_wage: czk(48_967),
     // CSSZ-Z
     social_rate: pct10(292),
     // CSSZ-Z
     social_base_share: pct10(550),
     social_min_main: Y2026_SOCIAL_MAIN,
+    // CSSZ-P26, row 27: 205 668 a year, less 17 139 per month without a
+    // main activity
+    social_min_main_year_base: czk(17_139),
     // CSSZ-Z
     social_min_secondary_base: czk(5_387),
     // CSSZ-Z
@@ -251,47 +279,56 @@ const Y2026: YearParams = YearParams {
     tax_rate: pct10(150),
     // § 16 of act 586/1992 Sb.
     tax_rate_higher: pct10(230),
-    // (secondary) [derived: 36 x average wage]
+    // § 16 of act 586/1992 Sb. [derived: 36 x average wage]
     higher_rate_threshold: czk(1_762_812),
     // PP-S (FS-O states the same amount for 2025)
     basic_credit: czk(30_840),
-    // PP-S: no student credit in tax year 2026
+    // No student credit in tax year 2026: § 35bc (act 180/2026 Sb.) applies
+    // from 2027
     student_credit: None,
     expense_cap_80: CAP_80,
     expense_cap_60: CAP_60,
     expense_cap_40: CAP_40,
     expense_cap_30: CAP_30,
-    // Not stored: band 1 changed in the middle of 2026.
-    flat_tax_monthly: None,
+    // FS-P26 (band 1), FS-PO (bands 2 and 3). Band 1 was cut from 9 984 to
+    // 9 162 for the whole year; the advances of January to June were still
+    // paid at 9 984, and the difference (6 x 822 = 4 932) is an overpayment.
+    // The yearly cost is therefore 12 x 9 162 = 109 944.
+    flat_tax_monthly: Some([czk(9_162), czk(16_745), czk(27_139)]),
 };
 
 const Y2027_SOCIAL_MAIN: &[MinimumStep] = &[MinimumStep {
     from_month: 1,
-    // [derived: 35 % of the average wage rounded up; gives the PP-Z advance]
+    // [derived: 35 % of the average wage rounded up; gives the published
+    // advance]
     base: czk(18_083),
-    // PP-Z (secondary)
+    // CSSZ-2027
     advance: czk(5_281),
 }];
 
 const Y2027: YearParams = YearParams {
     year: 2027,
-    // PP-Z (secondary; nařízení vlády 177/2026 Sb. per secondary sources)
+    // NV-2027: 48 900 x 1.0565, rounded up
     average_wage: czk(51_663),
     // CSSZ-Z
     social_rate: pct10(292),
     // CSSZ-Z
     social_base_share: pct10(550),
     social_min_main: Y2027_SOCIAL_MAIN,
+    // As in Y2027_SOCIAL_MAIN: one minimum for the whole year
+    social_min_main_year_base: czk(18_083),
     // [derived: 11 % of the average wage rounded up]
     social_min_secondary_base: czk(5_683),
-    // PP-Z (secondary)
+    // CSSZ-2027
     social_min_secondary_advance: czk(1_660),
     // [derived: 25 % of the average wage rounded up]
     social_min_reduced_base: czk(12_916),
-    // PP-Z (secondary)
+    // CSSZ-2027
     social_min_reduced_advance: czk(3_772),
-    // PP-Z (secondary)
-    decisive_amount: czk(123_992),
+    // CSSZ-2027. Do not derive it from the rounded average wage: § 10 odst. 2
+    // of act 155/1995 Sb. rounds up only the end of 2.4 x 48 900 x 1.0565 =
+    // 123 990.84, while 2.4 x 51 663 = 123 991.20 would give 123 992.
+    decisive_amount: czk(123_991),
     // [derived: 1/12 of the decisive amount rounded up, as in 2026]
     decisive_monthly_reduction: czk(10_333),
     // [derived: 48 x average wage, as in 2026]
@@ -308,11 +345,11 @@ const Y2027: YearParams = YearParams {
     tax_rate: pct10(150),
     // § 16 of act 586/1992 Sb.
     tax_rate_higher: pct10(230),
-    // (secondary) [derived: 36 x 51 663]
+    // § 16 of act 586/1992 Sb. [derived: 36 x average wage]
     higher_rate_threshold: czk(1_859_868),
     // PP-S (secondary)
     basic_credit: czk(30_840),
-    // PP-S (secondary): the student credit returns from tax year 2027
+    // § 35bc of act 586/1992 Sb., added by act 180/2026 Sb. from tax year 2027
     student_credit: Some(czk(4_020)),
     expense_cap_80: CAP_80,
     expense_cap_60: CAP_60,
@@ -404,6 +441,9 @@ mod tests {
         assert_eq!(y.flat_tax_for_band(3), Some(czk(27_139)));
         assert_eq!(y.flat_tax_for_band(0), None);
         assert_eq!(y.flat_tax_for_band(4), None);
-        assert_eq!(params_for(2026).params.flat_tax_for_band(1), None);
+        assert_eq!(
+            params_for(2026).params.flat_tax_for_band(1),
+            Some(czk(9_162))
+        );
     }
 }

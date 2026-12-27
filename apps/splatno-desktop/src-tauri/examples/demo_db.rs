@@ -172,7 +172,7 @@ fn main() -> AnyResult<()> {
     )?;
     let invoice = service::issuing::issue_invoice(&mut db, gui, draft.id, issued_on)?;
     let paid_on = issued_on.checked_add_days(Days::new(10)).ok_or("date")?;
-    service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on)?;
+    service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on, today)?;
 
     // Three issued months for the main client: paid, paid, overdue.
     let mut months = Vec::new();
@@ -205,7 +205,7 @@ fn main() -> AnyResult<()> {
         service::invoices::mark_delivered(&mut db, gui, invoice.id, delivered_on, today)?;
         if paid {
             let paid_on = issued_on.checked_add_days(Days::new(10)).ok_or("date")?;
-            service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on)?;
+            service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on, today)?;
         }
         months.push(invoice);
     }
@@ -361,6 +361,7 @@ fn seed_bank(
                     linked.id,
                     candidate.kind,
                     &candidate.reasons,
+                    today,
                 )?;
             }
         }

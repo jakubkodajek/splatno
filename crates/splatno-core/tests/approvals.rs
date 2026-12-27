@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use rust_decimal_macros::dec;
 use splatno_core::domain::actor::Actor;
-use splatno_core::domain::invoice::{DraftPatch, InvoiceStatus};
+use splatno_core::domain::invoice::{ClearableField, DraftPatch, InvoiceStatus};
 use splatno_core::domain::pending::PendingState;
 use splatno_core::service::approvals;
 use splatno_core::{db, service};
@@ -69,6 +69,31 @@ fn edited_draft_cannot_be_approved_blindly() {
         Some(approvals::SUPERSEDED_REASON)
     );
     approvals::approve(&mut db, Actor::Gui, fresh.id, today()).expect("approve fresh");
+}
+
+#[test]
+fn clearing_a_date_makes_the_request_stale() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Mcp, &customer);
+    let dated = DraftPatch {
+        issue_date: Some(date(2026, 10, 1)),
+        ..DraftPatch::default()
+    };
+    service::invoices::update_draft(&mut db, Actor::Mcp, draft.id, dated, today()).expect("date");
+    let request =
+        approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
+    let cleared = DraftPatch {
+        clear: vec![ClearableField::IssueDate],
+        ..DraftPatch::default()
+    };
+    service::invoices::update_draft(&mut db, Actor::Gui, draft.id, cleared, today())
+        .expect("clear");
+
+    let err = approvals::approve(&mut db, Actor::Gui, request.id, today()).expect_err("stale");
+    assert_eq!(err.code(), "draft_changed_since_request");
+    // Not only the revision: the pinned content differs too.
+    let fresh = approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("fresh");
+    assert_ne!(fresh.draft_sha256, request.draft_sha256);
 }
 
 #[test]

@@ -7,7 +7,7 @@ use common::*;
 use rust_decimal_macros::dec;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::contact::ContactData;
-use splatno_core::domain::invoice::{DraftInput, DraftPatch, InvoiceStatus};
+use splatno_core::domain::invoice::{ClearableField, DraftInput, DraftPatch, InvoiceStatus};
 use splatno_core::domain::profile::{Profile, VatModeChange};
 use splatno_core::domain::totals;
 use splatno_core::domain::vat::{VatMode, VatRate};
@@ -146,6 +146,82 @@ fn new_year_restarts_the_counter() {
     assert_eq!(issued.number.as_deref(), Some("20270001"));
 }
 
+/// Patches a draft of `customer` that has both dates and 60 due days set.
+fn patch_dated_draft(
+    db: &mut Database,
+    customer: &splatno_core::domain::contact::Contact,
+    patch: DraftPatch,
+) -> splatno_core::domain::invoice::Invoice {
+    let draft = demo_draft(db, Actor::Gui, customer);
+    let dated = DraftPatch {
+        issue_date: Some(date(2026, 10, 1)),
+        taxable_supply_date: Some(date(2026, 9, 30)),
+        due_days: Some(60),
+        ..DraftPatch::default()
+    };
+    service::invoices::update_draft(db, Actor::Gui, draft.id, dated, today()).expect("dated");
+    service::invoices::update_draft(db, Actor::Gui, draft.id, patch, today()).expect("patch")
+}
+
+#[test]
+fn cleared_dates_are_issued_as_the_day_of_issue() {
+    let (mut db, customer) = ready_db();
+    let patch = DraftPatch {
+        clear: vec![ClearableField::IssueDate, ClearableField::TaxableSupplyDate],
+        ..DraftPatch::default()
+    };
+    let draft = patch_dated_draft(&mut db, &customer, patch);
+    assert_eq!((draft.issue_date, draft.taxable_supply_date), (None, None));
+    assert_eq!(draft.due_days, 60, "not named, so unchanged");
+    let issued = issue(&mut db, draft.id).expect("issue");
+    assert_eq!(issued.issue_date, Some(today()));
+    assert_eq!(issued.taxable_supply_date, Some(today()));
+}
+
+#[test]
+fn cleared_due_days_go_back_to_the_default() {
+    let (mut db, customer) = ready_db();
+    let patch = DraftPatch {
+        clear: vec![ClearableField::DueDays],
+        ..DraftPatch::default()
+    };
+    // The demo customer has no due days of its own; the profile has 14.
+    let draft = patch_dated_draft(&mut db, &customer, patch);
+    assert_eq!(draft.due_days, 14);
+    assert_eq!(draft.issue_date, Some(date(2026, 10, 1)));
+}
+
+#[test]
+fn cleared_customer_blocks_issuing() {
+    let (mut db, customer) = ready_db();
+    let patch = DraftPatch {
+        clear: vec![ClearableField::ContactId],
+        ..DraftPatch::default()
+    };
+    let draft = patch_dated_draft(&mut db, &customer, patch);
+    assert_eq!(draft.contact_id, None);
+    let err = issue(&mut db, draft.id).expect_err("no customer");
+    assert_eq!(err.issues(), [Issue::new(IssueCode::Required, "customer")]);
+}
+
+/// AI clients send `null` for "not given", which must not clear anything.
+#[test]
+fn null_in_a_json_patch_leaves_the_field() {
+    let (mut db, customer) = ready_db();
+    let patch: DraftPatch = serde_json::from_value(serde_json::json!({
+        "contact_id": null,
+        "issue_date": null,
+        "taxable_supply_date": null,
+        "due_days": null,
+    }))
+    .expect("patch");
+    let draft = patch_dated_draft(&mut db, &customer, patch);
+    assert_eq!(draft.contact_id, Some(customer.id));
+    assert_eq!(draft.issue_date, Some(date(2026, 10, 1)));
+    assert_eq!(draft.taxable_supply_date, Some(date(2026, 9, 30)));
+    assert_eq!(draft.due_days, 60);
+}
+
 #[test]
 fn only_the_gui_issues() {
     let (mut db, customer) = ready_db();
@@ -155,6 +231,45 @@ fn only_the_gui_issues() {
             .expect_err("refused");
         assert_eq!(err.code(), "gui_only");
     }
+}
+
+/// Issues a draft with these line prices, one piece each.
+fn issue_prices(
+    db: &mut Database,
+    customer: &splatno_core::domain::contact::Contact,
+    prices: &[&str],
+) -> Result<splatno_core::domain::invoice::Invoice, Error> {
+    let input = DraftInput {
+        contact_id: Some(customer.id),
+        lines: prices
+            .iter()
+            .map(|price| line("Vývoj", dec!(1), price))
+            .collect(),
+        ..DraftInput::default()
+    };
+    let draft = service::invoices::create_draft(db, Actor::Gui, input, today()).expect("draft");
+    issue(db, draft.id)
+}
+
+#[test]
+fn negative_total_is_refused_without_using_a_number() {
+    let (mut db, customer) = ready_db();
+    let err = issue_prices(&mut db, &customer, &["-500"]).expect_err("negative");
+    assert_eq!(
+        err.issues(),
+        [Issue::new(IssueCode::NegativeTotal, "total")]
+    );
+    let next = issue_prices(&mut db, &customer, &["500"]).expect("positive");
+    assert_eq!(next.number.as_deref(), Some("20260001"));
+}
+
+#[test]
+fn discount_lines_and_a_zero_total_are_issued() {
+    let (mut db, customer) = ready_db();
+    let discounted = issue_prices(&mut db, &customer, &["1000", "-500"]).expect("discount");
+    assert_eq!(discounted.totals.total, Amount::from_minor(50_000));
+    let zero = issue_prices(&mut db, &customer, &["500", "-500"]).expect("zero");
+    assert_eq!(zero.totals.total, Amount::ZERO);
 }
 
 // --- legal-fields table, one test per row -----------------------------------
@@ -366,6 +481,36 @@ fn bank_account_is_required() {
     );
 }
 
+/// An account stored before the IBAN check was tightened may still carry
+/// another country's IBAN; the QR code would then pay a different account
+/// than the printed Czech number, so issuing refuses it.
+#[test]
+fn stored_iban_of_another_account_blocks_issuing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("splatno.db");
+    let mut db = Database::open(&path).expect("open");
+    service::profile::save_profile(&mut db, Actor::Gui, demo_profile()).expect("profile");
+    service::profile::add_bank_account(&mut db, Actor::Gui, demo_account()).expect("account");
+    let customer =
+        service::contacts::create_contact(&mut db, Actor::Gui, demo_customer()).expect("contact");
+    drop(db);
+    let conn = rusqlite::Connection::open(&path).expect("raw");
+    conn.execute(
+        "UPDATE bank_accounts SET iban = 'GB82WEST12345698765432'",
+        [],
+    )
+    .expect("old row");
+    drop(conn);
+    let mut db = Database::open(&path).expect("reopen");
+    assert_eq!(
+        issue_errors(&mut db, &customer),
+        [Issue::new(
+            IssueCode::InvalidFormat,
+            "supplier.bank_account.iban"
+        )]
+    );
+}
+
 #[test]
 fn mcp_may_not_change_settings() {
     let mut db = Database::open_in_memory().expect("open");
@@ -393,14 +538,46 @@ fn duplicate_creates_open_draft() {
 fn mark_paid_by_hand() {
     let (mut db, customer) = ready_db();
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
-    let err = service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, today())
+    let err = service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, today(), today())
         .expect_err("draft cannot be paid");
     assert_eq!(err.code(), "invoice_not_payable");
     issue(&mut db, draft.id).expect("issue");
-    let paid = service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, date(2026, 11, 10))
-        .expect("pay");
+    let paid = service::invoices::mark_paid(
+        &mut db,
+        Actor::Gui,
+        draft.id,
+        date(2026, 11, 10),
+        date(2026, 11, 10),
+    )
+    .expect("pay");
     assert_eq!(paid.status, InvoiceStatus::Paid);
     assert_eq!(paid.paid_at, Some(date(2026, 11, 10)));
+}
+
+#[test]
+fn mark_paid_refuses_a_date_in_the_future() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    issue(&mut db, draft.id).expect("issue");
+    let tomorrow = date(2026, 11, 3);
+    let err = service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, tomorrow, today())
+        .expect_err("future");
+    assert_eq!(err.issues(), [Issue::new(IssueCode::DateOrder, "paid_on")]);
+    let stored = service::invoices::find(&db, &draft.id.to_string()).expect("find");
+    assert_eq!(stored.status, InvoiceStatus::Issued);
+    assert_eq!(stored.paid_at, None);
+}
+
+/// Advance payments are legal, so the day may precede the issue date.
+#[test]
+fn mark_paid_accepts_a_day_before_the_issue_date() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    issue(&mut db, draft.id).expect("issue");
+    let advance = date(2026, 10, 20);
+    let paid =
+        service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, advance, today()).expect("pay");
+    assert_eq!(paid.paid_at, Some(advance));
 }
 
 #[test]

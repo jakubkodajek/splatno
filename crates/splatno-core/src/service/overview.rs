@@ -17,7 +17,7 @@
 //! so every CZK invoice is counted. The figure can only be too high, never too
 //! low, which is the safe side for a registration warning.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Months, NaiveDate};
 use serde::Serialize;
 
 use crate::db::overview::{self as q, ClientIncome, Outstanding, OverdueInvoice};
@@ -162,6 +162,8 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
     let year_start = first_of_year(today);
     let year_end = last_of_year(today);
     let month_start = today.with_day(1).unwrap_or(today);
+    // To the last day, as the year: an invoice may be dated ahead.
+    let month_end = last_of_month(today);
     db.read(|tx| {
         let period = |from, to| -> Result<PeriodTotals> {
             Ok(PeriodTotals {
@@ -180,7 +182,7 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
         Ok(Dashboard {
             today,
             currency: BASE_CURRENCY,
-            month: period(month_start, today)?,
+            month: period(month_start, month_end)?,
             year: period(year_start, year_end)?,
             outstanding: q::outstanding(tx, BASE_CURRENCY, today)?,
             overdue: q::overdue_invoices(tx, today, OVERDUE_LIST_LIMIT)?,
@@ -243,6 +245,13 @@ fn first_of_year(day: NaiveDate) -> NaiveDate {
     NaiveDate::from_ymd_opt(day.year(), 1, 1).unwrap_or(day)
 }
 
+fn last_of_month(day: NaiveDate) -> NaiveDate {
+    day.with_day(1)
+        .and_then(|first| first.checked_add_months(Months::new(1)))
+        .and_then(|next| next.pred_opt())
+        .unwrap_or(day)
+}
+
 fn last_of_year(day: NaiveDate) -> NaiveDate {
     NaiveDate::from_ymd_opt(day.year(), 12, 31).unwrap_or(day)
 }
@@ -250,6 +259,14 @@ fn last_of_year(day: NaiveDate) -> NaiveDate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_of_month_knows_december_and_leap_years() {
+        let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).expect("valid date");
+        assert_eq!(last_of_month(date(2026, 12, 31)), date(2026, 12, 31));
+        assert_eq!(last_of_month(date(2028, 2, 1)), date(2028, 2, 29));
+        assert_eq!(last_of_month(date(2026, 11, 2)), date(2026, 11, 30));
+    }
 
     #[test]
     fn flat_tax_band_boundaries() {
