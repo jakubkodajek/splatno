@@ -126,6 +126,8 @@ text_enum! {
         OutOfRange => "out_of_range",
         /// The field must stay empty in the current VAT mode.
         NotAllowedForVatMode => "not_allowed_for_vat_mode",
+        /// The amount to pay is below zero.
+        NegativeTotal => "negative_total",
         /// Two dates are in the wrong order.
         DateOrder => "date_order",
         /// The number series for the year has run out of numbers.

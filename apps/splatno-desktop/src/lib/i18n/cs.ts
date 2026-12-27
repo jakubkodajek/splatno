@@ -836,6 +836,8 @@ export const cs = {
     "bank.token.required": "Vložte token z internetbankingu.",
     "bank.token.invalid_format":
       "Token má mít přesně 64 písmen a číslic. Zkopírujte ho celý a vložte znovu.",
+    "total.negative_total":
+      "Celkem k úhradě nesmí být záporné. Slevu zapište jako zápornou položku, ale součet musí být aspoň nula.",
     "paid_on.date_order": "Datum úhrady nemůže být v budoucnosti.",
     "started_on.required":
       "Datum zahájení činnosti: vyplňte ho, pokud chcete snížené minimum na sociálním pojištění.",
@@ -846,6 +848,7 @@ export const cs = {
     invalid_checksum: "nemá platný kontrolní součet",
     out_of_range: "je mimo povolený rozsah",
     not_allowed_for_vat_mode: "nesmí být vyplněno v tomto režimu DPH",
+    negative_total: "nesmí být záporná",
     date_order: "má datum ve špatném pořadí",
     sequence_exhausted: "došla čísla v řadě pro tento rok",
     not_allowed_in_design: "nesmí obsahovat platební údaje (číslo účtu, IBAN); ty bere Splatno jen z profilu",
@@ -924,6 +927,7 @@ export const cs = {
     "bank_account.bank_code": "Kód banky",
     "bank_account.iban": "IBAN",
     "bank.token": "Token z Fio",
+    total: "Celková částka",
     lines: "Položky",
     "lines.description": "Popis položky",
     "lines.quantity": "Množství",

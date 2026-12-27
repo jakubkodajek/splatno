@@ -233,6 +233,45 @@ fn only_the_gui_issues() {
     }
 }
 
+/// Issues a draft with these line prices, one piece each.
+fn issue_prices(
+    db: &mut Database,
+    customer: &splatno_core::domain::contact::Contact,
+    prices: &[&str],
+) -> Result<splatno_core::domain::invoice::Invoice, Error> {
+    let input = DraftInput {
+        contact_id: Some(customer.id),
+        lines: prices
+            .iter()
+            .map(|price| line("Vývoj", dec!(1), price))
+            .collect(),
+        ..DraftInput::default()
+    };
+    let draft = service::invoices::create_draft(db, Actor::Gui, input, today()).expect("draft");
+    issue(db, draft.id)
+}
+
+#[test]
+fn negative_total_is_refused_without_using_a_number() {
+    let (mut db, customer) = ready_db();
+    let err = issue_prices(&mut db, &customer, &["-500"]).expect_err("negative");
+    assert_eq!(
+        err.issues(),
+        [Issue::new(IssueCode::NegativeTotal, "total")]
+    );
+    let next = issue_prices(&mut db, &customer, &["500"]).expect("positive");
+    assert_eq!(next.number.as_deref(), Some("20260001"));
+}
+
+#[test]
+fn discount_lines_and_a_zero_total_are_issued() {
+    let (mut db, customer) = ready_db();
+    let discounted = issue_prices(&mut db, &customer, &["1000", "-500"]).expect("discount");
+    assert_eq!(discounted.totals.total, Amount::from_minor(50_000));
+    let zero = issue_prices(&mut db, &customer, &["500", "-500"]).expect("zero");
+    assert_eq!(zero.totals.total, Amount::ZERO);
+}
+
 // --- legal-fields table, one test per row -----------------------------------
 
 #[test]
