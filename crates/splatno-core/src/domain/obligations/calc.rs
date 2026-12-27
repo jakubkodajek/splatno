@@ -389,9 +389,12 @@ fn social(
         Activity::Main => next.social_min_main_in(1).advance,
         Activity::Secondary => next.social_min_secondary_advance,
     };
+    // From the real share of the tax base, not from `base`: this year's
+    // minimum must not leak into an advance that has the next year's one.
     // § 14 odst. 13 of act 589/1992 Sb.: the monthly base is rounded up to
     // whole crowns too, then the advance.
-    let monthly_base = whole_up(base.to_decimal().checked_div(Decimal::from(months)))?;
+    let advance_base = share_base.min(params.social_max_base);
+    let monthly_base = whole_up(advance_base.to_decimal().checked_div(Decimal::from(months)))?;
     let next_advance = whole_up(percent_of(monthly_base, params.social_rate))?.max(minimum_advance);
     Ok(SocialEstimate {
         base,
@@ -426,7 +429,8 @@ fn health(
     let insurance = whole_up(percent_of(base, params.health_rate))?;
     let (advances_paid, advances_known) = advances(settings.health_advance, months);
     let next_advance = if settings.health_minimum {
-        health_monthly_advance(base, params.health_rate, months)?.max(next.health_min_advance)
+        // The real share again, then the next year's minimum.
+        health_monthly_advance(share_base, params.health_rate, months)?.max(next.health_min_advance)
     } else {
         Amount::ZERO
     };

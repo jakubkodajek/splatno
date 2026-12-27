@@ -11,7 +11,7 @@ use splatno_core::domain::actor::Actor;
 use splatno_core::domain::invoice::DraftInput;
 use splatno_core::domain::obligations::calc::{YearEstimate, estimate};
 use splatno_core::domain::obligations::deadlines::{Deadline, DeadlineKind, upcoming};
-use splatno_core::domain::obligations::params::params_for;
+use splatno_core::domain::obligations::params::{YearParams, params_for};
 use splatno_core::domain::obligations::{Activity, ObligationSettings, TaxRegime};
 use splatno_core::domain::profile::ExpenseRate;
 use splatno_core::money::Amount;
@@ -710,4 +710,26 @@ fn secondary_minimum_base_2026_is_whole_crowns() {
     // Tax base 118 000: above the decisive amount; 55 % is 64 900.
     assert_eq!(e.social.base, czk(64_900));
     assert_eq!(e.social.minimum_base, czk(12 * 5_387));
+}
+
+/// The next advances rest on the real share of the tax base raised to the
+/// next year's minimum. A higher minimum of the old year must not leak in.
+#[test]
+fn next_advances_ignore_the_old_years_minimum() {
+    let params = YearParams {
+        social_min_main_year_base: czk(19_587),
+        health_min_base: czk(30_000),
+        ..*params_for(2026).params
+    };
+    let e = estimate(
+        &main_activity(),
+        ExpenseRate::Rate60,
+        czk(600_000),
+        2026,
+        &params,
+    )
+    .expect("estimate");
+    assert!(e.social.minimum_applied && e.health.minimum_applied);
+    assert_eq!(e.social.next_advance, czk(5_281));
+    assert_eq!(e.health.next_advance, czk(3_488));
 }
