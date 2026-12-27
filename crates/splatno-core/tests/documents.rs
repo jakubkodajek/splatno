@@ -12,6 +12,7 @@ use splatno_core::domain::language::Language;
 use splatno_core::domain::profile::VatModeChange;
 use splatno_core::domain::vat::{VatMode, VatRate};
 use splatno_core::output::pdf::{self, RenderKind};
+use splatno_core::output::isdoc;
 use splatno_core::{Database, Error, db, service};
 
 fn issue(db: &mut Database, draft: &Invoice) -> Invoice {
@@ -325,4 +326,20 @@ fn email_text_for_issued_invoice() {
     assert!(email.body.contains("splatností 16. 11. 2026"));
     assert!(email.body.contains("1000000005/2010"));
     assert!(email.body.contains("symbolem 20260001"));
+}
+
+#[test]
+fn isdoc_carries_the_iban_derived_from_the_czech_account() {
+    let (mut db, customer) = ready_db();
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let mut invoice = issue(&mut db, &draft);
+    let account = &mut invoice.supplier.as_mut().expect("supplier").bank_account;
+    account.account_number = "19-2000145399".into();
+    account.bank_code = "0800".into();
+    account.iban = None;
+    let xml = isdoc::render(&invoice).expect("isdoc");
+    assert!(
+        xml.contains("<IBAN>CZ6508000000192000145399</IBAN>"),
+        "{xml}"
+    );
 }
