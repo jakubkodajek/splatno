@@ -473,14 +473,17 @@
   .cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: var(--space-4);
+    gap: var(--space-4) var(--space-8);
     align-items: stretch;
   }
+  /* Columns of the estimate, opened by a rule like the sections around
+     them; nothing here is confirmed, so no frame. */
   .card {
-    background: var(--surface-subtle);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: var(--space-4);
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    padding: var(--space-3) 0 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);

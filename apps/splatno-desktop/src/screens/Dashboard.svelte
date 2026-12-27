@@ -209,7 +209,7 @@
     {/if}
 
     <div class="pair">
-      <section>
+      <section class="open">
         <h2>{m.overdueList}</h2>
         {#if data.overdue.length === 0}
           <p class="muted">{m.noOverdue}</p>
@@ -229,7 +229,7 @@
         {/if}
       </section>
 
-      <section>
+      <section class="open">
         <h2>{m.clients}</h2>
         {#if data.clients.length === 0}
           <p class="muted">{m.noClients}</p>
@@ -250,7 +250,7 @@
     </div>
 
     <div class="pair">
-      <section>
+      <section class="open">
         <h2>{m.vatTitle} {data.vat.year}</h2>
         <p class="amount">{money(data.vat.turnover, c)}</p>
         <Meter
@@ -267,7 +267,7 @@
         </p>
       </section>
 
-      <section>
+      <section class="open">
         <h2>{m.flatTaxTitle} {data.flat_tax.year}</h2>
         <p class="amount">{money(data.flat_tax.income, c)}</p>
         <Meter
@@ -288,19 +288,7 @@
 </div>
 
 <style>
-  /* Ink and paper: sections open on a rule instead of sitting in cards.
-     Frames stay only where a payment is confirmed (PaymentSuggestions,
-     BankNotices). Base styles give `.screen > section` a card, so these
-     selectors carry one class more. */
-  section.ledger,
-  section.open,
-  .pair > section {
-    background: none;
-    border: 0;
-    border-radius: 0;
-    padding: var(--space-4) 0 0;
-    border-top: 1px solid var(--border);
-  }
+  /* The ledger opens on the one ink rule of the screen. */
   section.ledger {
     border-top: 2px solid var(--text);
     gap: var(--space-6);
@@ -357,28 +345,6 @@
     grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
     gap: var(--space-6) var(--space-10);
     align-items: start;
-  }
-  /* Tables in an open section: hairline rows, no frame, aligned to the
-     section's edges (base styles pull them out to a card's edge). */
-  .open > table,
-  .pair > section > table {
-    background: none;
-    border: 0;
-    border-radius: 0;
-    margin: 0;
-    width: 100%;
-  }
-  .open td:first-child,
-  .pair td:first-child {
-    padding-left: 0;
-  }
-  .open td:last-child,
-  .pair td:last-child {
-    padding-right: 0;
-  }
-  .open tbody tr:last-child td,
-  .pair tbody tr:last-child td {
-    border-bottom: 1px solid var(--border);
   }
   .negative {
     color: var(--negative);
