@@ -496,6 +496,8 @@ mod tests {
             [
                 (DeadlineKind::SocialAdvance, date(2027, 4, 30)),
                 (DeadlineKind::TaxReturnElectronic, date(2027, 5, 3)),
+                (DeadlineKind::SocialOverviewBasic, date(2027, 5, 3)),
+                (DeadlineKind::HealthOverviewBasic, date(2027, 5, 3)),
                 (DeadlineKind::HealthAdvance, date(2027, 5, 10)),
             ]
         );

@@ -366,7 +366,11 @@ fn alerts_cover_the_next_seven_days() {
     let kinds: Vec<_> = alerts.iter().map(|d| (d.kind, d.date)).collect();
     assert_eq!(
         kinds,
-        [(DeadlineKind::TaxReturnElectronic, date(2027, 5, 3))]
+        [
+            (DeadlineKind::TaxReturnElectronic, date(2027, 5, 3)),
+            (DeadlineKind::SocialOverviewBasic, date(2027, 5, 3)),
+            (DeadlineKind::HealthOverviewBasic, date(2027, 5, 3)),
+        ]
     );
     // Without the health minimum and in the flat-tax regime the list changes.
     service::settings::save_obligation_settings(

@@ -441,6 +441,9 @@ mod tests {
         assert_eq!(y.flat_tax_for_band(3), Some(czk(27_139)));
         assert_eq!(y.flat_tax_for_band(0), None);
         assert_eq!(y.flat_tax_for_band(4), None);
-        assert_eq!(params_for(2026).params.flat_tax_for_band(1), None);
+        assert_eq!(
+            params_for(2026).params.flat_tax_for_band(1),
+            Some(czk(9_162))
+        );
     }
 }

@@ -642,10 +642,10 @@ mod tests {
         assert_eq!(e.income_tax.tax, Amount::ZERO);
         assert_eq!(e.social.insurance, Amount::ZERO);
         assert!(e.flat_tax_comparison.is_none());
-        // 2026 has no stored amounts.
+        // FS-PO: band 2 costs the same in 2026.
         let e = run(&s, 1_000_000, 2026);
-        assert_eq!(e.flat_tax.expect("flat").yearly, None);
-        assert_eq!(e.total, Amount::ZERO);
+        assert_eq!(e.flat_tax.expect("flat").yearly, Some(czk(12 * 16_745)));
+        assert_eq!(e.total, czk(12 * 16_745));
     }
 
     #[test]
