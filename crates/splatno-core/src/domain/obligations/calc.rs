@@ -7,7 +7,7 @@
 //!   586/1992 Sb.; FS-O). The tax base is income minus expenses.
 //! - Income tax: the base rounded down to hundreds, 15 % up to 36 x the
 //!   average wage and 23 % above it (§ 16 of act 586/1992 Sb.), minus the
-//!   basic and (in years that have it) the student credit (§ 35ba), never
+//!   basic and (in years that have it) the student credit (§ 35ba, § 35bc), never
 //!   below zero.
 //! - Social insurance: 29.2 % of 55 % of the tax base, at least the yearly
 //!   minimum (one monthly base x active months; the 2026 change in July
