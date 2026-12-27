@@ -97,10 +97,15 @@ impl YearEstimate {
     /// minimum insurance and the flat tax are owed for the whole year
     /// whatever comes in, so early in the year the share is absurd (2027
     /// with 50 000 CZK received: 210 %). It is therefore not shown when a
-    /// minimum applies, in the flat-tax regime, or above 100 %
+    /// minimum applies, while a secondary activity is below the decisive
+    /// amount, in the flat-tax regime, or above 100 %
     /// [convention: display rule, no legal source].
     pub fn for_unfinished_year(mut self) -> Self {
+        // Below the decisive amount no social insurance is counted yet; one
+        // more payment can bring the whole yearly minimum at once, so the
+        // share would be far too low.
         let fixed_cost = self.social.minimum_applied
+            || self.social.below_decisive_amount
             || self.health.minimum_applied
             || self.tax_regime == TaxRegime::FlatTax;
         self.year_finished = false;

@@ -842,6 +842,10 @@ export const cs = {
     "bank.token.required": "Vložte token z internetbankingu.",
     "bank.token.invalid_format":
       "Token má mít přesně 64 písmen a číslic. Zkopírujte ho celý a vložte znovu.",
+    "supplier.bank_account.iban.invalid_format":
+      "IBAN uložený u bankovního účtu nepatří k jeho číslu účtu, QR kód by platil jinam. V Nastavení přidejte účet znovu se správným IBANem (nebo bez něj) a označte ho jako výchozí.",
+    "bank_account.iban.invalid_format":
+      "IBAN nemá správný formát nebo nepatří k zadanému číslu účtu a kódu banky. Opravte ho, nebo pole nechte prázdné.",
     "total.negative_total":
       "Celkem k úhradě nesmí být záporné. Slevu zapište jako zápornou položku, ale součet musí být aspoň nula.",
     "paid_on.date_order": "Datum úhrady nemůže být v budoucnosti.",
@@ -888,7 +892,7 @@ export const cs = {
     "supplier.registration_note": "Zápis dodavatele v rejstříku",
     bank_account: "Bankovní účet",
     "supplier.bank_account": "Bankovní účet dodavatele",
-    "supplier.bank_account.iban": "IBAN u bankovního účtu (neodpovídá číslu účtu, opravte ho v Nastavení)",
+    "supplier.bank_account.iban": "IBAN u bankovního účtu",
     due_date: "Datum splatnosti",
     customer: "Odběratel",
     "customer.name": "Název odběratele",

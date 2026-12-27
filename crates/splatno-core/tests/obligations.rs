@@ -799,7 +799,7 @@ fn report_json(
     let draft =
         service::invoices::create_draft(&mut db, Actor::Gui, input, paid_on).expect("draft");
     service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, paid_on).expect("issue");
-    service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, paid_on).expect("paid");
+    service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, paid_on, paid_on).expect("paid");
     let report = service::obligations::obligations(&mut db, today, 2027).expect("report");
     serde_json::to_value(&report.estimate).expect("json")
 }
@@ -840,6 +840,20 @@ fn unfinished_year_above_the_minimums_keeps_the_share() {
     );
     assert_eq!(e["health"]["minimum_applied"], false);
     assert!(e["set_aside_share"].is_string(), "{e}");
+}
+
+/// A secondary activity still below the decisive amount owes no social
+/// insurance yet; one more payment can bring the whole yearly minimum at
+/// once, so a share computed without it would be far too low.
+#[test]
+fn unfinished_year_below_the_decisive_amount_has_no_set_aside_share() {
+    let settings = ObligationSettings {
+        health_minimum: false,
+        ..secondary()
+    };
+    let e = report_json(settings, "300000", date(2027, 2, 10), date(2027, 6, 1));
+    assert_eq!(e["social"]["below_decisive_amount"], true);
+    assert!(e["set_aside_share"].is_null(), "{e}");
 }
 
 /// The flat tax is a fixed yearly amount, whatever was received so far.
