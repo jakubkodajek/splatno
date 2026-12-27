@@ -8,7 +8,8 @@
 //! frontend translates.
 //!
 //! This crate is the only place that acts as `Actor::Gui`, which is what lets
-//! it issue invoices and approve AI requests.
+//! it issue invoices and approve AI requests. Started as `mcp` or `run-due` it
+//! opens no window and does not act as `Gui`.
 
 mod commands;
 mod error;
@@ -17,8 +18,14 @@ mod notify;
 mod state;
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 
+use splatno_core::Database;
+use splatno_core::bank::fio::HttpTransport;
+use splatno_core::domain::actor::Actor;
+use splatno_core::service::scheduled;
+use splatno_keychain::OsKeychain;
 use tauri::Manager;
 
 use crate::state::AppState;
@@ -27,22 +34,78 @@ use crate::state::AppState;
 /// window passes it on when it was started with `SPLATNO_DB`).
 pub(crate) const DB_ARG: &str = "--db";
 
+/// The argument that makes this executable do the scheduled work, the same
+/// word as the CLI's subcommand.
+pub const RUN_DUE_ARG: &str = "run-due";
+
+/// The database for a start without a window: `args` is what follows `mcp`
+/// or `run-due`. `Err` is the exit code, after saying why.
+fn database_argument(command: &str, args: &[OsString]) -> Result<PathBuf, i32> {
+    let path = match args {
+        [] => state::database_path(),
+        [flag, path] if flag == DB_ARG => Some(PathBuf::from(path)),
+        _ => {
+            say(
+                std::io::stderr(),
+                format_args!("usage: Splatno {command} [{DB_ARG} <path>]"),
+            );
+            return Err(2);
+        }
+    };
+    path.ok_or_else(|| {
+        say(
+            std::io::stderr(),
+            format_args!("splatno {command}: cannot determine the data directory"),
+        );
+        1
+    })
+}
+
+/// Prints a line without the panic of `println!` when nobody reads it any
+/// more: a scheduler may have closed the stream, and a Windows program
+/// without a console has none.
+fn say(mut stream: impl Write, line: std::fmt::Arguments<'_>) {
+    let _ = writeln!(stream, "{line}");
+}
+
+/// `splatno-desktop run-due [--db <path>]`: the scheduled work of
+/// `splatno run-due`, without a window. Returns the exit code: 0 done, 1 a
+/// step failed, 2 wrong arguments, as in the CLI. The actor is `Cli`, not
+/// `Gui`: nobody at the window asked for this.
+pub fn run_due(args: Vec<OsString>) -> i32 {
+    let path = match database_argument(RUN_DUE_ARG, &args) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    let err = |line: std::fmt::Arguments<'_>| say(std::io::stderr(), line);
+    let mut db = match Database::open(&path) {
+        Ok(db) => db,
+        Err(error) => {
+            err(format_args!(
+                "Error: cannot open {}: {error}",
+                path.display()
+            ));
+            return 1;
+        }
+    };
+    let io = scheduled::Io {
+        secrets: &OsKeychain::new(),
+        transport: &HttpTransport::new(),
+        clock: &chrono::Utc::now,
+        out: &|line| say(std::io::stdout(), line),
+        err: &err,
+    };
+    i32::from(!scheduled::run(&mut db, Actor::Cli, commands::today(), &io))
+}
+
 /// Serves MCP on stdin/stdout instead of opening a window, for an AI app
 /// that started this executable as `Splatno mcp [--db <path>]`. Returns the
 /// process exit code. The actor is `Actor::Mcp` (inside `splatno-mcp`), not
 /// `Gui`: what an AI may do does not depend on which binary serves it.
 pub fn serve_mcp(args: Vec<OsString>) -> i32 {
-    let path = match args.as_slice() {
-        [] => state::database_path(),
-        [flag, path] if flag == DB_ARG => Some(PathBuf::from(path)),
-        _ => {
-            eprintln!("usage: Splatno mcp [--db <path>]");
-            return 2;
-        }
-    };
-    let Some(path) = path else {
-        eprintln!("splatno mcp: cannot determine the data directory");
-        return 1;
+    let path = match database_argument(splatno_mcp::MCP_ARG, &args) {
+        Ok(path) => path,
+        Err(code) => return code,
     };
     match splatno_mcp::serve(&path, || Ok(commands::today())) {
         Ok(()) => 0,
@@ -140,6 +203,9 @@ pub fn run() {
             commands::bank::confirm_bank_payment,
             commands::bank::reject_bank_match,
             commands::bank::set_bank_movements_dismissed,
+            commands::backups::backup_status,
+            commands::backups::set_backup_folder,
+            commands::backups::back_up_now,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Splatno window");
@@ -211,6 +277,12 @@ mod tests {
         assert_eq!(registered, allowed, "generate_handler! and app.toml");
     }
 
+    /// The names of the `pub fn`s of a commands module.
+    fn commands_of(module: &str) -> Vec<&str> {
+        let names = module.split("\npub fn ").skip(1);
+        names.filter_map(|rest| rest.split('(').next()).collect()
+    }
+
     /// Every command the window calls exists.
     #[test]
     fn the_frontend_calls_only_registered_commands() {
@@ -225,6 +297,11 @@ mod tests {
         let registered = registered();
         for name in called {
             assert!(registered.contains(name), "{name} is not registered");
+        }
+        let backups = include_str!("../../src/lib/backups.ts");
+        for command in commands_of(include_str!("commands/backups.rs")) {
+            assert!(registered.contains(command), "{command}");
+            assert!(backups.contains(&format!("(\"{command}\"")), "{command}");
         }
     }
 

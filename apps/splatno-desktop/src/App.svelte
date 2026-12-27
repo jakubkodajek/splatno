@@ -1,11 +1,13 @@
 <script lang="ts">
   // The window: sidebar with the logo, icon + text navigation and the theme
   // switch, the current screen, the command palette and global shortcuts.
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import CommandPalette, { type PaletteCommand } from "./components/CommandPalette.svelte";
+  import ErrorBox from "./components/ErrorBox.svelte";
   import Icon from "./components/Icon.svelte";
   import Logo from "./components/Logo.svelte";
   import ThemeSwitch from "./components/ThemeSwitch.svelte";
+  import { actionError } from "./lib/actionError.svelte";
   import type { IconName } from "./lib/icons";
   import { api } from "./lib/api";
   import { errorMessage, i18n } from "./lib/i18n/index.svelte";
@@ -25,6 +27,7 @@
   let info = $state<AppInfo | null>(null);
   let pendingCount = $state(0);
   let paletteOpen = $state(false);
+  let errorBox: ErrorBox | undefined = $state();
 
   const nav: { route: Route["name"] & IconName; label: () => string; shortcut: string }[] = [
     { route: "dashboard", label: () => i18n.m.nav.dashboard, shortcut: "Ctrl+1" },
@@ -75,7 +78,27 @@
     }
   });
 
+  // An error above the screen ends with the screen; a new one gets the focus.
+  $effect(() => {
+    void router.route;
+    actionError.current = null;
+  });
+  $effect(() => {
+    if (actionError.current) tick().then(() => errorBox?.focus());
+  });
+
+  /** The number of a digit key, or null. Czech keyboards type "ě" on the key
+   *  of 2, so the key's place counts too; not with Alt, because AltGr types
+   *  characters there and Windows reports it as Ctrl+Alt. */
+  function digit(event: KeyboardEvent): number | null {
+    const place = event.altKey ? undefined : /^Digit(\d)$/.exec(event.code)?.[1];
+    const typed = /^\d$/.test(event.key) ? event.key : place;
+    return typed === undefined ? null : Number(typed);
+  }
+
   function onkeydown(event: KeyboardEvent): void {
+    // Without an open database there is no screen to go to.
+    if (!info || info.db_error) return;
     const mod = event.ctrlKey || event.metaKey;
     if (!mod) return;
     const key = event.key.toLowerCase();
@@ -93,8 +116,8 @@
       go({ name: "invoices", focusSearch: true });
     } else if (key === ",") {
       go({ name: "settings" });
-    } else if (key >= "1" && key <= "6") {
-      const item = nav[Number(key) - 1];
+    } else {
+      const item = nav.slice(0, 6)[(digit(event) ?? 0) - 1];
       if (item) go({ name: item.route } as Route);
     }
   }
@@ -144,6 +167,7 @@
       </div>
     </nav>
     <main>
+      <ErrorBox error={actionError.current} bind:this={errorBox} />
       {#if router.route.name === "dashboard"}
         <Dashboard />
       {:else if router.route.name === "invoices"}

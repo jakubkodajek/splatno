@@ -105,8 +105,12 @@ Linux ask it for the token. That is one more reason to use only a read-only toke
 **Odebrat token**, or choosing another provider, deletes the keychain entry. The
 token itself stays valid until it expires. To make it useless everywhere, cancel
 it at the bank; the Fio document does not say how a token is cancelled, so ask
-Fio. If the keychain refuses to delete the token, nothing changes: the account
-stays connected, and the app says so. A token removed or replaced while the
+Fio. If the keychain is locked or refuses to delete the token (`keychain_locked`),
+nothing changes: the account stays connected, and the app says so. If the
+computer has no working keychain (`keychain_unavailable`), for example after
+restoring a backup there, the account is disconnected all the same: Splatno
+forgets the token, never uses it again and warns that it could not delete it
+from the password store. A token removed or replaced while the
 keychain is still asking for permission is not sent (`bank_connection_changed`).
 
 After removing the token, choose **Bez napojení** too if you do not want

@@ -21,8 +21,8 @@ lint: fmt-check ## rustfmt check + clippy with warnings as errors
 test: ## Whole workspace (needs WebKitGTK on Linux and a built frontend)
 	cargo test --workspace --all-features $(LOCKED)
 
-test-core: ## Core, keychain and CLI only; no Tauri system libraries needed
-	cargo test -p splatno-core -p splatno-keychain -p splatno-cli --all-features $(LOCKED)
+test-core: ## Core, keychain, MCP server and CLI only; no Tauri system libraries needed
+	cargo test -p splatno-core -p splatno-keychain -p splatno-mcp -p splatno-cli --all-features $(LOCKED)
 
 frontend: ## svelte-check, WCAG contrast check, production build
 	cd $(DESKTOP) && npm run check && npm run check:contrast && npm run build

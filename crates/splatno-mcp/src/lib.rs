@@ -29,6 +29,7 @@
 //! (required by the stdio transport).
 
 pub mod assistants;
+mod json_edit;
 mod protocol;
 mod tools;
 
@@ -65,11 +66,17 @@ impl std::fmt::Debug for Context {
 /// closed.
 pub fn serve(path: &Path, today: fn() -> Result<NaiveDate>) -> Result<()> {
     let db = Database::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    eprintln!("splatno mcp: serving {}", path.display());
+    log(format_args!("serving {}", path.display()));
     let mut ctx = Context { db, today };
     let stdin = io::stdin().lock();
     let stdout = io::stdout().lock();
     run(&mut ctx, stdin, stdout)
+}
+
+/// One line for the AI app's log (stderr). `eprintln!` would end the server
+/// when the app closed that stream.
+pub(crate) fn log(line: std::fmt::Arguments<'_>) {
+    let _ = writeln!(io::stderr(), "splatno mcp: {line}");
 }
 
 /// Longest message accepted, so a client cannot make the server buffer

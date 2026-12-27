@@ -84,7 +84,7 @@
   </div>
   <ErrorBox {error} bind:this={errorBox} />
   {#if !running}
-    {#each openErrors(account, error?.code) as { code } (code)}
+    {#each openErrors(account, error?.code) as { code }}
       <p class="error-text">{errorMessage({ code, issues: [] })}</p>
     {/each}
   {/if}

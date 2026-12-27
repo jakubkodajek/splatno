@@ -133,6 +133,16 @@ text_enum! {
         /// An invoice design may not contain this (payment details in a
         /// design text, for example).
         NotAllowedInDesign => "not_allowed_in_design",
+        /// The file or image is not UTF-8 text (UTF-16 from a Windows
+        /// editor, for example).
+        NotUtf8 => "not_utf8",
+        /// An SVG logo has a DOCTYPE, which Splatno refuses.
+        SvgDoctype => "svg_doctype",
+        /// A JPEG logo has CMYK (print) colours instead of RGB or grey.
+        CmykImage => "cmyk_image",
+        /// The text holds a character that is invisible or that no invoice
+        /// font has (an emoji, for example).
+        UnsupportedCharacter => "unsupported_character",
     }
 }
 

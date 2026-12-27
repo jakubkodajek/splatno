@@ -69,6 +69,9 @@ const COMMANDS: &[&str] = &[
     "confirm_bank_payment",
     "reject_bank_match",
     "set_bank_movements_dismissed",
+    "backup_status",
+    "set_backup_folder",
+    "back_up_now",
 ];
 
 fn main() {

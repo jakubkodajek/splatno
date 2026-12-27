@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import Icon from "../components/Icon.svelte";
   // Draft editor on the left, PDF preview on the right. Issued invoices
   // open read-only. Totals come from core (preview_totals) as the user types.
@@ -41,7 +42,13 @@
   let error = $state<CommandError | null>(null);
   let dirty = $state(false);
   let busy = $state(false);
-  let confirming = $state<"issue" | "delete" | null>(null);
+  /** The failed action was issuing, not saving. */
+  let issuing = $state(false);
+  let confirming = $state<"issue" | "delete" | "leave" | null>(null);
+  /** Where the user was going when asked about unsaved changes. */
+  let leaving: (() => void) | null = null;
+  let leaveButton: HTMLButtonElement | undefined = $state();
+  let errorBox: ErrorBox | undefined = $state();
   let paidOn = $state(localToday());
   let pages = $state<string[]>([]);
   let previewError = $state<CommandError | null>(null);
@@ -85,12 +92,14 @@
     };
   }
 
-  async function load(): Promise<void> {
+  /** `sent` is the form a save has just stored. What was typed since stays,
+   *  still unsaved. */
+  async function load(sent?: DraftForm): Promise<void> {
     try {
       detail = await api.getInvoice(id);
-      form = formFrom(detail);
+      dirty = !!sent && JSON.stringify($state.snapshot(form)) !== JSON.stringify(sent);
+      if (!dirty) form = formFrom(detail);
       deliveredOn = detail.invoice.delivered_on ?? localToday();
-      dirty = false;
       error = null;
       loadPreview();
       await loadPayments();
@@ -186,8 +195,11 @@
     return lineIssues.some((i) => i.line === index && i.field === `lines.${field}`);
   }
 
-  async function run(action: () => Promise<void>): Promise<void> {
+  async function run(action: () => Promise<void>, issue = false): Promise<void> {
+    // One at a time: two saves could be stored in the wrong order.
+    if (busy) return;
     busy = true;
+    issuing = issue;
     try {
       await action();
       error = null;
@@ -210,8 +222,9 @@
 
   async function save(): Promise<void> {
     if (!form) return;
-    await api.updateDraft(id, normalized($state.snapshot(form)));
-    await load();
+    const sent = $state.snapshot(form);
+    await api.updateDraft(id, normalized(sent));
+    await load(sent);
   }
 
   const onSave = () => run(save);
@@ -220,23 +233,61 @@
     run(async () => {
       confirming = null;
       if (dirty) await save();
+      if (dirty) {
+        // Typed during the save: never issue without it, ask again.
+        confirming = "issue";
+        return;
+      }
       await api.issueInvoice(id);
       refresh.bump();
       await load();
-    });
+    }, true);
 
   const onDelete = () =>
     run(async () => {
       await api.deleteDraft(id);
+      dirty = false;
       refresh.bump();
       router.go({ name: "invoices" });
     });
 
+  // Copies the saved version, so unsaved changes are asked about first.
   const onDuplicate = () =>
-    run(async () => {
-      const copy = await api.duplicateInvoice(id);
-      router.go({ name: "invoice", id: copy.id });
-    });
+    router.leave(() =>
+      run(async () => {
+        const copy = await api.duplicateInvoice(id);
+        router.go({ name: "invoice", id: copy.id });
+      }),
+    );
+
+  $effect(() =>
+    router.guard((proceed) => {
+      if (!dirty) return false;
+      leaving = proceed;
+      confirming = "leave";
+      tick().then(() => leaveButton?.focus());
+      return true;
+    }),
+  );
+
+  async function leave(keep: boolean): Promise<void> {
+    const proceed = leaving;
+    if (keep) {
+      await run(save);
+      if (dirty) {
+        // Refused, or typed on meanwhile: stay here.
+        confirming = null;
+        await tick();
+        errorBox?.focus();
+        return;
+      }
+    } else if (detail) {
+      form = formFrom(detail);
+      dirty = false;
+    }
+    confirming = null;
+    proceed?.();
+  }
 
   const onMarkPaid = () =>
     run(async () => {
@@ -347,7 +398,11 @@
       </p>
     {/if}
 
-    <ErrorBox {error} title={error?.code === "validation_failed" ? m.issueBlocked : undefined} />
+    <ErrorBox
+      {error}
+      title={issuing && error?.code === "validation_failed" ? m.issueBlocked : undefined}
+      bind:this={errorBox}
+    />
 
     {#if detail}
       <div class="tags-row">
@@ -708,6 +763,13 @@
           {:else if confirming === "delete"}
             <p class="confirm">{m.deleteConfirm}</p>
             <button class="danger" disabled={busy} onclick={onDelete}>{m.delete}</button>
+            <button onclick={() => (confirming = null)}>{i18n.m.common.cancel}</button>
+          {:else if confirming === "leave"}
+            <p class="confirm" role="alert">{m.leaveConfirm}</p>
+            <button class="primary" disabled={busy} onclick={() => leave(true)} bind:this={leaveButton}>
+              {m.leaveSave}
+            </button>
+            <button class="danger" disabled={busy} onclick={() => leave(false)}>{m.leaveDiscard}</button>
             <button onclick={() => (confirming = null)}>{i18n.m.common.cancel}</button>
           {:else}
             <button class="primary" disabled={busy} onclick={() => (confirming = "issue")}>

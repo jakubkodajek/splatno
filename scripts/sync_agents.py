@@ -139,7 +139,9 @@ def build(out_root: Path) -> None:
         codex = out_root / ".codex" / "agents" / f"{agent.name}.toml"
         for target, content in ((copilot, render_copilot(agent)), (codex, render_codex(agent))):
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+            # Bytes, because write_text would write CRLF on Windows while git
+            # and --check have LF.
+            target.write_bytes(content.encode("utf-8"))
     for skill_dir in skills:
         shutil.copytree(skill_dir, out_root / ".agents" / "skills" / skill_dir.name)
 

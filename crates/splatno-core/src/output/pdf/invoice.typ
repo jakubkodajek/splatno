@@ -141,23 +141,63 @@
 
 #let caption(body) = text(size: 7.5pt, fill: muted, weight: "bold", upper(body))
 
+// Width of the text area and of one of the two party columns (A4 is 210 mm).
+#let content-width = 210mm - 2 * margin-x
+#let party-width = (content-width - 16pt) / 2
+// Widest unit column; a longer unit wraps instead of squeezing the others.
+#let unit-max-width = 25mm
+
+// A line only breaks between words, so one long word (an e-mail address, a
+// file name) would run off the page and over the amounts. A word wider than
+// `width` is broken into lines that fit; all other text stays byte for byte
+// what the invoice holds. Plain line breaks, not zero-width spaces, so text
+// copied from the PDF has no invisible characters.
+// Needs a known context (`measure`).
+#let long-word = regex("\\S{16,}")
+#let fit(body, width) = body.replace(long-word, m => {
+  if measure(m.text).width <= width { return m.text }
+  let rows = ()
+  let row = ""
+  for letter in m.text.clusters() {
+    if row != "" and measure(row + letter).width > width {
+      rows.push(row)
+      row = ""
+    }
+    row += letter
+  }
+  rows.push(row)
+  rows.join("\n")
+})
+
+// `fit` for text that fills its cell, whatever the cell's width is
+// (`std.layout`, because `layout` here is the design's layout name).
+#let fill-cell(body) = if body.contains(long-word) {
+  std.layout(size => fit(body, size.width))
+} else { body }
+
+#let unit-cell(unit) = context {
+  if measure(unit).width > unit-max-width {
+    block(width: unit-max-width, fit(unit, unit-max-width))
+  } else { unit }
+}
+
 // One "label: value" row, skipped when the value is empty.
 #let field(label, value) = if value != "" {
-  grid(columns: (auto, 1fr), column-gutter: 6pt, text(fill: muted, label + ":"), value)
+  grid(columns: (auto, 1fr), column-gutter: 6pt, text(fill: muted, label + ":"), fill-cell(value))
 }
 
 #let party(heading, p, is-supplier: false) = block(width: 100%)[
   #caption(heading)
   #v(2pt)
-  #text(size: 11pt, weight: "bold", p.name) \
-  #for line in p.address_lines [#line \ ]
+  #text(size: 11pt, weight: "bold", context fit(p.name, party-width)) \
+  #for line in p.address_lines [#context fit(line, party-width) \ ]
   #v(4pt)
   #field(t.ico, p.ico)
   #field(t.dic, p.dic)
   #if is-supplier and data.vat_mode == "non_payer" [#t.non-payer \ ]
   #if p.registration_note != "" {
     v(2pt)
-    text(size: 8pt, fill: muted, p.registration_note)
+    text(size: 8pt, fill: muted, context fit(p.registration_note, party-width))
   }
   #field(t.email, p.email)
   #field(t.phone, p.phone)
@@ -171,7 +211,7 @@
 
 #let tagline(fill) = if design.tagline != "" {
   v(3pt)
-  text(size: 9pt, fill: fill, design.tagline)
+  text(size: 9pt, fill: fill, context fit(design.tagline, content-width))
 }
 
 // Title row: optional logo, the title, the number on the right.
@@ -261,7 +301,7 @@
       head(t.description), head(t.quantity), [], head(t.unit-price), head(t.vat-rate),
       head(t.line-total-base),
     ),
-    ..data.lines.map(l => (l.description, l.quantity, l.unit, l.unit_price, l.vat_rate, l.total)).flatten(),
+    ..data.lines.map(l => (fill-cell(l.description), l.quantity, unit-cell(l.unit), l.unit_price, l.vat_rate, l.total)).flatten(),
   )
 } else {
   table(
@@ -272,7 +312,7 @@
     table.header(
       head(t.description), head(t.quantity), [], head(t.unit-price), head(t.line-total),
     ),
-    ..data.lines.map(l => (l.description, l.quantity, l.unit, l.unit_price, l.total)).flatten(),
+    ..data.lines.map(l => (fill-cell(l.description), l.quantity, unit-cell(l.unit), l.unit_price, l.total)).flatten(),
   )
 }
 
@@ -295,6 +335,9 @@
 
 // --- Total and QR ---------------------------------------------------------
 
+// The total and its QR code stay together: the code alone on the next page
+// would not say what it pays.
+
 #v(12pt)
 #grid(
   columns: (1fr, auto),
@@ -302,15 +345,22 @@
   align: (left + top, right + top),
   [
     #if data.note != "" {
-      text(fill: muted, data.note)
+      text(fill: muted, fill-cell(data.note))
     }
   ],
-  [
-    #if data.shows_vat [
-      #field(t.base, data.total_base)
-      #field(t.vat, data.total_vat)
-      #v(4pt)
-    ]
+  block(breakable: false)[
+    #if data.shows_vat {
+      // Not `field`: its `1fr` would take the whole page width and leave
+      // the note no column of its own.
+      grid(
+        columns: 2,
+        column-gutter: 6pt,
+        row-gutter: 8pt,
+        text(fill: muted, t.base + ":"), data.total_base,
+        text(fill: muted, t.vat + ":"), data.total_vat,
+      )
+      v(4pt)
+    }
     #if layout == "band" {
       block(
         inset: 10pt,
@@ -353,5 +403,5 @@
   v(1fr)
   line(length: 100%, stroke: 0.4pt + rule)
   v(4pt)
-  align(center, text(size: 8.5pt, fill: muted, design.footer))
+  align(center, text(size: 8.5pt, fill: muted, context fit(design.footer, content-width)))
 }

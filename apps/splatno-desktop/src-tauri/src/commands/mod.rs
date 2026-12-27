@@ -7,6 +7,7 @@
 pub mod ai;
 pub mod app;
 pub mod approvals;
+pub mod backups;
 pub mod bank;
 pub mod contacts;
 pub mod dashboard;

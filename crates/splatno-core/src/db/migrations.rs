@@ -43,6 +43,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(7, "0007_obligation_settings.sql"),
     migration!(8, "0008_invoice_designs.sql"),
     migration!(9, "0009_bank_sync.sql"),
+    migration!(10, "0010_no_replace.sql"),
 ];
 
 /// Schema version this build creates and understands.
@@ -68,6 +69,29 @@ pub fn run(conn: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "user_version", migration.version)?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Refuses a file that holds tables but has no schema version, or not the
+/// tables every version has (other programs number their schemas too):
+/// another program's SQLite database, opened by mistake with `--db`. Called
+/// before anything is written, so the file stays as it was.
+///
+/// Tables are read before the version: another process may be creating the
+/// schema right now, and it commits both at once.
+pub(super) fn refuse_foreign_file(conn: &Connection) -> Result<()> {
+    let (has_tables, ours): (bool, bool) = conn.query_row(
+        "SELECT count(*) > 0,
+                count(*) FILTER (
+                    WHERE name IN ('invoices', 'invoice_lines', 'invoice_documents', 'audit_log')
+                ) = 4
+         FROM sqlite_schema WHERE type = 'table'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if has_tables && (!ours || check_version(conn)? == 0) {
+        return Err(Error::Conflict("not_a_splatno_database"));
+    }
     Ok(())
 }
 

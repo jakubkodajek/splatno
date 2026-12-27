@@ -26,7 +26,14 @@ const DB_ENV: &str = "SPLATNO_DB";
 pub struct AppState {
     pub db_path: Option<PathBuf>,
     db: Mutex<Result<Database, String>>,
+    /// Code of what was wrong with the last backup, also one that ran in the
+    /// background, until one goes well. Settings shows it; without it a
+    /// failing daily backup would only be in the log.
+    backup_problem: Mutex<Option<&'static str>>,
 }
+
+/// The backup was written, but it holds data that fail their check.
+pub const BACKUP_DATA_DAMAGED: &str = "backup_data_damaged";
 
 /// `$SPLATNO_DB` or the platform's default database path: the window and
 /// `Splatno mcp` open the same file.
@@ -42,7 +49,7 @@ impl AppState {
         Self::open(database_path())
     }
 
-    fn open(db_path: Option<PathBuf>) -> Self {
+    pub(crate) fn open(db_path: Option<PathBuf>) -> Self {
         let db = match &db_path {
             None => Err("no_data_dir".to_owned()),
             Some(path) => Database::open(path).map_err(|error| {
@@ -53,6 +60,18 @@ impl AppState {
         AppState {
             db_path,
             db: Mutex::new(db),
+            backup_problem: Mutex::new(None),
+        }
+    }
+
+    /// What was wrong with the last backup, if anything.
+    pub fn backup_problem(&self) -> Option<&'static str> {
+        self.backup_problem.lock().map_or(None, |guard| *guard)
+    }
+
+    pub fn set_backup_problem(&self, problem: Option<&'static str>) {
+        if let Ok(mut guard) = self.backup_problem.lock() {
+            *guard = problem;
         }
     }
 
@@ -149,13 +168,7 @@ impl AppState {
                 }
                 Err(error) => eprintln!("splatno: recurring templates: {error}"),
             }
-            match backup::run_due_backup(db, Actor::Gui, chrono::Utc::now()) {
-                Ok(DueBackup::Done(outcome)) if !outcome.snapshot.problems.is_empty() => {
-                    eprintln!("splatno: backup found documents that fail their hash check");
-                }
-                Ok(_) => {}
-                Err(error) => eprintln!("splatno: backup: {error}"),
-            }
+            self.set_backup_problem(due_backup(db));
             Ok(())
         });
         if let Err(error) = result {
@@ -185,6 +198,31 @@ impl AppState {
                 eprintln!("splatno: obligation alerts skipped: {error:?}");
                 None
             }
+        }
+    }
+}
+
+/// The daily backup; returns the code of what was wrong. If today's backup
+/// exists already, the data are checked here: the earlier run may have been
+/// the OS scheduler's, whose findings only its log has.
+fn due_backup(db: &Database) -> Option<&'static str> {
+    let damaged = match backup::run_due_backup(db, Actor::Gui, chrono::Utc::now()) {
+        Ok(DueBackup::NotConfigured) => return None,
+        Ok(DueBackup::Done(outcome)) => Ok(!outcome.snapshot.problems.is_empty()),
+        Ok(DueBackup::AlreadyDone { .. }) => {
+            backup::verify_database(db).map(|problems| !problems.is_empty())
+        }
+        Err(error) => Err(error),
+    };
+    match damaged {
+        Ok(false) => None,
+        Ok(true) => {
+            eprintln!("splatno: backup: the database holds data that fail their check");
+            Some(BACKUP_DATA_DAMAGED)
+        }
+        Err(error) => {
+            eprintln!("splatno: backup: {error}");
+            Some(error.code())
         }
     }
 }
@@ -232,6 +270,40 @@ mod tests {
             })
             .expect("both connections work");
         assert_eq!(profile.name, "Jan Demo");
+    }
+
+    /// The backup at start runs behind the window's back, so what it finds
+    /// has to be there when the user opens Settings.
+    #[test]
+    fn a_failed_backup_at_start_is_remembered_until_one_goes_well() {
+        let folder = TempFolder::new();
+        let backups = folder.0.join("backups");
+        let state = AppState::open(Some(folder.0.join("data").join("splatno.db")));
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).expect("date");
+        state.run_due_work(today);
+        assert_eq!(state.backup_problem(), None, "off is not a failure");
+
+        let settings = splatno_core::domain::backup::BackupSettings {
+            target_dir: Some(backups.clone()),
+            ..Default::default()
+        };
+        state
+            .with_db(|db| {
+                Ok(splatno_core::service::settings::save_backup_settings(
+                    db,
+                    Actor::Gui,
+                    settings,
+                )?)
+            })
+            .expect("settings");
+        state.run_due_work(today);
+        assert_eq!(state.backup_problem(), Some("backup_folder_missing"));
+
+        std::fs::create_dir(&backups).expect("backup folder");
+        state.run_due_work(today);
+        assert_eq!(state.backup_problem(), None);
+        state.run_due_work(today);
+        assert_eq!(state.backup_problem(), None, "already done today");
     }
 
     #[test]

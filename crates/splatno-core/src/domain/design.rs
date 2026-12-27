@@ -312,7 +312,8 @@ pub fn parse(bytes: &[u8]) -> Result<Design, Vec<Issue>> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(vec![Issue::new(IssueCode::OutOfRange, "design.file")]);
     }
-    let file: DesignFile = serde_json::from_slice(bytes)
+    let content = text::from_file(bytes).map_err(|code| vec![Issue::new(code, "design.file")])?;
+    let file: DesignFile = serde_json::from_str(content)
         .map_err(|_| vec![Issue::new(IssueCode::InvalidFormat, "design.file")])?;
 
     let mut issues = Vec::new();
@@ -650,8 +651,13 @@ fn decode_logo(data_url: &str) -> Result<Logo, IssueCode> {
     }
     match format {
         LogoFormat::Png => check_pixels(png_size(&bytes))?,
-        LogoFormat::Jpeg => check_pixels(jpeg_size(&bytes))?,
-        LogoFormat::Svg => check_svg(&bytes)?,
+        LogoFormat::Jpeg => {
+            check_pixels(jpeg_size(&bytes))?;
+            if jpeg_components(&bytes) == Some(4) {
+                return Err(IssueCode::CmykImage);
+            }
+        }
+        LogoFormat::Svg => check_svg(&bytes).map_err(|code| svg_reason(&bytes, code))?,
     }
     Ok(Logo { format, bytes })
 }
@@ -677,9 +683,23 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((read(16), read(20)))
 }
 
-/// Width and height from the first JPEG start-of-frame marker (ITU-T T.81,
-/// annex B.2.2): markers C0..CF except C4 (DHT), C8 (JPG) and CC (DAC).
+/// Width and height from the first JPEG start-of-frame marker.
 fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let at = jpeg_frame(bytes)?;
+    let height = u16::from_be_bytes([*bytes.get(at + 5)?, *bytes.get(at + 6)?]);
+    let width = u16::from_be_bytes([*bytes.get(at + 7)?, *bytes.get(at + 8)?]);
+    Some((u32::from(width), u32::from(height)))
+}
+
+/// Colour components of a JPEG: 1 is grey, 3 colour, 4 CMYK, which the
+/// renderer cannot put into a PDF/A.
+fn jpeg_components(bytes: &[u8]) -> Option<u8> {
+    bytes.get(jpeg_frame(bytes)? + 9).copied()
+}
+
+/// Where the first JPEG start-of-frame marker is (ITU-T T.81, annex B.2.2):
+/// markers C0..CF except C4 (DHT), C8 (JPG) and CC (DAC).
+fn jpeg_frame(bytes: &[u8]) -> Option<usize> {
     if !bytes.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
@@ -696,12 +716,7 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
         let length = usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]));
         let is_frame = (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
         if is_frame {
-            if at + 9 > bytes.len() {
-                return None;
-            }
-            let height = u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]);
-            let width = u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]);
-            return Some((u32::from(width), u32::from(height)));
+            return Some(at);
         }
         if length < 2 {
             return None;
@@ -709,6 +724,17 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
         at += 2 + length;
     }
     None
+}
+
+/// A more helpful code than `code` for an SVG that [`check_svg`] refused.
+/// Drawing programs write both a DOCTYPE and UTF-16, and both are easy to
+/// change once the user knows.
+fn svg_reason(bytes: &[u8], code: IssueCode) -> IssueCode {
+    match text::from_file(bytes) {
+        Err(code) => code,
+        Ok(svg) if svg.to_ascii_lowercase().contains("<!doctype") => IssueCode::SvgDoctype,
+        Ok(_) => code,
+    }
 }
 
 /// An SVG must be UTF-8 with an `<svg` root and may only draw: anything
@@ -840,6 +866,51 @@ mod tests {
 
     /// A 1x1 PNG.
     const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+    fn first_code(result: Result<Design, Vec<Issue>>) -> Option<(&'static str, IssueCode)> {
+        let issues = result.err()?;
+        issues.first().map(|issue| (issue.field, issue.code))
+    }
+
+    #[test]
+    fn reads_a_file_with_a_byte_order_mark_and_names_utf_16() {
+        let json = minimal().to_string();
+        let with_mark = [b"\xEF\xBB\xBF", json.as_bytes()].concat();
+        assert_eq!(parse(&with_mark), parse(json.as_bytes()));
+        let utf_16: Vec<u8> = "\u{FEFF}"
+            .encode_utf16()
+            .chain(json.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            first_code(parse(&utf_16)),
+            Some(("design.file", IssueCode::NotUtf8))
+        );
+    }
+
+    #[test]
+    fn says_why_a_logo_is_refused() {
+        let with_logo = |mime: &str, bytes: &[u8]| {
+            let mut file = minimal();
+            let data = format!("data:{mime};base64,{}", BASE64.encode(bytes));
+            file["logo"] = serde_json::json!({ "data": data });
+            first_code(parse_json(&file))
+        };
+        let svg = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" ""><svg/>"#;
+        assert_eq!(
+            with_logo("image/svg+xml", svg.as_bytes()),
+            Some(("design.logo.data", IssueCode::SvgDoctype))
+        );
+        // Start of image, then a frame: 8 bits, 2 x 3 pixels, 4 components.
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 20, 8, 0, 2, 0, 3, 4];
+        jpeg.extend([0; 12]);
+        assert_eq!(
+            with_logo("image/jpeg", &jpeg),
+            Some(("design.logo.data", IssueCode::CmykImage))
+        );
+        jpeg[11] = 3;
+        assert_eq!(with_logo("image/jpeg", &jpeg), None);
+    }
 
     #[test]
     fn minimal_file_uses_the_defaults() {

@@ -40,7 +40,17 @@ auto-updater, see below).
    it starts from a fresh draft.
 
 To check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing` on
-macOS, `sha256sum -c SHA256SUMS --ignore-missing` on Linux.
+macOS, `sha256sum -c SHA256SUMS --ignore-missing` on Linux. On Windows, in
+PowerShell in the download folder, compare the printed hash with the file's
+line in `SHA256SUMS` (upper and lower case do not matter):
+
+```powershell
+Get-FileHash -Algorithm SHA256 *-setup.exe
+```
+
+The `.dmg` needs macOS 13 or later (`minimumSystemVersion` in
+`tauri.conf.json`): the frontend is built for Safari 16 (`vite.config.ts`), and
+macOS 13 is the first version whose own web view is that new.
 
 ## How the workflow keeps a compromised dependency out of reach
 

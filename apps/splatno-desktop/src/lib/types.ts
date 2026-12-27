@@ -428,7 +428,12 @@ export type IssueCode =
   | "not_allowed_for_vat_mode"
   | "date_order"
   | "sequence_exhausted"
-  | "not_allowed_in_design";
+  | "unsupported_character"
+  | "not_utf8"
+  | "svg_doctype"
+  | "cmyk_image"
+  | "not_allowed_in_design"
+  | "unsupported_character";
 
 export interface Issue {
   code: IssueCode;
@@ -655,6 +660,12 @@ export type MatchKind =
   | "already_paid"
   | "manual";
 export type CheckReason = "several_invoices" | "several_movements" | "before_issue";
+
+/** What disconnecting an account, or removing its token, could not do. */
+export interface Disconnected {
+  /** Forgotten here, but there was no password store to delete it from. */
+  token_may_remain: boolean;
+}
 
 export interface ConnectionView {
   bank_account_id: number;

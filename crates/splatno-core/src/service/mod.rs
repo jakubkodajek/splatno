@@ -42,6 +42,7 @@ pub mod overview;
 pub mod profile;
 pub mod queries;
 pub mod recurring;
+pub mod scheduled;
 pub mod settings;
 pub mod tags;
 

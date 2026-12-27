@@ -3,6 +3,7 @@
 // the Rust parameter names (the commands use rename_all = "snake_case").
 
 import { invoke } from "@tauri-apps/api/core";
+import { isoDate, refuse, wholeNumber } from "./checks";
 import type {
   AiAssistantId,
   AiConnectChange,
@@ -21,6 +22,7 @@ import type {
   DesignSummary,
   ImportedDesign,
   Language,
+  Disconnected,
   EmailText,
   PaymentAlerts,
   Deadline,
@@ -78,23 +80,51 @@ export function toCommandError(error: unknown): CommandError {
   return { code: "internal", issues: [] };
 }
 
+function checkDraft(form: DraftForm): void {
+  refuse(
+    isoDate("issue_date", form.issue_date),
+    isoDate("taxable_supply_date", form.taxable_supply_date),
+    wholeNumber("due_days", form.due_days),
+  );
+}
+
+function checkContact(data: ContactForm): void {
+  refuse(
+    wholeNumber("contact.default_due_days", data.default_due_days),
+    wholeNumber("contact.send_by_day", data.send_by_day),
+  );
+}
+
 export const api = {
   appInfo: () => call<AppInfo>("app_info"),
   dashboard: () => call<Dashboard>("get_dashboard"),
 
   listInvoices: (filter: ListFilter) => call<InvoiceRow[]>("list_invoices", { filter }),
   getInvoice: (id: Uuid) => call<InvoiceDetail>("get_invoice", { id }),
-  createDraft: (form: DraftForm) => call<Invoice>("create_draft", { form }),
-  updateDraft: (id: Uuid, form: DraftForm) => call<Invoice>("update_draft", { id, form }),
+  createDraft: async (form: DraftForm) => {
+    checkDraft(form);
+    return call<Invoice>("create_draft", { form });
+  },
+  updateDraft: async (id: Uuid, form: DraftForm) => {
+    checkDraft(form);
+    return call<Invoice>("update_draft", { id, form });
+  },
   previewTotals: (lines: LineForm[]) => call<TotalsPreview>("preview_totals", { lines }),
   duplicateInvoice: (id: Uuid) => call<Invoice>("duplicate_invoice", { id }),
   deleteDraft: (id: Uuid) => call<void>("delete_draft", { id }),
   issueInvoice: (id: Uuid) => call<Invoice>("issue_invoice", { id }),
-  markPaid: (id: Uuid, paidOn: IsoDate) => call<Invoice>("mark_paid", { id, paid_on: paidOn }),
-  markDelivered: (id: Uuid, deliveredOn: IsoDate) =>
-    call<Invoice>("mark_delivered", { id, delivered_on: deliveredOn }),
-  tripExpense: (contactId: number, trip: TripForm, language: Language) =>
-    call<TripExpense>("trip_expense", { contact_id: contactId, trip, language }),
+  markPaid: async (id: Uuid, paidOn: IsoDate) => {
+    refuse(isoDate("paid_on", paidOn, true));
+    return call<Invoice>("mark_paid", { id, paid_on: paidOn });
+  },
+  markDelivered: async (id: Uuid, deliveredOn: IsoDate) => {
+    refuse(isoDate("delivered_on", deliveredOn, true));
+    return call<Invoice>("mark_delivered", { id, delivered_on: deliveredOn });
+  },
+  tripExpense: async (contactId: number, trip: TripForm, language: Language) => {
+    refuse(isoDate("trip.date", trip.date, true));
+    return call<TripExpense>("trip_expense", { contact_id: contactId, trip, language });
+  },
   saveAttachments: (id: Uuid) => call<SavedAttachments>("save_attachments", { id }),
   renderPreview: (id: Uuid) => call<string[]>("render_preview", { id }),
   openInvoicePdf: (id: Uuid) => call<void>("open_invoice_pdf", { id }),
@@ -104,8 +134,14 @@ export const api = {
 
   listContacts: (query: string) => call<Contact[]>("list_contacts", { query }),
   getContact: (id: number) => call<Contact>("get_contact", { id }),
-  createContact: (data: ContactForm) => call<Contact>("create_contact", { data }),
-  updateContact: (id: number, data: ContactForm) => call<Contact>("update_contact", { id, data }),
+  createContact: async (data: ContactForm) => {
+    checkContact(data);
+    return call<Contact>("create_contact", { data });
+  },
+  updateContact: async (id: number, data: ContactForm) => {
+    checkContact(data);
+    return call<Contact>("update_contact", { id, data });
+  },
   lookupAres: (ico: string) => call<ContactData>("lookup_ares", { ico }),
   setContactDesign: (contactId: number, designId: number | null) =>
     call<void>("set_contact_design", { contact_id: contactId, design_id: designId }),
@@ -122,9 +158,15 @@ export const api = {
   reject: (id: Uuid, reason: string) => call<PendingAction>("reject_request", { id, reason }),
 
   settings: () => call<Settings>("get_settings"),
-  saveProfile: (profile: Profile) => call<Profile>("save_profile", { profile }),
+  saveProfile: async (profile: Profile) => {
+    refuse(wholeNumber("profile.default_due_days", profile.default_due_days, true));
+    return call<Profile>("save_profile", { profile });
+  },
   addBankAccount: (account: NewBankAccount) => call<number>("add_bank_account", { account }),
-  setVatMode: (change: VatModeChange) => call<void>("set_vat_mode", { change }),
+  setVatMode: async (change: VatModeChange) => {
+    refuse(isoDate("effective_from", change.effective_from, true));
+    return call<void>("set_vat_mode", { change });
+  },
 
   listTags: () => call<TagUsage[]>("list_tags"),
   createTag: (data: TagData) => call<Tag>("create_tag", { data }),
@@ -136,8 +178,10 @@ export const api = {
   connectAiAssistant: (id: AiAssistantId) =>
     call<AiConnectChange>("connect_ai_assistant", { id }),
   obligationSettings: () => call<ObligationSettings>("obligation_settings"),
-  saveObligationSettings: (form: ObligationSettingsForm) =>
-    call<ObligationSettings>("save_obligation_settings", { form }),
+  saveObligationSettings: async (form: ObligationSettingsForm) => {
+    refuse(isoDate("started_on", form.started_on));
+    return call<ObligationSettings>("save_obligation_settings", { form });
+  },
 
   /** The watchdog report; `null` means the current year. */
   obligations: (year: number | null) => call<ObligationsReport>("obligations", { year }),
@@ -146,11 +190,11 @@ export const api = {
 
   bankConnections: () => call<ConnectionView[]>("bank_connections"),
   setBankProvider: (accountId: number, provider: BankProvider) =>
-    call<void>("set_bank_provider", { account_id: accountId, provider }),
+    call<Disconnected>("set_bank_provider", { account_id: accountId, provider }),
   saveBankToken: (accountId: number, token: string) =>
     call<void>("save_bank_token", { account_id: accountId, token }),
   removeBankToken: (accountId: number) =>
-    call<void>("remove_bank_token", { account_id: accountId }),
+    call<Disconnected>("remove_bank_token", { account_id: accountId }),
   verifyBankConnection: (accountId: number) =>
     call<void>("verify_bank_connection", { account_id: accountId }),
   syncBankAccount: (accountId: number) =>

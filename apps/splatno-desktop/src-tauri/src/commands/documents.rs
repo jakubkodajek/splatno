@@ -7,7 +7,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -64,8 +64,7 @@ pub fn open_invoice_pdf(app: AppHandle, state: State<'_, AppState>, id: Uuid) ->
         .map_err(|_| CommandError::code("no_data_dir"))?
         .join(OPEN_DIR);
     fs::create_dir_all(&dir).map_err(io_error)?;
-    let path = dir.join(file_name);
-    write_private(&path, &bytes).map_err(io_error)?;
+    let path = write_copy(&dir, &file_name, &bytes).map_err(io_error)?;
 
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
@@ -86,7 +85,7 @@ pub struct SavedAttachments {
 /// Downloads folder (the app cache folder if there is none) and shows them
 /// in the file manager, ready to attach to the e-mail. The names come from
 /// the invoice number; no path comes from the window. An older copy with the
-/// same name is replaced.
+/// same name is replaced, unless another program holds it (see [`write_copy`]).
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn save_attachments(
     app: AppHandle,
@@ -118,9 +117,8 @@ pub fn save_attachments(
     fs::create_dir_all(&dir).map_err(io_error)?;
     let pdf_name = documents::pdf_file_name(&number, language);
     let isdoc_name = documents::isdoc_file_name(&number, language);
-    let pdf_path = dir.join(&pdf_name);
-    write_private(&pdf_path, &pdf).map_err(io_error)?;
-    write_private(&dir.join(&isdoc_name), isdoc.as_bytes()).map_err(io_error)?;
+    let pdf_path = write_copy(&dir, &pdf_name, &pdf).map_err(io_error)?;
+    let isdoc_path = write_copy(&dir, &isdoc_name, isdoc.as_bytes()).map_err(io_error)?;
 
     if let Err(error) = app.opener().reveal_item_in_dir(&pdf_path) {
         // The files are saved; not being able to show them is not an error.
@@ -128,7 +126,10 @@ pub fn save_attachments(
     }
     Ok(SavedAttachments {
         folder: dir.to_string_lossy().into_owned(),
-        files: vec![pdf_name, isdoc_name],
+        files: [pdf_path, isdoc_path]
+            .iter()
+            .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+            .collect(),
     })
 }
 
@@ -142,6 +143,37 @@ pub fn email_text(state: State<'_, AppState>, id: Uuid) -> CommandResult<EmailTe
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn reminder_text(state: State<'_, AppState>, id: Uuid) -> CommandResult<EmailText> {
     state.with_db(|db| Ok(documents::reminder_text(db, id, super::today())?))
+}
+
+/// How many names [`write_copy`] tries.
+const MAX_COPIES: u32 = 20;
+
+/// Writes `bytes` into `dir` under `name` and returns the path. On Windows a
+/// PDF viewer can hold an open file so that it cannot be deleted. A copy with
+/// the same bytes is therefore used as it is, and if an old one with other
+/// bytes cannot be replaced, the new one becomes `name (2)`.
+fn write_copy(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    let plain = Path::new(name);
+    let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = plain.extension().unwrap_or_default().to_string_lossy();
+    let mut result = Err(io::ErrorKind::AlreadyExists.into());
+    for copy in 1..=MAX_COPIES {
+        let path = match copy {
+            1 => dir.join(name),
+            _ => dir.join(format!("{stem} ({copy}).{ext}")),
+        };
+        // `symlink_metadata`, so that a planted link is replaced, not opened.
+        let is_file = fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
+        if is_file && fs::read(&path).is_ok_and(|old| old == bytes) {
+            return Ok(path);
+        }
+        result = write_private(&path, bytes).map(|()| path.clone());
+        // Another name helps only if something is in the way at this one.
+        if result.is_ok() || fs::symlink_metadata(&path).is_err() {
+            break;
+        }
+    }
+    result
 }
 
 /// Replaces `path` with `bytes`, readable by the current user only on Unix.
@@ -161,8 +193,13 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    if written.is_err() {
+        // A full disk: half a PDF is of no use to anyone.
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    written
 }
 
 fn io_error(error: io::Error) -> CommandError {
@@ -173,6 +210,46 @@ fn io_error(error: io::Error) -> CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder stands for a file that a Windows viewer holds: it is in the
+    /// way and cannot be removed as a file, on every system.
+    #[test]
+    fn a_copy_that_cannot_be_replaced_gets_another_name() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("splatno-test-{}", Uuid::new_v4()));
+        let name = "faktura-20260001.pdf";
+        fs::create_dir_all(dir.join(name))?;
+        let second = dir.join("faktura-20260001 (2).pdf");
+        assert_eq!(write_copy(&dir, name, b"new")?, second);
+        assert_eq!(fs::read(&second)?, b"new");
+        assert_eq!(write_copy(&dir, name, b"new")?, second, "not a third copy");
+        fs::remove_dir_all(&dir)
+    }
+
+    /// The same bytes are not written again, so a viewer may hold the file.
+    #[test]
+    fn an_identical_copy_is_left_alone() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("splatno-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir)?;
+        let path = write_copy(&dir, "faktura.pdf", b"same")?;
+        let mut permissions = fs::metadata(&path)?.permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions.clone())?;
+        assert_eq!(write_copy(&dir, "faktura.pdf", b"same")?, path);
+        assert_eq!(fs::metadata(&path)?.permissions(), permissions);
+        // Other bytes replace it; a missing folder is still an error.
+        assert_eq!(write_copy(&dir, "x.pdf", b"old")?, dir.join("x.pdf"));
+        assert_eq!(write_copy(&dir, "x.pdf", b"new")?, dir.join("x.pdf"));
+        assert_eq!(fs::read(dir.join("x.pdf"))?, b"new");
+        assert!(write_copy(&dir.join("missing"), "x.pdf", b"new").is_err());
+        #[cfg(windows)]
+        {
+            let mut permissions = fs::metadata(&path)?.permissions();
+            #[expect(clippy::permissions_set_readonly_false, reason = "Windows only")]
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions)?;
+        }
+        fs::remove_dir_all(&dir)
+    }
 
     #[test]
     fn write_private_replaces_an_old_copy() -> io::Result<()> {

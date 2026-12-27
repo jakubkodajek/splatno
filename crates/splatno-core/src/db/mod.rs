@@ -43,9 +43,9 @@ pub(crate) use sql::now as sql_now;
 use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
 use crate::error::{Error, Result};
 
@@ -86,8 +86,8 @@ impl Database {
         // (<https://www.sqlite.org/wal.html>); refuse rather than run silently
         // without the concurrency guarantees. In-memory databases report
         // "memory".
-        let mode: String =
-            conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
+        migrations::refuse_foreign_file(&conn)?;
+        let mode = switch_to_wal(&conn)?;
         if require_wal && !mode.eq_ignore_ascii_case("wal") {
             return Err(Error::WalUnavailable(mode));
         }
@@ -135,6 +135,26 @@ impl Database {
         Ok(self
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))?)
+    }
+}
+
+/// Switches the file to WAL and returns the mode SQLite answers with. The
+/// first switch of a new file needs the file to itself, and SQLite then
+/// reports "database is locked" at once instead of waiting for the busy
+/// timeout, so several processes creating the same database (the desktop app
+/// and the scheduler on the first start) need this retry.
+fn switch_to_wal(conn: &Connection) -> Result<String> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0)) {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => return Ok(other?),
+        }
     }
 }
 

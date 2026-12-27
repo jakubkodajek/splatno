@@ -410,3 +410,134 @@ fn restore_brings_back_bank_movements_and_links() {
     assert_eq!(files_containing(&backups, TOKEN), Vec::<PathBuf>::new());
     drop((bench, restored)); // close the files before the folder goes (Windows)
 }
+
+/// Restores the fixture's backup over a live file that `damage` spoiled, and
+/// checks that the data is back and the spoiled file is kept.
+fn restores_over(what: &str, damage: impl Fn(&Path)) {
+    let f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    // Closing also empties the `-wal`.
+    drop(f.db);
+    damage(&f.db_path);
+    let spoiled = std::fs::read(&f.db_path).expect("read");
+    assert!(Database::open(&f.db_path).is_err(), "{what}: still opens");
+    let snapshot = &report.snapshot.path;
+
+    let err = backup::restore_snapshot(&f.db_path, snapshot, Actor::Cli, false, now())
+        .expect_err("needs force");
+    assert_eq!(err.code(), "restore_target_damaged", "{what}");
+    assert_eq!(std::fs::read(&f.db_path).expect("read"), spoiled, "{what}");
+
+    let restored = backup::restore_snapshot(&f.db_path, snapshot, Actor::Cli, true, now())
+        .unwrap_or_else(|error| panic!("{what}: {error}"));
+    assert_eq!(restored.safety_copy, None, "{what}");
+    let aside = restored.damaged_copy.expect("damaged copy");
+    let name = aside.file_name().and_then(|n| n.to_str()).expect("name");
+    assert_eq!(name, "splatno.db.damaged-2026-11-02T215900Z", "{what}");
+    assert_eq!(std::fs::read(&aside).expect("read"), spoiled, "{what}");
+
+    let db = Database::open(&f.db_path).expect("open");
+    assert_eq!(contact_count(&db), 1, "{what}");
+    assert!(backup::verify_database(&db).expect("verify").is_empty());
+    let left = names(f.db_path.parent().expect("folder"));
+    assert!(!left.iter().any(|n| n.contains("restoring")), "{left:?}");
+}
+
+/// The names in a folder.
+fn names(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .expect("read folder")
+        .map(|entry| entry.expect("entry").file_name().to_string_lossy().into())
+        .collect()
+}
+
+#[test]
+fn restore_replaces_a_damaged_live_database_and_keeps_it() {
+    restores_over("not a database", |db| {
+        std::fs::write(db, b"garbage ".repeat(1000)).expect("write");
+    });
+    restores_over("cut short", |db| {
+        let bytes = std::fs::read(db).expect("read");
+        std::fs::write(db, &bytes[..5000]).expect("write");
+    });
+    restores_over("overwritten schema page", |db| {
+        let mut bytes = std::fs::read(db).expect("read");
+        bytes[100..4096].fill(0xff);
+        std::fs::write(db, bytes).expect("write");
+    });
+    restores_over("newer Splatno", |db| {
+        let conn = rusqlite::Connection::open(db).expect("open");
+        conn.pragma_update(None, "user_version", 999)
+            .expect("version");
+    });
+}
+
+#[test]
+fn restore_moves_the_side_files_of_a_damaged_database_away() {
+    let f = fixture();
+    let report = backup::create_snapshot(&f.db, &f.backups, now()).expect("backup");
+    drop(f.db);
+    std::fs::write(&f.db_path, b"garbage ".repeat(1000)).expect("write");
+    let folder = f.db_path.parent().expect("folder");
+    std::fs::write(folder.join("splatno.db-wal"), b"old wal").expect("wal");
+    let restored =
+        backup::restore_snapshot(&f.db_path, &report.snapshot.path, Actor::Cli, true, now())
+            .expect("restore");
+    let aside = restored.damaged_copy.expect("damaged copy");
+    let wal = format!("{}-wal", aside.display());
+    // SQLite may have reset a log it could not read before we moved it.
+    assert!(
+        !folder.join("splatno.db-wal").exists() || Path::new(&wal).exists(),
+        "{:?}",
+        names(folder)
+    );
+    let db = Database::open(&f.db_path).expect("open");
+    assert!(backup::verify_database(&db).expect("verify").is_empty());
+}
+
+#[test]
+fn two_backups_and_restores_in_one_second_both_succeed() {
+    let f = fixture();
+    let first = backup::run_backup(&f.db, Actor::Cli, &f.backups, &settings(&f.backups), now())
+        .expect("first");
+    let second = backup::run_backup(&f.db, Actor::Cli, &f.backups, &settings(&f.backups), now())
+        .expect("second");
+    let (first, second) = (first.snapshot.snapshot, second.snapshot.snapshot);
+    assert_eq!(first.name, "2026-11-02T215900Z");
+    assert_eq!(second.name, "2026-11-02T215901Z");
+
+    let restore = || {
+        backup::restore_snapshot(&f.db_path, &second.path, Actor::Cli, true, now())
+            .expect("restore")
+            .safety_copy
+            .expect("safety copy")
+    };
+    let copies = [restore(), restore()];
+    assert_ne!(copies[0], copies[1]);
+    assert!(copies.iter().all(|copy| copy.exists()));
+}
+
+#[test]
+fn a_failed_backup_leaves_no_unfinished_folder() {
+    let f = fixture();
+    // A file where the folder of document copies belongs.
+    std::fs::write(f.backups.join("documents"), b"in the way").expect("write");
+    backup::create_snapshot(&f.db, &f.backups, now()).expect_err("cannot write documents");
+    assert_eq!(names(&f.backups.join("snapshots")), Vec::<String>::new());
+}
+
+/// Other programs number their schemas too, so a version is not proof.
+#[test]
+fn another_programs_database_with_a_version_is_refused_unchanged() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("other.sqlite");
+    let conn = rusqlite::Connection::open(&path).expect("open");
+    conn.execute_batch("CREATE TABLE notes (text TEXT); PRAGMA user_version = 3;")
+        .expect("schema");
+    drop(conn);
+    let before = std::fs::read(&path).expect("read");
+    let err = Database::open(&path).expect_err("foreign");
+    assert_eq!(err.code(), "not_a_splatno_database");
+    assert_eq!(std::fs::read(&path).expect("read"), before);
+    assert_eq!(names(dir.path()), ["other.sqlite"]);
+}

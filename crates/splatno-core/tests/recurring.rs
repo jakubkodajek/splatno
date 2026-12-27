@@ -348,3 +348,53 @@ fn find_invoice_by_number_or_id() {
     ));
     assert_eq!(recurring::list_templates(&db).expect("list").len(), 0);
 }
+
+/// Editing used to compute the schedule from the start again, and the next
+/// run created drafts for the months the pause had skipped.
+#[test]
+fn editing_a_resumed_template_does_not_recreate_skipped_months() {
+    let (mut db, customer) = ready_db();
+    let data = template_data(&customer, today());
+    let id = recurring::create_template(&mut db, Actor::Gui, data, today())
+        .expect("template")
+        .id;
+    let resumed_on = date(2027, 2, 10);
+    recurring::set_active(&mut db, Actor::Gui, id, false, today()).expect("pause");
+    let resumed = recurring::set_active(&mut db, Actor::Gui, id, true, resumed_on).expect("resume");
+
+    let renamed = TemplateData {
+        name: "Nový název".into(),
+        ..resumed.data
+    };
+    let edited =
+        recurring::update_template(&mut db, Actor::Gui, id, renamed, resumed_on).expect("edit");
+    assert_eq!(edited.next_run_on, Some(date(2027, 3, 1)));
+    let report = recurring::run_due(&mut db, Actor::Cli, resumed_on).expect("run");
+    assert_eq!(report.created, []);
+
+    // An earlier start date is an explicit wish for earlier drafts.
+    let earlier = TemplateData {
+        starts_on: Some(date(2027, 1, 1)),
+        ..edited.data
+    };
+    let edited =
+        recurring::update_template(&mut db, Actor::Gui, id, earlier, resumed_on).expect("edit");
+    assert_eq!(edited.next_run_on, Some(date(2027, 1, 1)));
+}
+
+#[test]
+fn an_edit_that_resumes_a_template_skips_the_paused_months() {
+    let (mut db, customer) = ready_db();
+    let data = template_data(&customer, today());
+    let id = recurring::create_template(&mut db, Actor::Gui, data, today())
+        .expect("template")
+        .id;
+    let paused = recurring::set_active(&mut db, Actor::Gui, id, false, today()).expect("pause");
+    let active = TemplateData {
+        active: true,
+        ..paused.data
+    };
+    let edited = recurring::update_template(&mut db, Actor::Gui, id, active, date(2027, 2, 10))
+        .expect("edit");
+    assert_eq!(edited.next_run_on, Some(date(2027, 3, 1)));
+}

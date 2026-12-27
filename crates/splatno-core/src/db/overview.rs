@@ -295,8 +295,9 @@ pub fn send_rules(conn: &Connection) -> Result<Vec<SendRule>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// What exists for one contact and billing window: issued invoices that were
-/// delivered or marked sent, issued ones that were not, and drafts.
+/// What exists for one contact and billing window: issued invoices the
+/// customer has (delivered, marked sent, or paid: nobody pays an invoice they
+/// did not get), issued ones not sent yet, and drafts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PeriodInvoices {
     pub sent: u32,
@@ -318,8 +319,9 @@ pub fn period_invoices(
         &format!(
             "SELECT
                COUNT(CASE WHEN status IN {ISSUED} AND issue_date BETWEEN ?2 AND ?3
-                           AND (delivered_on IS NOT NULL OR sent_at IS NOT NULL) THEN 1 END),
-               COUNT(CASE WHEN status IN {ISSUED} AND issue_date BETWEEN ?2 AND ?3
+                           AND (delivered_on IS NOT NULL OR sent_at IS NOT NULL
+                                OR status <> 'issued') THEN 1 END),
+               COUNT(CASE WHEN status = 'issued' AND issue_date BETWEEN ?2 AND ?3
                            AND delivered_on IS NULL AND sent_at IS NULL THEN 1 END),
                COUNT(CASE WHEN status = 'draft' THEN 1 END)
              FROM invoices WHERE contact_id = ?1"

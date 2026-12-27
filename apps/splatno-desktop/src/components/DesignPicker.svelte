@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   // The invoice design of one saved contact, with a sample of how its
   // invoices will look. Saved as soon as it changes, separately from the
   // contact form, so saving the form never resets it.
@@ -27,6 +28,8 @@
   let saved = $state(false);
 
   $effect(() => {
+    // `onsaved` passes back what was just chosen here; that keeps the notice.
+    if (designId === untrack(() => chosen)) return;
     chosen = designId;
     saved = false;
   });

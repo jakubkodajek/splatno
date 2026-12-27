@@ -29,6 +29,10 @@ new design and pick that on the contact. Issued invoices keep the design
 they were printed with: their PDF is stored when they are issued, and the
 design they used can't be deleted.
 
+Save the file as UTF-8 (with or without a byte order mark). UTF-16 is refused
+with `not_utf8`; Windows PowerShell 5.1 writes it for `>`, so there use
+`cmd /c "splatno design file 1 > design.json"`.
+
 ## The file
 
 ```json
@@ -76,7 +80,7 @@ instead of being ignored without notice.
 | `colors.rule` | table lines |
 | `colors.panel` | background of the dates and payment box |
 | `corner_radius_mm` | 0 to 6 |
-| `logo.data` | a `data:` URL: `image/png`, `image/jpeg` or `image/svg+xml`, base64, at most 1 MB and 4000 px a side. An SVG may only draw: no `<image>`, `<feImage>`, DOCTYPE, `data:` URLs or links outside the file |
+| `logo.data` | a `data:` URL: `image/png`, `image/jpeg` or `image/svg+xml`, base64, at most 1 MB and 4000 px a side. A JPEG must be RGB or grey (`cmyk_image`). An SVG may only draw: no `<image>`, `<feImage>`, DOCTYPE (`svg_doctype`; delete that line), `data:` URLs or links outside the file |
 | `logo.height_mm` | printed height, 6 to 30; the width follows the image, at most 60 mm (a wider logo is scaled down) |
 | `texts.cs` / `texts.en` | `tagline` (one line under the header, up to 120 characters) and `footer` (bottom of the last page, up to 500 characters and 6 lines), in the invoice's language. No payment details: text that looks like an account number or IBAN is refused |
 

@@ -16,13 +16,17 @@
 //!    another open Splatno process sees either the old or the new data,
 //!    never a mix, and the file is never renamed underneath it (which
 //!    Windows would not allow anyway).
-//! 5. Reopen, which migrates an older snapshot to the current schema, and
+//! 5. If the live file is damaged, or was written by a newer Splatno, steps
+//!    2 to 4 cannot work. With `replace_existing` it is then renamed to
+//!    `splatno.db.damaged-<time>` (never deleted: something may still be
+//!    recovered from it) and the checked copy takes its place.
+//! 6. Reopen, which migrates an older snapshot to the current schema, and
 //!    append a `restore` entry to the restored audit log.
 
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use rusqlite::MAIN_DB;
+use rusqlite::{ErrorCode, MAIN_DB};
 use serde::Serialize;
 use serde_json::json;
 
@@ -39,6 +43,9 @@ pub struct RestoreReport {
     pub snapshot: String,
     /// Where the data that was replaced went, if there was any.
     pub safety_copy: Option<PathBuf>,
+    /// Where the previous database file went if it could not be opened: the
+    /// file itself, renamed, with its `-wal` next to it.
+    pub damaged_copy: Option<PathBuf>,
     pub issued_invoices: usize,
     /// Schema version after migration.
     pub schema_version: i64,
@@ -71,22 +78,18 @@ pub fn restore_snapshot(
         return Err(Error::BackupInvalid(problems));
     }
 
-    let mut live = Database::open(db_path)?;
-    let safety_copy = if has_data(&live)? {
-        if !replace_existing {
-            return Err(Error::Conflict("restore_target_not_empty"));
-        }
-        Some(write_safety_copy(&live, db_path, now)?)
-    } else {
-        None
-    };
-
-    live.conn_mut().restore(
-        MAIN_DB,
-        &staging.path,
-        None::<fn(rusqlite::backup::Progress)>,
-    )?;
-    drop(live);
+    let (safety_copy, damaged_copy) =
+        match restore_in_place(db_path, &staging.path, replace_existing, now) {
+            Ok(safety_copy) => (safety_copy, None),
+            Err(error) if is_unusable(&error) => {
+                if !replace_existing {
+                    return Err(Error::Conflict("restore_target_damaged"));
+                }
+                let aside = swap_files(db_path, &staging.path, now)?;
+                (None, Some(aside))
+            }
+            Err(error) => return Err(error),
+        };
     drop(staging);
 
     let mut restored = Database::open(db_path)?;
@@ -102,6 +105,7 @@ pub fn restore_snapshot(
                 "snapshot": report.snapshot,
                 "snapshot_created_at": manifest.created_at,
                 "safety_copy": safety_copy.as_ref().map(|p| p.display().to_string()),
+                "damaged_copy": damaged_copy.as_ref().map(|p| p.display().to_string()),
             }),
         )
     })?;
@@ -109,9 +113,98 @@ pub fn restore_snapshot(
     Ok(RestoreReport {
         snapshot: report.snapshot,
         safety_copy,
+        damaged_copy,
         issued_invoices: manifest.issued_invoices.len(),
         schema_version,
     })
+}
+
+/// Steps 2 to 4: keeps a safety copy of the data in the live database, if it
+/// has any, and copies the checked snapshot into it. Returns the safety copy.
+fn restore_in_place(
+    db_path: &Path,
+    snapshot: &Path,
+    replace_existing: bool,
+    now: DateTime<Utc>,
+) -> Result<Option<PathBuf>> {
+    let mut live = Database::open(db_path)?;
+    let safety_copy = if has_data(&live)? {
+        if !replace_existing {
+            return Err(Error::Conflict("restore_target_not_empty"));
+        }
+        Some(write_safety_copy(&live, db_path, now)?)
+    } else {
+        None
+    };
+    live.conn_mut()
+        .restore(MAIN_DB, snapshot, None::<fn(rusqlite::backup::Progress)>)?;
+    Ok(safety_copy)
+}
+
+/// Whether the live file itself is the problem, so that only putting another
+/// file in its place helps. A locked file, a full disk or another program's
+/// database (`not_a_splatno_database`) is not.
+fn is_unusable(error: &Error) -> bool {
+    match error {
+        Error::SchemaTooNew { .. } => true,
+        Error::Database(error) => matches!(
+            error.sqlite_error_code(),
+            Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+        ),
+        _ => false,
+    }
+}
+
+/// Renames the unusable database to `<db>.damaged-<time>` and `snapshot` to
+/// `db_path`; returns the new name of the old file. If a step fails, the old
+/// files get their names back.
+///
+/// The side files move first: SQLite would play a `-wal` or `-journal` left
+/// behind into the new database.
+fn swap_files(db_path: &Path, snapshot: &Path, now: DateTime<Utc>) -> Result<PathBuf> {
+    let aside = free_sibling(db_path, "damaged", now);
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut swap = || {
+        for suffix in ["-wal", "-shm", "-journal", ""] {
+            let (from, to) = (with_suffix(db_path, suffix), with_suffix(&aside, suffix));
+            if suffix.is_empty() || from.exists() {
+                std::fs::rename(&from, &to)?;
+                moved.push((from, to));
+            }
+        }
+        std::fs::rename(snapshot, db_path)
+    };
+    if let Err(error) = swap() {
+        for (from, to) in moved.iter().rev() {
+            let _ = std::fs::rename(to, from);
+        }
+        // ERROR_SHARING_VIOLATION: Windows does not rename a file another
+        // program has open.
+        if cfg!(windows) && error.raw_os_error() == Some(32) {
+            return Err(Error::Conflict("restore_target_in_use"));
+        }
+        return Err(error.into());
+    }
+    Ok(aside)
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+/// `<db>.<label>-<time>`, or with `-2`, `-3`, ... after it if that name is
+/// taken (two restores in one second).
+fn free_sibling(db_path: &Path, label: &str, now: DateTime<Utc>) -> PathBuf {
+    let first = with_suffix(db_path, &format!(".{label}-{}", snapshot_name(now)));
+    let mut path = first.clone();
+    let mut number = 2;
+    while path.exists() {
+        path = with_suffix(&first, &format!("-{number}"));
+        number += 1;
+    }
+    path
 }
 
 /// A private copy of the snapshot database next to the live one, removed
@@ -125,10 +218,9 @@ impl Staging {
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             db::create_private_dir(parent)?;
         }
-        let mut name = db_path.file_name().unwrap_or_default().to_os_string();
-        name.push(format!(".restoring-{}", snapshot_name(now)));
-        let path = db_path.with_file_name(name);
-        let _ = std::fs::remove_file(&path);
+        // The random part keeps two restores in one second apart.
+        let id = uuid::Uuid::new_v4().simple();
+        let path = with_suffix(db_path, &format!(".restoring-{}-{id}", snapshot_name(now)));
         let mut source = std::fs::File::open(snapshot_db)?;
         let staging = Staging { path };
         db::create_private_file(&staging.path)?;
@@ -162,12 +254,7 @@ fn has_data(db: &Database) -> Result<bool> {
 /// Copies the current data to `<db>.before-restore-<time>` in the same
 /// folder and returns that path.
 fn write_safety_copy(db: &Database, db_path: &Path, now: DateTime<Utc>) -> Result<PathBuf> {
-    let mut name = db_path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".before-restore-{}", snapshot_name(now)));
-    let path = db_path.with_file_name(name);
-    if path.exists() {
-        return Err(Error::Conflict("safety_copy_exists"));
-    }
+    let path = free_sibling(db_path, "before-restore", now);
     let text = path.to_str().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -175,6 +262,10 @@ fn write_safety_copy(db: &Database, db_path: &Path, now: DateTime<Utc>) -> Resul
         )
     })?;
     db::create_private_file(&path)?;
-    db.conn().execute("VACUUM INTO ?1", [text])?;
+    if let Err(error) = db.conn().execute("VACUUM INTO ?1", [text]) {
+        // Half a copy must not look like a safety copy.
+        let _ = std::fs::remove_file(&path);
+        return Err(error.into());
+    }
     Ok(path)
 }

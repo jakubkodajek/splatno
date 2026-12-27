@@ -32,6 +32,7 @@ scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 - No business logic in TypeScript. Totals, validation, VAT and flat-tax
   figures, overdue status: all come from `splatno-core` through commands.
 - Commands always act as `Actor::Gui`; this crate is the only one that does.
+  Started as `mcp` or `run-due` it has no window and acts as `Mcp` or `Cli`.
 - Adding a command takes three edits: `build.rs`, `generate_handler!` in
   `src/lib.rs`, and `permissions/app.toml`. Without the permission the window
   cannot call it. A test in `src/lib.rs` compares the lists.
@@ -54,8 +55,20 @@ cargo run -p splatno-desktop --example demo_db -- /tmp/splatno-demo.db
 SPLATNO_DB=/tmp/splatno-demo.db npm run tauri dev
 ```
 
-The database lives in the platform data directory (see `splatno info`);
+The demo data in PowerShell on Windows:
+
+```powershell
+cargo run -p splatno-desktop --example demo_db -- "$env:TEMP\splatno-demo.db"
+$env:SPLATNO_DB = "$env:TEMP\splatno-demo.db"; npm run tauri dev
+Remove-Item Env:SPLATNO_DB    # back to the real database in this window
+```
+
+The database lives in the platform data directory
+([docs/backups.md](../../docs/backups.md#where-the-database-is));
 `SPLATNO_DB` points the app at another file.
+
+`splatno-desktop run-due` does the scheduled work without a window, for the OS
+scheduler ([docs/scheduling.md](../../docs/scheduling.md)).
 
 Checks: `npm run check` (svelte-check), `npm run check:contrast`,
 `npm run build`, then `cargo clippy --workspace --all-targets --all-features`.

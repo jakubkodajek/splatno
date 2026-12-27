@@ -32,6 +32,8 @@
   let error = $state<CommandError | null>(null);
   let failed = $state<Action | null>(null);
   let notice = $state<string | null>(null);
+  /** The token was forgotten, but this computer has no password store. */
+  let tokenMayRemain = $state(false);
   let report = $state<SyncReport | null>(null);
   let now = $state(Date.now());
   let tokenInput: HTMLInputElement | undefined = $state();
@@ -77,6 +79,7 @@
     error = null;
     failed = null;
     notice = null;
+    tokenMayRemain = false;
     report = null;
     try {
       notice = await work();
@@ -100,7 +103,8 @@
 
   const saveProvider = () =>
     run("provider", async () => {
-      await api.setBankProvider(connection.bank_account_id, selected);
+      const done = await api.setBankProvider(connection.bank_account_id, selected);
+      tokenMayRemain = done.token_may_remain;
       choice = null;
       token = "";
       replacing = false;
@@ -118,9 +122,10 @@
 
   const removeToken = () =>
     run("remove", async () => {
-      await api.removeBankToken(connection.bank_account_id);
+      const done = await api.removeBankToken(connection.bank_account_id);
+      tokenMayRemain = done.token_may_remain;
       removing = false;
-      return m.removed;
+      return tokenMayRemain ? null : m.removed;
     });
 
   function verify(): void {
@@ -342,6 +347,7 @@
     {:else if notice}
       <p class="positive-text">{notice}</p>
     {/if}
+    {#if tokenMayRemain}<p class="warning">{m.tokenMayRemain}</p>{/if}
   </div>
   {#if report}
     <div>
@@ -356,7 +362,7 @@
 
   {#if connection.provider === "fio" && selected === "fio"}
     {#if !running}
-      {#each openErrors(connection, error?.code) as { code, at } (code)}
+      {#each openErrors(connection, error?.code) as { code, at }}
         <div>
           <p class="hint">{m.failedAt(timestamp(at))}</p>
           <p class="error-text">{errorMessage({ code, issues: [] })}</p>

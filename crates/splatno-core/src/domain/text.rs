@@ -6,6 +6,7 @@
 //! printed text read differently from what is stored ("Trojan Source",
 //! CVE-2021-42574, <https://trojansource.codes/>).
 
+use crate::domain::glyphs;
 use crate::error::IssueCode;
 
 /// Names, address parts, labels.
@@ -21,10 +22,39 @@ pub fn check(value: &str, max_chars: usize, multiline: bool) -> Option<IssueCode
     if value.chars().any(|c| is_forbidden(c, multiline)) {
         return Some(IssueCode::InvalidFormat);
     }
+    // Joiners (U+200C, U+200D) stay: they belong to some scripts and emoji,
+    // which text that is never printed may hold.
+    if value
+        .chars()
+        .any(|c| is_invisible(c) && !matches!(c, '\u{200C}' | '\u{200D}'))
+    {
+        return Some(IssueCode::UnsupportedCharacter);
+    }
     if value.chars().count() > max_chars {
         return Some(IssueCode::OutOfRange);
     }
     None
+}
+
+/// [`check`] for text that is printed on the invoice: it may also hold only
+/// characters the invoice fonts have.
+pub fn check_printed(value: &str, max_chars: usize, multiline: bool) -> Option<IssueCode> {
+    check(value, max_chars, multiline)
+        .or_else(|| (!glyphs::is_printable(value)).then_some(IssueCode::UnsupportedCharacter))
+}
+
+/// Whether a reader would see anything at all. A required name made of a
+/// zero-width space or a soft hyphen is not empty, but prints as nothing.
+pub fn has_visible(value: &str) -> bool {
+    value.chars().any(|c| {
+        !(c.is_whitespace()
+            || c.is_control()
+            || is_invisible(c)
+            || matches!(
+                c,
+                '\u{00AD}' | '\u{034F}' | '\u{180E}' | '\u{FE00}'..='\u{FE0F}'
+            ))
+    })
 }
 
 fn is_forbidden(c: char, multiline: bool) -> bool {
@@ -67,6 +97,19 @@ fn is_invisible(c: char) -> bool {
             | '\u{2066}'..='\u{2069}'
             | '\u{FEFF}'
     )
+}
+
+/// The UTF-8 text of a file the user wrote, without the byte order mark
+/// some Windows editors put first (JSON does not allow one, RFC 8259,
+/// section 8.1). UTF-16 is refused with a code of its own: its bytes may be
+/// valid UTF-8 with a NUL after every letter, and would only fail later as
+/// "bad JSON".
+pub fn from_file(bytes: &[u8]) -> Result<&str, IssueCode> {
+    let text = std::str::from_utf8(bytes).map_err(|_| IssueCode::NotUtf8)?;
+    if text.contains('\0') {
+        return Err(IssueCode::NotUtf8);
+    }
+    Ok(text.strip_prefix('\u{FEFF}').unwrap_or(text))
 }
 
 #[cfg(test)]
@@ -120,6 +163,14 @@ mod tests {
             check("x\u{2066}y", MAX_LONG_CHARS, true),
             Some(IssueCode::InvalidFormat)
         );
+    }
+
+    #[test]
+    fn reads_files_from_windows_editors() {
+        assert_eq!(from_file("{\"a\":\"ž\"}".as_bytes()), Ok("{\"a\":\"ž\"}"));
+        assert_eq!(from_file(b"\xEF\xBB\xBF{}"), Ok("{}"));
+        assert_eq!(from_file(b"\xFF\xFE{\0}\0"), Err(IssueCode::NotUtf8));
+        assert_eq!(from_file(b"{\0}\0"), Err(IssueCode::NotUtf8), "no BOM");
     }
 
     #[test]

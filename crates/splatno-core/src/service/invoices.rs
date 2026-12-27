@@ -16,6 +16,7 @@ use crate::domain::totals;
 use crate::domain::validation;
 use crate::error::{Error, Issue, IssueCode, Result, check};
 use crate::money::Currency;
+use crate::service::issuing::drop_stale_vat;
 use crate::service::{require_gui, require_not_mcp};
 
 /// Creates a draft. `today` decides which VAT mode applies when the draft
@@ -52,6 +53,10 @@ pub(crate) fn create_draft_in(
     let mut issues =
         validation::check_draft(input.due_days, Some(&input.note), Some(&input.lines), mode);
     validation::check_email_note(Some(&input.email_note), &mut issues);
+    issues.extend(validation::check_plausible_dates(
+        input.issue_date,
+        input.taxable_supply_date,
+    ));
     check(issues)?;
 
     let profile = db::profile::get(tx)?.unwrap_or_default();
@@ -112,13 +117,21 @@ pub fn update_draft(
     db: &mut Database,
     actor: Actor,
     id: Uuid,
-    patch: DraftPatch,
+    mut patch: DraftPatch,
     today: NaiveDate,
 ) -> Result<Invoice> {
     db.write(|tx| {
         let mut invoice = load_draft(tx, id)?;
         let issue_date = patch.issue_date.or(invoice.issue_date).unwrap_or(today);
         let mode = db::profile::vat_mode_on(tx, issue_date)?;
+        // Rates left from a time as a VAT payer go away here instead of
+        // blocking the save; the form may still send them back.
+        let stale_vat = drop_stale_vat(&mut invoice, mode)?;
+        if stale_vat {
+            for line in patch.lines.iter_mut().flatten() {
+                line.vat_rate = None;
+            }
+        }
         check(validation::check_patch(&patch, mode))?;
         if let Some(contact_id) = patch.contact_id {
             let contact = load_contact(tx, Some(contact_id))?;
@@ -158,7 +171,13 @@ pub fn update_draft(
             invoice.lines = build_lines(lines)?;
             invoice.totals = compute_totals(&invoice.lines)?;
             db::invoices::replace_lines(tx, id, &invoice.lines)?;
+        } else if stale_vat {
+            db::invoices::replace_lines(tx, id, &invoice.lines)?;
         }
+        check(validation::check_plausible_dates(
+            invoice.issue_date,
+            invoice.taxable_supply_date,
+        ))?;
         invoice.revision += 1;
         invoice.updated_at = db::sql_now();
 
@@ -183,6 +202,9 @@ pub fn update_draft(
 pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) -> Result<Invoice> {
     db.write(|tx| {
         let source = db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
+        // A payer's invoice copied after a switch to non-payer: the copy is
+        // a new invoice under today's mode, which may not hold VAT.
+        let charges_vat = db::profile::vat_mode_on(tx, today)?.charges_vat();
         let input = DraftInput {
             contact_id: source.contact_id,
             issue_date: None,
@@ -194,7 +216,14 @@ pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) ->
             due_from_delivery: Some(source.due_from_delivery),
             // Travel details and the like belong to one invoice only.
             email_note: String::new(),
-            lines: source.lines.iter().map(line_input).collect(),
+            lines: source
+                .lines
+                .iter()
+                .map(|line| LineInput {
+                    vat_rate: line.vat_rate.filter(|_| charges_vat),
+                    ..line_input(line)
+                })
+                .collect(),
         };
         let copy = create_draft_in(tx, actor, &input, today)?;
         // Tags describe what the work is for, which a copy shares.

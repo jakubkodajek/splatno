@@ -64,4 +64,7 @@ permissions = [
   "allow-confirm-bank-payment",
   "allow-reject-bank-match",
   "allow-set-bank-movements-dismissed",
+  "allow-backup-status",
+  "allow-set-backup-folder",
+  "allow-back-up-now",
 ]

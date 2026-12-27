@@ -67,7 +67,14 @@ AI requests (over MCP, `docs/mcp.md`) never issue: `request_issue` creates a
 pending action that pins the draft's revision and a fingerprint of
 everything it prints. Approving in the GUI runs the same issuing
 transaction and refuses a draft that changed since the request
-(`service/approvals.rs`).
+(`service/approvals.rs`). Issuing the draft from the editor instead closes
+the open request in the same transaction (`superseded_by_direct_issue`).
+
+Text that no embedded font can print (`domain/glyphs.rs`) and issue or
+supply dates outside the years 2000 to 2100 are refused when a draft is
+saved, when issuing is requested and when it is issued. A draft that still
+holds VAT rates after a switch to non-payer loses them wherever it is shown,
+saved or issued (`drop_stale_vat` in `service/issuing.rs`).
 
 Tags (`service/tags.rs`, migration `0005_tags.sql`) are the user's own
 labels with an icon and a colour. They are never printed, so they sit
@@ -93,7 +100,7 @@ field. `Actor::Mcp` is refused everywhere in `service::bank`.
 | `crates/splatno-core/src/db/` | SQL per table group, `Database`, migrations | `migrations/NNNN_name.sql`, listed in `MIGRATIONS`. |
 | `crates/splatno-core/src/service/` | use cases, actor checks, audit | The only API front ends call. |
 | `crates/splatno-core/src/error.rs` | `Error` with `code()`, `Issue { code, field, line }`, `IssueCode` | Codes are a contract with the GUI. |
-| `crates/splatno-core/src/paths.rs` | default data directory and database path | Per-user local data dir on each OS. |
+| `crates/splatno-core/src/paths.rs` | default data directory and database path | Per-user local data dir on each OS; on Windows outside the install folder. |
 | `crates/splatno-core/src/output/` | SPAYD string (`spayd.rs`), QR SVG (`qr.rs`), PDF (`pdf/`), e-mail text, invoice-language formatting | `pdf/invoice.typ` is the one template; data arrives as JSON through `sys.inputs` (`pdf/view.rs`), and so does the customer's invoice design (`DesignView`, logo as bytes). A design picks layout, font, colours, logo and two texts, never which fields print (`docs/invoice-designs.md`). |
 | `crates/splatno-core/src/backup/` | snapshots, manifest, retention, verify, restore | See `docs/backups.md`. |
 | `crates/splatno-core/src/export/` | full export: JSON per table, CSV, document files | F22. |

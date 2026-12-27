@@ -772,10 +772,10 @@ fn a_token_taken_away_during_the_keychain_prompt_is_not_sent() {
     type Change = fn(&mut Database, i64, &dyn SecretStore) -> splatno_core::Result<()>;
     let changes: [(&str, Change); 3] = [
         ("removed", |db, account, secrets| {
-            bank::remove_token(db, Actor::Gui, account, secrets)
+            bank::remove_token(db, Actor::Gui, account, secrets).map(drop)
         }),
         ("disconnected", |db, account, secrets| {
-            bank::set_provider(db, Actor::Gui, account, BankProvider::None, secrets)
+            bank::set_provider(db, Actor::Gui, account, BankProvider::None, secrets).map(drop)
         }),
         ("replaced", |db, account, secrets| {
             bank::save_token(db, Actor::Gui, account, OTHER_TOKEN, secrets)
@@ -1727,7 +1727,7 @@ fn a_failing_keychain_changes_no_setting() {
     );
     let removed = bank::remove_token(&mut bench.db, Actor::Gui, account, &broken);
     let saved = bank::save_token(&mut bench.db, Actor::Gui, account, OTHER_TOKEN, &broken);
-    for result in [left, removed, saved] {
+    for result in [left.map(drop), removed.map(drop), saved] {
         assert_eq!(result.expect_err("locked").code(), "keychain_locked");
     }
     assert_eq!(bench.connection(), before);
@@ -1745,6 +1745,42 @@ fn a_failing_keychain_changes_no_setting() {
     .expect("needs no keychain");
     bank::save_token(&mut bench.db, Actor::Gui, account, TOKEN, &broken).expect_err("locked");
     assert!(!bench.connection().token_set);
+}
+
+/// A backup restored on a computer without a password store: the account can
+/// be disconnected, and the caller learns that a token may be left behind.
+#[test]
+fn an_account_can_be_disconnected_without_a_keychain() {
+    let absent = BrokenSecretStore(SecretError::Unavailable);
+    for provider in [BankProvider::None, BankProvider::Other] {
+        let mut bench = Bench::connected();
+        let account = bench.account;
+        let done = bank::set_provider(&mut bench.db, Actor::Gui, account, provider, &absent)
+            .expect("no keychain must not keep the account on Fio");
+        assert!(done.token_may_remain);
+        let view = bench.connection();
+        assert_eq!(view.provider, provider);
+        assert!(!view.token_set);
+        let audit = bench.audit("bank_account", account);
+        assert_eq!(
+            audit.last().map(|e| e.action.as_str()),
+            Some("set_provider")
+        );
+    }
+
+    let mut bench = Bench::connected();
+    let account = bench.account;
+    let done = bank::remove_token(&mut bench.db, Actor::Gui, account, &absent)
+        .expect("no keychain must not keep the token recorded");
+    assert!(done.token_may_remain);
+    assert!(!bench.connection().token_set);
+
+    // A working keychain leaves nothing behind.
+    let mut bench = Bench::connected();
+    let account = bench.account;
+    let done =
+        bank::remove_token(&mut bench.db, Actor::Gui, account, &*bench.secrets).expect("remove");
+    assert!(!done.token_may_remain);
 }
 
 /// A database restored on another computer says "token saved", but that
@@ -1848,7 +1884,7 @@ fn an_account_is_connected_only_once() {
         BankProvider::Fio,
         &*secrets,
     )
-    .and_then(|()| bank::save_token(&mut bench.db, Actor::Gui, twin, TOKEN, &*secrets))
+    .and_then(|_| bank::save_token(&mut bench.db, Actor::Gui, twin, TOKEN, &*secrets))
     .expect_err("already connected");
     assert_eq!(err.code(), "bank_account_duplicate");
 }
@@ -1968,9 +2004,9 @@ fn ai_clients_are_refused_everywhere() {
         to: date(2027, 2, 14),
     };
     let results = [
-        bank::set_provider(db, mcp, account, BankProvider::Fio, secrets),
+        bank::set_provider(db, mcp, account, BankProvider::Fio, secrets).map(drop),
         bank::save_token(db, mcp, account, TOKEN, secrets),
-        bank::remove_token(db, mcp, account, secrets),
+        bank::remove_token(db, mcp, account, secrets).map(drop),
         bank::verify(db, mcp, account, secrets, bank_api, &noon),
         bank::sync(db, mcp, account, secrets, bank_api, &noon).map(drop),
         bank::sync_due(db, mcp, secrets, bank_api, &noon).map(drop),

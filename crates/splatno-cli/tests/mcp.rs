@@ -645,3 +645,40 @@ fn bank_data_is_not_offered_over_mcp() {
         assert!(!text.contains(key), "{key} in {text}");
     }
 }
+
+/// A draft nobody could approve is refused while the AI can still fix it.
+#[test]
+fn a_draft_without_lines_cannot_be_requested() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (mut db, customer) = ready_db(&path);
+    let input = splatno_core::domain::invoice::DraftInput {
+        contact_id: Some(customer.id),
+        ..Default::default()
+    };
+    let draft =
+        service::invoices::create_draft(&mut db, Actor::Gui, input, today()).expect("draft");
+    drop(db);
+    let (failed, error) = call_one(
+        &path,
+        "request_issue",
+        json!({ "invoice": draft.id.to_string() }),
+    );
+    assert!(failed, "{error}");
+    assert_eq!(error["issues"][0]["field"], "lines", "{error}");
+}
+
+#[test]
+fn an_empty_string_clears_an_optional_text() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (db, customer) = ready_db(&path);
+    drop(db);
+    let (failed, updated) = call_one(
+        &path,
+        "update_contact",
+        json!({ "id": customer.id, "email": "" }),
+    );
+    assert!(!failed, "{updated}");
+    assert!(updated["email"].is_null(), "{updated}");
+}

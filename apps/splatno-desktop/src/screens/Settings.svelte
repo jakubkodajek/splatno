@@ -1,5 +1,6 @@
 <script lang="ts">
   import AiConnect from "../components/AiConnect.svelte";
+  import BackupSection from "../components/BackupSection.svelte";
   import BankConnection from "../components/BankConnection.svelte";
   import DesignsSection from "../components/DesignsSection.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
@@ -52,16 +53,21 @@
   async function load(): Promise<void> {
     try {
       settings = await api.settings();
-      profile = {
-        ...settings.profile,
-        ico: settings.profile.ico ?? "",
-        dic: settings.profile.dic ?? "",
-        email: settings.profile.email ?? "",
-        phone: settings.profile.phone ?? "",
-      };
+      // Only at first: a save elsewhere on the page must keep unsaved edits.
+      profile ??= toProfileForm(settings.profile);
     } catch (e) {
       errors.load = e as CommandError;
     }
+  }
+
+  function toProfileForm(p: Profile): Profile {
+    return {
+      ...p,
+      ico: p.ico ?? "",
+      dic: p.dic ?? "",
+      email: p.email ?? "",
+      phone: p.phone ?? "",
+    };
   }
 
   function toForm(o: ObligationSettings): ObligationSettingsForm {
@@ -122,13 +128,17 @@
     run("profile", async () => {
       if (!profile) return;
       const p = $state.snapshot(profile);
-      await api.saveProfile({
+      const saved = await api.saveProfile({
         ...p,
         ico: opt(p.ico),
         dic: opt(p.dic),
         email: opt(p.email),
         phone: opt(p.phone),
       });
+      // Show what core stored, unless the user has typed on meanwhile.
+      if (JSON.stringify($state.snapshot(profile)) === JSON.stringify(p)) {
+        profile = toProfileForm(saved);
+      }
     });
 
   const addAccount = () =>
@@ -488,6 +498,7 @@
     </section>
   {/if}
   <DesignsSection />
+  <BackupSection />
 
   <section>
     <h2>{m.appearance}</h2>

@@ -13,9 +13,11 @@
 
 mod backup_cmd;
 mod bank_cmd;
+mod console;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use chrono::{Datelike, Local, NaiveDate, Utc};
@@ -24,11 +26,14 @@ use splatno_core::Database;
 use splatno_core::bank::fio::HttpTransport;
 use splatno_core::db::migrations::LATEST_VERSION;
 use splatno_core::domain::actor::Actor;
+use splatno_core::domain::invoice::Invoice;
 use splatno_core::domain::recurring::{RecurringTemplate, Schedule, TemplateData};
 use splatno_core::output::email::EmailText;
 use splatno_core::service;
 use splatno_core::service::recurring;
 use splatno_keychain::OsKeychain;
+
+use console::{err, out, report_line};
 
 /// Every change made through this tool is recorded with this actor.
 const ACTOR: Actor = Actor::Cli;
@@ -200,18 +205,38 @@ struct ScheduleArgs {
     every: u32,
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     let cli = Cli::try_parse().unwrap_or_else(|error| {
         // `use_stderr` is false for --help and --version.
         if error.use_stderr()
             && bank_cmd::is_bank_command(std::env::args_os())
             && let Some(refusal) = bank_cmd::refusal(&error)
         {
-            eprint!("{refusal}");
+            err(format_args!("{}", refusal.trim_end()));
             std::process::exit(error.exit_code());
         }
         error.exit()
     });
+    let scheduled = matches!(cli.command, Command::RunDue);
+    if let Err(error) = run(cli) {
+        err(format_args!("Error: {}", console::report(&error)));
+        return ExitCode::FAILURE;
+    }
+    match console::stdout_error() {
+        None => ExitCode::SUCCESS,
+        // The work is done; status 1 is for a step that failed.
+        Some(error) if scheduled => {
+            err(format_args!("warning: cannot print the results: {error}"));
+            ExitCode::SUCCESS
+        }
+        Some(error) => {
+            err(format_args!("Error: cannot print the results: {error}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
     let path = match cli.db {
         Some(path) => path,
         None => splatno_core::paths::default_database_path()
@@ -221,8 +246,8 @@ fn main() -> Result<()> {
 
     match cli.command {
         Command::Init => {
-            open(&path)?;
-            eprintln!("database ready at {}", path.display());
+            open_or_create(&path)?;
+            err(format_args!("database ready at {}", path.display()));
         }
         Command::Info => {
             let db = open(&path)?;
@@ -236,24 +261,27 @@ fn main() -> Result<()> {
             let mut db = open(&path)?;
             let invoice = service::invoices::find(&db, &number)?;
             let out = out.unwrap_or_else(|| {
-                PathBuf::from(service::documents::pdf_file_name(&number, invoice.language))
+                PathBuf::from(service::documents::pdf_file_name(
+                    printed_number(&invoice, &number),
+                    invoice.language,
+                ))
             });
             service::documents::export_pdf(&mut db, ACTOR, invoice.id, &out, force)
                 .with_context(|| format!("cannot export invoice {number}"))?;
-            eprintln!("wrote {}", out.display());
+            err(format_args!("wrote {}", out.display()));
         }
         Command::ExportIsdoc { number, out, force } => {
             let mut db = open(&path)?;
             let invoice = service::invoices::find(&db, &number)?;
             let out = out.unwrap_or_else(|| {
                 PathBuf::from(service::documents::isdoc_file_name(
-                    &number,
+                    printed_number(&invoice, &number),
                     invoice.language,
                 ))
             });
             service::documents::export_isdoc(&mut db, ACTOR, invoice.id, &out, force)
                 .with_context(|| format!("cannot export invoice {number}"))?;
-            eprintln!("wrote {}", out.display());
+            err(format_args!("wrote {}", out.display()));
         }
         Command::MarkDelivered { number, on } => {
             let mut db = open(&path)?;
@@ -278,7 +306,13 @@ fn main() -> Result<()> {
         Command::Backup(args) => backup_cmd::run(&path, args)?,
         Command::Export { to } => backup_cmd::export(&path, &to)?,
         Command::RunDue => {
-            let mut db = open(&path)?;
+            if is_missing(&path) {
+                err(format_args!(
+                    "note: no database at {}; creating an empty one",
+                    path.display()
+                ));
+            }
+            let mut db = open_or_create(&path)?;
             with_bank_io(|io| run_due(&mut db, today, io))?;
         }
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
@@ -287,7 +321,18 @@ fn main() -> Result<()> {
         Command::Mcp => splatno_mcp::serve(&path, crate::today)?,
         Command::Obligations { year } => {
             let year = year.unwrap_or_else(|| today.year());
-            let report = service::obligations::obligations(&mut open(&path)?, today, year)?;
+            // The default estimate needs no data, so a missing database is
+            // worth a warning only; it is not created.
+            let mut db = if is_missing(&path) {
+                err(format_args!(
+                    "warning: no database at {}; estimating with default settings and no invoices",
+                    path.display()
+                ));
+                Database::open_in_memory()?
+            } else {
+                open(&path)?
+            };
+            let report = service::obligations::obligations(&mut db, today, year)?;
             out(format_args!("{}", serde_json::to_string_pretty(&report)?));
         }
         Command::Design(command) => run_design(&mut open(&path)?, command)?,
@@ -304,6 +349,12 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// The invoice's number for a file name; `typed` may be its id, or have
+/// spaces around it.
+fn printed_number<'a>(invoice: &'a Invoice, typed: &'a str) -> &'a str {
+    invoice.number.as_deref().unwrap_or(typed)
+}
+
 /// Today's local date. Debug builds (tests) may override it with
 /// `SPLATNO_TEST_TODAY=YYYY-MM-DD`; release builds always use the real
 /// clock, so nobody can shift the recurring schedule by passing a fake date.
@@ -313,13 +364,34 @@ fn today() -> Result<NaiveDate> {
         let date = value
             .parse()
             .with_context(|| format!("SPLATNO_TEST_TODAY={value:?} is not a YYYY-MM-DD date"))?;
-        eprintln!("warning: debug build, using SPLATNO_TEST_TODAY={date} instead of the clock");
+        err(format_args!(
+            "warning: debug build, using SPLATNO_TEST_TODAY={date} instead of the clock"
+        ));
         return Ok(date);
     }
     Ok(Local::now().date_naive())
 }
 
+/// Opens an existing database. A missing one is an error, not a reason to
+/// create it: after a typo in `--db` every command would answer from an empty
+/// database. Only `init`, `run-due`, `mcp` and a restore create one.
 pub(crate) fn open(path: &Path) -> Result<Database> {
+    if is_missing(path) {
+        bail!(
+            "no database at {}; check --db, or create one with `splatno init` or by starting \
+             the desktop app",
+            path.display()
+        );
+    }
+    open_or_create(path)
+}
+
+/// False if that cannot be found out; opening then says why.
+pub(crate) fn is_missing(path: &Path) -> bool {
+    matches!(path.try_exists(), Ok(false))
+}
+
+fn open_or_create(path: &Path) -> Result<Database> {
     Database::open(path).with_context(|| format!("cannot open {}", path.display()))
 }
 
@@ -331,7 +403,7 @@ fn with_bank_io<T>(f: impl FnOnce(&bank_cmd::Io<'_>) -> T) -> T {
         transport: &HttpTransport::new(),
         clock: &Utc::now,
         out: &out,
-        err: &|line| eprintln!("{line}"),
+        err: &|line| err(format_args!("{line}")),
     })
 }
 
@@ -347,13 +419,13 @@ fn run_due(db: &mut Database, today: NaiveDate, bank: &bank_cmd::Io<'_>) -> Resu
     match recurring::run_due(db, ACTOR, today).context("recurring templates") {
         Ok(report) => failed |= print_recurring_report(&report),
         Err(error) => {
-            eprintln!("recurring: {error:#}");
+            err(format_args!("recurring: {}", report_line(&error)));
             failed = true;
         }
     }
 
     if let Err(error) = backup_cmd::run_due_step(db) {
-        eprintln!("backup: {error:#}");
+        err(format_args!("backup: {}", report_line(&error)));
         failed = true;
     }
 
@@ -362,7 +434,7 @@ fn run_due(db: &mut Database, today: NaiveDate, bank: &bank_cmd::Io<'_>) -> Resu
     match service::overview::payment_alerts(db, today).context("payment alerts") {
         Ok(alerts) => print_payment_alerts(&alerts),
         Err(error) => {
-            eprintln!("payments: {error:#}");
+            err(format_args!("payments: {}", report_line(&error)));
             failed = true;
         }
     }
@@ -370,7 +442,7 @@ fn run_due(db: &mut Database, today: NaiveDate, bank: &bank_cmd::Io<'_>) -> Resu
     match service::obligations::obligation_alerts(db, today).context("obligation alerts") {
         Ok(alerts) => print_obligation_alerts(&alerts),
         Err(error) => {
-            eprintln!("obligations: {error:#}");
+            err(format_args!("obligations: {}", report_line(&error)));
             failed = true;
         }
     }
@@ -465,14 +537,14 @@ fn print_recurring_report(report: &recurring::RunReport) -> bool {
     for failure in &report.failed {
         failed = true;
         let issues: Vec<String> = failure.issues.iter().map(ToString::to_string).collect();
-        eprintln!(
+        err(format_args!(
             "recurring: template {} \"{}\" failed ({}){}{}",
             failure.template_id,
             failure.template_name,
             failure.code,
             if issues.is_empty() { "" } else { ": " },
             issues.join(", ")
-        );
+        ));
     }
     if report.created.is_empty() && report.failed.is_empty() {
         out(format_args!("recurring: nothing due"));
@@ -511,9 +583,12 @@ fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
             let imported = designs::import_design(db, ACTOR, &bytes)
                 .with_context(|| format!("{} is not a valid design", file.display()))?;
             if imported.created {
-                eprintln!("imported design {}", imported.id);
+                err(format_args!("imported design {}", imported.id));
             } else {
-                eprintln!("design {} is identical; nothing imported", imported.id);
+                err(format_args!(
+                    "design {} is identical; nothing imported",
+                    imported.id
+                ));
             }
             out(format_args!("{}", imported.id));
         }
@@ -527,11 +602,14 @@ fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
                 ),
             };
             designs::set_contact_design(db, ACTOR, contact, design)?;
-            eprintln!("contact {contact} now uses design {design:?}");
+            match design {
+                Some(id) => err(format_args!("contact {contact} now uses design {id}")),
+                None => err(format_args!("contact {contact} now uses the built-in look")),
+            }
         }
         DesignCommand::Delete { id } => {
             designs::delete_design(db, ACTOR, id)?;
-            eprintln!("deleted design {id}");
+            err(format_args!("deleted design {id}"));
         }
     }
     Ok(())
@@ -564,9 +642,15 @@ fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate)
             print_template(&template);
         }
         RecurringCommand::Create { file } => {
-            let text = std::fs::read_to_string(&file)
-                .with_context(|| format!("cannot read {}", file.display()))?;
-            let data: TemplateData = serde_json::from_str(&text)
+            let bytes =
+                std::fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
+            let Ok(text) = splatno_core::domain::text::from_file(&bytes) else {
+                bail!(
+                    "{} is not UTF-8 text (it may be UTF-16); save it as UTF-8",
+                    file.display()
+                );
+            };
+            let data: TemplateData = serde_json::from_str(text)
                 .with_context(|| format!("{} is not a valid template", file.display()))?;
             print_template(&recurring::create_template(db, ACTOR, data, today)?);
         }
@@ -604,14 +688,6 @@ fn print_template(template: &RecurringTemplate) {
 
 fn print_email(email: &EmailText) {
     out(format_args!("Subject: {}\n\n{}", email.subject, email.body));
-}
-
-/// The only place this tool writes to stdout. Keeping it in one function
-/// leaves clippy's `print_stdout` guard on everywhere else, which the `mcp`
-/// subcommand relies on (stdout carries only the protocol there).
-#[allow(clippy::print_stdout)]
-fn out(line: std::fmt::Arguments<'_>) {
-    println!("{line}");
 }
 
 #[cfg(test)]

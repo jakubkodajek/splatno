@@ -47,9 +47,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::{MCP_ARG, SERVER_NAME};
+use crate::{MCP_ARG, SERVER_NAME, json_edit};
+
+/// The argument before the database path in a server command.
+const DB_ARG: &str = "--db";
 
 /// Claude Desktop's configuration file.
 const CLAUDE_CONFIG: &str = "claude_desktop_config.json";
@@ -93,8 +96,8 @@ pub enum ConnectionState {
     NotConnected,
     Connected,
     /// The entry starts another program (Splatno moved, or an entry pasted
-    /// by hand points at an older copy), or one of the app's files has no
-    /// entry: connecting again fixes it.
+    /// by hand points at an older copy) or is switched off, or one of the
+    /// app's files has no entry: connecting again fixes it.
     Outdated,
 }
 
@@ -146,10 +149,28 @@ impl ServerCommand {
         }
     }
 
+    /// The same command with the database path made absolute. The AI app
+    /// starts the server in a folder of its own, where a relative path
+    /// (`SPLATNO_DB=my.db`) would name another file, which would be created
+    /// empty. Everything that writes or shows the command to be copied goes
+    /// through this.
+    fn with_absolute_database(&self) -> ServerCommand {
+        let mut command = self.clone();
+        let mut args = command.args.iter_mut();
+        if args.any(|arg| arg == DB_ARG)
+            && let Some(path) = args.next()
+            && let Ok(absolute) = std::path::absolute(&*path)
+        {
+            *path = absolute.display().to_string();
+        }
+        command
+    }
+
     /// The configuration most AI apps take, with the server under
     /// `mcpServers`, for apps Splatno cannot add itself to.
     pub fn json_config(&self) -> String {
-        let config = json!({ "mcpServers": { SERVER_NAME: { "command": self.command, "args": self.args } } });
+        let server = self.with_absolute_database();
+        let config = json!({ "mcpServers": { SERVER_NAME: { "command": server.command, "args": server.args } } });
         serde_json::to_string_pretty(&config).expect("JSON values serialize")
     }
 
@@ -167,14 +188,15 @@ impl ServerCommand {
     }
 
     fn claude_code_command_for(&self, shell: Shell) -> String {
+        let server = self.with_absolute_database();
         let quote = |text: &str| shell.quote(text);
         let mut parts = vec![
             "claude mcp add --scope user".to_owned(),
             SERVER_NAME.to_owned(),
             "--".to_owned(),
-            quote(&self.command),
+            quote(&server.command),
         ];
-        parts.extend(self.args.iter().map(|arg| quote(arg)));
+        parts.extend(server.args.iter().map(|arg| quote(arg)));
         parts.join(" ")
     }
 }
@@ -294,7 +316,7 @@ impl Assistant {
         if configs.is_empty() {
             return ConnectionState::NotInstalled;
         }
-        state_in(self.format(), &configs, command)
+        state_in(self.format(), &configs, &command.with_absolute_database())
     }
 
     /// Adds `command` as the server to each of the app's configuration files.
@@ -303,7 +325,7 @@ impl Assistant {
         if configs.is_empty() {
             return Err(ConnectError::NotInstalled(self.name()));
         }
-        connect_in(self.format(), &configs, command)
+        connect_in(self.format(), &configs, &command.with_absolute_database())
     }
 
     pub fn info(self, command: &ServerCommand) -> AssistantInfo {
@@ -582,29 +604,41 @@ fn server_entry(
 }
 
 fn json_entry(text: &str, command: &ServerCommand) -> Result<(Option<bool>, String), NotAConfig> {
-    let mut settings = match serde_json::from_str(text) {
-        Ok(Value::Object(settings)) => settings,
-        _ if text.trim().is_empty() => Map::new(),
-        _ => return Err(NotAConfig),
+    let text = if text.trim().is_empty() { "{}\n" } else { text };
+    let settings: Value = serde_json::from_str(text).map_err(|_| NotAConfig)?;
+    let settings = settings.as_object().ok_or(NotAConfig)?;
+    let args = json!(command.args);
+    let wanted = json!({ "command": command.command, "args": args });
+
+    // Written into the text itself, so the user's key order, numbers and
+    // layout stay as they are.
+    let Some(servers) = settings.get("mcpServers") else {
+        let servers = json!({ SERVER_NAME: wanted });
+        let new = json_edit::set(text, &[], "mcpServers", &servers).ok_or(NotAConfig)?;
+        return Ok((None, new));
     };
-    let servers = settings
-        .entry("mcpServers")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or(NotAConfig)?;
-    let found = servers.get(SERVER_NAME).map(|entry| {
-        entry["command"] == command.command.as_str() && entry["args"] == json!(command.args)
-    });
-    let entry = servers.entry(SERVER_NAME).or_insert_with(|| json!({}));
-    if !entry.is_object() {
-        *entry = json!({});
+    let entry = servers.as_object().ok_or(NotAConfig)?.get(SERVER_NAME);
+    let Some(settings) = entry.and_then(Value::as_object) else {
+        let new = json_edit::set(text, &["mcpServers"], SERVER_NAME, &wanted).ok_or(NotAConfig)?;
+        return Ok((entry.map(|_| false), new));
+    };
+    // Several AI apps switch a server off with this flag; the user who
+    // presses Connect wants it on.
+    let disabled = settings.get("disabled") == Some(&json!(true));
+    let found = settings.get("command") == wanted.get("command")
+        && settings.get("args") == Some(&args)
+        && !disabled;
+    let mut new = text.to_owned();
+    let mut set = |key: &str, value: &Value| -> Result<(), NotAConfig> {
+        new = json_edit::set(&new, &["mcpServers", SERVER_NAME], key, value).ok_or(NotAConfig)?;
+        Ok(())
+    };
+    set("command", &wanted["command"])?;
+    set("args", &args)?;
+    if disabled {
+        set("disabled", &json!(false))?;
     }
-    let entry = entry.as_object_mut().expect("made an object");
-    entry.insert("command".into(), json!(command.command));
-    entry.insert("args".into(), json!(command.args));
-    let mut out = serde_json::to_string_pretty(&settings).expect("JSON values serialize");
-    out.push('\n');
-    Ok((found, out))
+    Ok((Some(found), new))
 }
 
 fn toml_entry(text: &str, command: &ServerCommand) -> Result<(Option<bool>, String), NotAConfig> {
@@ -622,7 +656,8 @@ fn toml_entry(text: &str, command: &ServerCommand) -> Result<(Option<bool>, Stri
         .ok_or(NotAConfig)?;
     let found = servers.get(SERVER_NAME).map(|entry| {
         let args = entry.get("args").and_then(Item::as_array);
-        entry.get("command").and_then(Item::as_str) == Some(command.command.as_str())
+        entry.get("enabled").and_then(Item::as_bool) != Some(false)
+            && entry.get("command").and_then(Item::as_str) == Some(command.command.as_str())
             && args.is_some_and(|args| {
                 args.iter()
                     .map(toml_edit::Value::as_str)
@@ -639,6 +674,10 @@ fn toml_entry(text: &str, command: &ServerCommand) -> Result<(Option<bool>, Stri
         "args",
         toml_edit::value(command.args.iter().map(String::as_str).collect::<Array>()),
     );
+    // Codex switches a server off with `enabled = false`.
+    if entry.get("enabled").and_then(Item::as_bool) == Some(false) {
+        entry.insert("enabled", toml_edit::value(true));
+    }
     Ok((found, config.to_string()))
 }
 
@@ -767,6 +806,90 @@ mod tests {
             command("C:\\Program Files\\J&K\\Splatno.exe").claude_code_command_for(Shell::Windows),
             "claude mcp add --scope user splatno -- \"C:\\Program Files\\J&K\\Splatno.exe\" mcp"
         );
+    }
+
+    #[test]
+    fn a_relative_database_path_is_written_as_an_absolute_one() {
+        let mut server = command("/app/splatno");
+        server.args.extend(["--db".into(), "my.db".into()]);
+        let absolute = std::path::absolute("my.db").expect("absolute");
+        let absolute = absolute.to_str().expect("utf-8");
+        let config: Value = serde_json::from_str(&server.json_config()).expect("json");
+        assert_eq!(
+            config["mcpServers"]["splatno"]["args"],
+            json!(["mcp", "--db", absolute])
+        );
+        assert!(server.claude_code_command().contains(absolute));
+        assert_eq!(server.with_absolute_database().args[2], absolute);
+        // The plain command stays as it is.
+        assert_eq!(command("/s").with_absolute_database(), command("/s"));
+    }
+
+    #[test]
+    fn connecting_leaves_the_rest_of_a_json_file_byte_for_byte() {
+        let dir = scratch("order");
+        let config = [dir.join(CLAUDE_CONFIG)];
+        let text = r#"{
+    "zeta": 12345678901234567890123,
+    "mcpServers": {
+        "files": { "command": "npx", "args": ["fs"] }
+    },
+    "alpha": 1.50
+}
+"#;
+        fs::write(&config[0], text).expect("test step");
+        let server = command("/s");
+        connect_in(Format::Json, &config, &server).expect("connect");
+        let written = fs::read_to_string(&config[0]).expect("read");
+        let (before, after) = text.split_once("] }\n").expect("split");
+        assert!(written.starts_with(before), "{written}");
+        assert!(written.ends_with(after), "{written}");
+        assert_eq!(
+            state_in(Format::Json, &config, &server),
+            ConnectionState::Connected
+        );
+        connect_in(Format::Json, &config, &command("/moved")).expect("connect");
+        assert_eq!(
+            fs::read_to_string(&config[0]).expect("read"),
+            written.replace("/s\"", "/moved\"")
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_switched_off_entry_is_not_connected_and_connecting_switches_it_on() {
+        let dir = scratch("disabled");
+        for (format, name, text, on) in [
+            (
+                Format::Json,
+                "a.json",
+                r#"{"mcpServers": {"splatno": {"command": "/s", "args": ["mcp"], "disabled": true}}}"#,
+                r#"{"mcpServers": {"splatno": {"command": "/s", "args": ["mcp"], "disabled": false}}}"#,
+            ),
+            (
+                Format::Toml,
+                "a.toml",
+                "[mcp_servers.splatno]\ncommand = \"/s\"\nargs = [\"mcp\"]\nenabled = false\n",
+                "[mcp_servers.splatno]\ncommand = \"/s\"\nargs = [\"mcp\"]\nenabled = true\n",
+            ),
+        ] {
+            let config = [dir.join(name)];
+            fs::write(&config[0], text).expect("test step");
+            assert_eq!(
+                state_in(format, &config, &command("/s")),
+                ConnectionState::Outdated
+            );
+            assert_eq!(
+                connect_in(format, &config, &command("/s")).expect("connect"),
+                ConnectChange::Updated
+            );
+            assert_eq!(fs::read_to_string(&config[0]).expect("read"), on);
+            assert_eq!(
+                state_in(format, &config, &command("/s")),
+                ConnectionState::Connected
+            );
+        }
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

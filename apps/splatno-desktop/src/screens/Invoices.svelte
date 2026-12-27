@@ -31,6 +31,8 @@
   let searchInput: HTMLInputElement | undefined = $state();
 
   $effect(() => {
+    // The route too: pressing Ctrl+F again opens the same route anew.
+    void router.route;
     if (focusSearch) searchInput?.focus();
   });
 
@@ -59,7 +61,10 @@
         tag_id: tagId,
         offset,
       });
-      rows = offset === 0 ? page : [...rows, ...page];
+      // An invoice added meanwhile (by the CLI or an AI) shifts the pages, so
+      // the next one can repeat a row; the list needs each id once.
+      const shown = new Set(offset === 0 ? [] : rows.map((r) => r.id));
+      rows = [...(offset === 0 ? [] : rows), ...page.filter((r) => !shown.has(r.id))];
       hasMore = page.length === PAGE_SIZE;
       error = null;
     } catch (e) {

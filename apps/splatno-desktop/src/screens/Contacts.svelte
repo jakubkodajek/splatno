@@ -6,6 +6,7 @@
   import { api } from "../lib/api";
   import { minorToInput, timestamp } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
+  import { router } from "../lib/router.svelte";
   import type { CommandError, Contact, ContactData, ContactForm } from "../lib/types";
 
   let { initialId, createNew = false }: { initialId?: number; createNew?: boolean } = $props();
@@ -51,6 +52,8 @@
   });
 
   $effect(() => {
+    // The route too: the same command again opens the same route anew.
+    void router.route;
     if (createNew) startNew();
     else if (initialId !== undefined) select(initialId);
   });
@@ -118,6 +121,7 @@
       form = {
         ...toForm(found),
         email: form.email,
+        language: form.language,
         default_due_days: form.default_due_days,
         due_from_delivery: form.due_from_delivery,
         send_by_day: form.send_by_day,

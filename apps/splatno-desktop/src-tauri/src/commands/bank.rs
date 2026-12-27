@@ -14,7 +14,8 @@ use splatno_core::domain::actor::Actor;
 use splatno_core::domain::bank_movement::BankProvider;
 use splatno_core::domain::payment_match::{CheckReason, MatchKind};
 use splatno_core::service::bank::{
-    self, BankOverview, ConnectionView, DateGap, InvoiceCandidate, InvoicePayments, SyncReport,
+    self, BankOverview, ConnectionView, DateGap, Disconnected, InvoiceCandidate, InvoicePayments,
+    SyncReport,
 };
 use splatno_keychain::OsKeychain;
 use tauri::{AppHandle, Manager, State};
@@ -38,13 +39,14 @@ pub fn bank_connections(state: State<'_, AppState>) -> CommandResult<Vec<Connect
     state.with_db(|db| Ok(bank::connections(db, Actor::Gui)?))
 }
 
-/// Leaving Fio also deletes the token from the keychain.
+/// Leaving Fio also deletes the token from the keychain; the result says
+/// whether it may have stayed there.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_bank_provider(
     app: AppHandle,
     account_id: i64,
     provider: BankProvider,
-) -> CommandResult<()> {
+) -> CommandResult<Disconnected> {
     on_own_db(app, move |db| {
         let secrets = OsKeychain::new();
         Ok(bank::set_provider(
@@ -74,7 +76,7 @@ pub async fn save_bank_token(app: AppHandle, account_id: i64, token: String) -> 
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn remove_bank_token(app: AppHandle, account_id: i64) -> CommandResult<()> {
+pub async fn remove_bank_token(app: AppHandle, account_id: i64) -> CommandResult<Disconnected> {
     on_own_db(app, move |db| {
         let secrets = OsKeychain::new();
         Ok(bank::remove_token(db, Actor::Gui, account_id, &secrets)?)

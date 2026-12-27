@@ -46,7 +46,11 @@ impl From<Error> for CommandError {
     fn from(error: Error) -> Self {
         if matches!(
             error,
-            Error::Database(_) | Error::Json(_) | Error::Io(_) | Error::SchemaTooNew { .. }
+            Error::Database(_)
+                | Error::Json(_)
+                | Error::Io(_)
+                | Error::Render(_)
+                | Error::SchemaTooNew { .. }
         ) {
             eprintln!("splatno: {error}");
         }

@@ -81,31 +81,61 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<Contact>> {
         .optional()?)
 }
 
-/// Contacts whose name contains `query` (case-insensitive for ASCII) or whose
-/// IČO starts with it. An empty query lists everyone. Sorted by name.
+/// Contacts whose name contains `query` in any letter case or whose IČO starts
+/// with it. An empty query lists everyone. Sorted by name.
+///
+/// Compared here and not in SQL: SQLite's LIKE and NOCASE fold ASCII only, so
+/// "škoda" would not find "Škoda" and "Č" would sort after "Z". One trader has
+/// few enough contacts to read them all.
 pub fn search(conn: &Connection, query: &str, limit: u32) -> Result<Vec<Contact>> {
-    let pattern = format!("%{}%", escape_like(query.trim()));
-    let ico_prefix = format!("{}%", escape_like(query.trim()));
-    let mut stmt = conn.prepare(
-        "SELECT * FROM contacts
-         WHERE name LIKE ?1 ESCAPE '\\' OR ico LIKE ?2 ESCAPE '\\'
-         ORDER BY name COLLATE NOCASE, id
-         LIMIT ?3",
-    )?;
-    let rows = stmt.query_map(params![pattern, ico_prefix, limit], from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let query = query.trim().to_lowercase();
+    let mut found = all(conn)?;
+    found.retain(|contact| {
+        let data = &contact.data;
+        data.name.to_lowercase().contains(&query)
+            || data
+                .ico
+                .as_deref()
+                .is_some_and(|ico| ico.starts_with(&query))
+    });
+    // `all` is sorted by id and the sort is stable, so equal names keep it.
+    found.sort_by_cached_key(|contact| czech_sort_key(&contact.data.name));
+    found.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    Ok(found)
 }
 
-/// Escapes `%`, `_` and `\` so user input is matched literally in LIKE.
-fn escape_like(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for c in value.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
+/// Orders names as a Czech index does: č, ř, š and ž follow their plain
+/// letter, "ch" follows h, and other accents do not matter (ČSN 97 6030,
+/// simplified: names differing only in such an accent keep their order).
+fn czech_sort_key(name: &str) -> Vec<(char, u8)> {
+    let mut key: Vec<(char, u8)> = Vec::with_capacity(name.len());
+    for c in name.to_lowercase().chars() {
+        let letter = match c {
+            'č' => ('c', 1),
+            'ř' => ('r', 1),
+            'š' => ('s', 1),
+            'ž' => ('z', 1),
+            'á' | 'ä' => ('a', 0),
+            'ď' => ('d', 0),
+            'é' | 'ě' | 'ë' => ('e', 0),
+            'í' => ('i', 0),
+            'ĺ' | 'ľ' | 'ł' => ('l', 0),
+            'ň' => ('n', 0),
+            'ó' | 'ö' | 'ô' => ('o', 0),
+            'ŕ' => ('r', 0),
+            'ť' => ('t', 0),
+            'ú' | 'ů' | 'ü' => ('u', 0),
+            'ý' => ('y', 0),
+            other => (other, 0),
+        };
+        if letter == ('h', 0) && key.last() == Some(&('c', 0)) {
+            key.pop();
+            key.push(('h', 1));
+        } else {
+            key.push(letter);
         }
-        out.push(c);
     }
-    out
+    key
 }
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Contact> {

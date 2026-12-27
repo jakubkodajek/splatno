@@ -9,6 +9,7 @@ pub mod bank_movement;
 pub mod contact;
 pub mod design;
 pub mod expenses;
+pub mod glyphs;
 pub mod holidays;
 pub mod invoice;
 pub mod language;

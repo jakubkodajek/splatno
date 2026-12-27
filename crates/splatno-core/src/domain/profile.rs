@@ -266,10 +266,10 @@ pub(crate) fn normalize_id(value: Option<String>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// Runs [`text::check`] on single-line fields: `(value, field, max_chars)`.
+/// Runs [`text::check_printed`] on single-line fields: `(value, field, max_chars)`.
 pub(crate) fn check_texts(issues: &mut Vec<Issue>, fields: &[(&str, &'static str, usize)]) {
     for (value, field, max_chars) in fields {
-        if let Some(code) = text::check(value, *max_chars, false) {
+        if let Some(code) = text::check_printed(value, *max_chars, false) {
             issues.push(Issue::new(code, field));
         }
     }

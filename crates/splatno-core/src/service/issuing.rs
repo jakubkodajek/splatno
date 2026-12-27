@@ -27,7 +27,7 @@ use crate::error::{Error, Issue, IssueCode, Result, check};
 use crate::money::Currency;
 use crate::output::pdf::{self, RenderKind};
 use crate::service::invoices::{compute_totals, load_draft};
-use crate::service::require_gui;
+use crate::service::{approvals, require_gui};
 
 /// Number series used for regular invoices.
 const INVOICE_SERIES: &str = "invoice";
@@ -40,7 +40,13 @@ pub fn issue_invoice(
     today: NaiveDate,
 ) -> Result<Invoice> {
     require_gui(actor, "issue_invoice")?;
-    db.write(|tx| issue_in_transaction(tx, actor, id, today))
+    db.write(|tx| {
+        let invoice = issue_in_transaction(tx, actor, id, today)?;
+        // The user decided without the approval screen, so an open request
+        // has nothing left to ask for.
+        approvals::supersede_open(tx, actor, id, approvals::ISSUED_DIRECTLY_REASON)?;
+        Ok(invoice)
+    })
 }
 
 /// The issue steps, for callers that already hold a write transaction (such
@@ -57,6 +63,10 @@ pub(crate) fn issue_in_transaction(
 
     // Gather everything the legal check looks at.
     let mode = db::profile::vat_mode_on(tx, dates.issue)?;
+    let vat_rates_dropped = drop_stale_vat(&mut invoice, mode)?;
+    if vat_rates_dropped {
+        db::invoices::replace_lines(tx, id, &invoice.lines)?;
+    }
     let profile = db::profile::get(tx)?;
     let bank_account = db::profile::default_bank_account(tx, invoice.currency)?;
     let contact = match invoice.contact_id {
@@ -71,7 +81,17 @@ pub(crate) fn issue_in_transaction(
         invoice: &invoice,
         dates,
     };
-    check(validation::check_issue(&ctx))?;
+    let mut issues = validation::check_issue(&ctx);
+    issues.extend(validation::check_plausible_dates(
+        Some(dates.issue),
+        Some(dates.taxable_supply),
+    ));
+    issues.extend(validation::check_printed_text(
+        ctx.profile,
+        ctx.customer,
+        ctx.invoice,
+    ));
+    check(issues)?;
     let prints_dic = mode.prints_supplier_dic(validation::customer_is_domestic(&ctx));
     // check_issue reports a missing profile, contact or account as issues, so
     // these are present here; the `else` branch only satisfies the compiler.
@@ -134,14 +154,35 @@ pub(crate) fn issue_in_transaction(
             "pdf_sha256": pdf_sha256,
             "design_id": design_id,
             "design_sha256": design_id.map(|_| design.sha256()),
+            "vat_rates_dropped": vat_rates_dropped,
         }),
     )?;
     Ok(invoice)
 }
 
+/// Removes the VAT rates from a draft written while the supplier was a VAT
+/// payer, once the mode for its issue date charges no VAT: a non-payer must
+/// not hold VAT, and the editor hides the rate column then. Prices excluding
+/// VAT stay. Every place that shows, saves or issues a draft calls this, so
+/// the user always sees the total that will be issued. Returns whether
+/// anything changed; an issued invoice never does.
+pub(crate) fn drop_stale_vat(invoice: &mut Invoice, mode: VatMode) -> Result<bool> {
+    let stale = invoice.is_draft()
+        && !mode.charges_vat()
+        && invoice.lines.iter().any(|line| line.vat_rate.is_some());
+    if stale {
+        for line in &mut invoice.lines {
+            line.vat_rate = None;
+        }
+        invoice.totals = compute_totals(&invoice.lines)?;
+    }
+    Ok(stale)
+}
+
 /// A draft with its printed fields filled from the current profile, contact
 /// and bank account, as it would look if issued `today`, but without a
-/// number. Nothing is validated or stored; missing data prints as blanks.
+/// number. Nothing is stored and missing data prints as blanks, but text the
+/// fonts cannot print is refused here as it is when issuing.
 /// Used for the editor's live preview, with the design the customer uses now.
 pub(crate) fn preview_in(
     conn: &Connection,
@@ -152,6 +193,7 @@ pub(crate) fn preview_in(
     let dates = IssueDates::resolve(&invoice, today)
         .ok_or_else(|| Error::Validation(vec![Issue::new(IssueCode::OutOfRange, "due_days")]))?;
     let mode = db::profile::vat_mode_on(conn, dates.issue)?;
+    drop_stale_vat(&mut invoice, mode)?;
     let profile = db::profile::get(conn)?.unwrap_or_default();
     let bank_account = db::profile::default_bank_account(conn, invoice.currency)?;
     let customer = match invoice.contact_id {
@@ -159,6 +201,11 @@ pub(crate) fn preview_in(
         None => None,
     };
     let prints_dic = mode.prints_supplier_dic(validation::is_domestic(customer.as_ref()));
+    check(validation::check_printed_text(
+        Some(&profile),
+        customer.as_ref(),
+        &invoice,
+    ))?;
     let customer = customer.unwrap_or_default();
     fill_printed_fields(
         &mut invoice,

@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::bank::{BankToken, SecretStore};
+use crate::bank::{BankToken, SecretError, SecretStore};
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
 use crate::domain::bank::czech_iban;
@@ -203,15 +203,24 @@ pub struct InvoicePayments {
     pub suggestions: Vec<PaymentSuggestion>,
 }
 
+/// What disconnecting an account, or removing its token, could not do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Disconnected {
+    /// This computer has no working keychain, so the token was forgotten here
+    /// but not deleted. The front end must say so.
+    pub token_may_remain: bool,
+}
+
 /// Chooses where an account's movements come from. Leaving `fio` deletes the
-/// token first; if that fails, nothing changes.
+/// token first. If the keychain is locked or refuses, nothing changes; if there
+/// is none ([`delete_saved_token`]), the account is disconnected all the same.
 pub fn set_provider(
     db: &mut Database,
     actor: Actor,
     account_id: i64,
     provider: BankProvider,
     secrets: &dyn SecretStore,
-) -> Result<()> {
+) -> Result<Disconnected> {
     require_not_mcp(actor, "set_bank_provider")?;
     let (account, old) = db.read(|tx| {
         let account = load_account(tx, account_id)?;
@@ -219,14 +228,16 @@ pub fn set_provider(
         Ok((account, db::bank::connection(tx, account_id)?))
     })?;
     if old.as_ref().map_or(BankProvider::None, |c| c.provider) == provider {
-        return Ok(());
+        return Ok(Disconnected::default());
     }
+    let mut done = Disconnected::default();
     if let Some(old) = old.filter(|c| c.provider == BankProvider::Fio) {
-        // Without a saved token there is most likely no entry. Try anyway,
-        // but a computer without a keychain must not get stuck on Fio.
-        match secrets.delete(&token_key(&account)?) {
-            Err(error) if old.token_saved_at.is_some() => return Err(bank_error(error)),
-            _ => {}
+        if old.token_saved_at.is_some() {
+            done = delete_saved_token(&account, secrets)?;
+        } else {
+            // Most likely there is no entry. Try anyway; a failure changes
+            // nothing the user was told.
+            let _ = secrets.delete(&token_key(&account)?);
         }
     }
     db.write(|tx| {
@@ -238,9 +249,32 @@ pub fn set_provider(
             actor,
             account_id,
             "set_provider",
-            &json!({ "provider": provider }),
+            &disconnect_diff(json!({ "provider": provider }), done),
         )
-    })
+    })?;
+    Ok(done)
+}
+
+/// Deletes a token the database records as saved. A backup restored on a
+/// computer without a keychain records one too, and such a computer must not
+/// get stuck on Fio, so `keychain_unavailable` is reported in the result. A
+/// locked keychain is an error: the user can unlock it and try again.
+fn delete_saved_token(account: &BankAccount, secrets: &dyn SecretStore) -> Result<Disconnected> {
+    match secrets.delete(&token_key(account)?) {
+        Ok(()) => Ok(Disconnected::default()),
+        Err(SecretError::Unavailable) => Ok(Disconnected {
+            token_may_remain: true,
+        }),
+        Err(error @ SecretError::Locked) => Err(bank_error(error)),
+    }
+}
+
+/// Notes a token left behind in the audit entry.
+fn disconnect_diff(mut diff: serde_json::Value, done: Disconnected) -> serde_json::Value {
+    if done.token_may_remain {
+        diff["token_may_remain"] = json!(true);
+    }
+    diff
 }
 
 /// Stores the token in the keychain. The account must use provider `fio`. If
@@ -289,20 +323,28 @@ pub fn save_token(
     saved
 }
 
-/// Deletes the token from the keychain.
+/// Deletes the token from the keychain and forgets it. Without a keychain it
+/// is only forgotten, and the result says so.
 pub fn remove_token(
     db: &mut Database,
     actor: Actor,
     account_id: i64,
     secrets: &dyn SecretStore,
-) -> Result<()> {
+) -> Result<Disconnected> {
     require_not_mcp(actor, "remove_bank_token")?;
     let account = db.read(|tx| Ok(load_connected(tx, account_id)?.0))?;
-    secrets.delete(&token_key(&account)?).map_err(bank_error)?;
+    let done = delete_saved_token(&account, secrets)?;
     db.write(|tx| {
         db::bank::set_token_saved(tx, account_id, None)?;
-        audit(tx, actor, account_id, "remove_token", &json!({}))
-    })
+        audit(
+            tx,
+            actor,
+            account_id,
+            "remove_token",
+            &disconnect_diff(json!({}), done),
+        )
+    })?;
+    Ok(done)
 }
 
 /// Forgets the days that were not downloaded, after the user has checked them
@@ -470,11 +512,11 @@ fn token_key(account: &BankAccount) -> Result<String> {
 }
 
 /// A keychain failure as a core error.
-fn bank_error(error: crate::bank::SecretError) -> Error {
+fn bank_error(error: SecretError) -> Error {
     Error::Bank(error.into())
 }
 
-/// Audit entry of a connection. `diff` holds counts, days and codes only:
+/// Audit entry of a connection. `diff` holds counts, days, flags and codes only:
 /// never a name, amount, symbol or token.
 fn audit(
     conn: &Connection,

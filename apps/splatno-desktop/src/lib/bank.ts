@@ -22,15 +22,17 @@ export function isKeychainError(code: string | null | undefined): boolean {
 /** Failures that pass by themselves; the next download may well work. */
 const PASSING = ["bank_unavailable", "bank_busy", "keychain_locked"];
 
-/** The stored failures that are not over, newest first. `shown` is the code
+/** The stored failures that are not over, newest first. A download and a check
+ *  can fail with the same code; the newer one says it all. `shown` is the code
  *  of an error the screen shows already. */
 export function openErrors(
   connection: ConnectionView,
   shown?: string,
 ): { code: string; at: string | null }[] {
+  const { last_error, last_error_at, earlier_error, earlier_error_at } = connection;
   return [
-    { code: connection.last_error, at: connection.last_error_at },
-    { code: connection.earlier_error, at: connection.earlier_error_at },
+    { code: last_error, at: last_error_at },
+    { code: earlier_error === last_error ? null : earlier_error, at: earlier_error_at },
   ].flatMap(({ code, at }) => (code !== null && code !== shown ? [{ code, at }] : []));
 }
 
