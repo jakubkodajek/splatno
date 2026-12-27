@@ -171,7 +171,8 @@ clock was months behind: Splatno rather asks you to check too much.
 What Splatno **cannot** notice:
 
 - A download succeeded while the clock was ahead, and nothing asked the bank
-  again until that false day had passed. By then it looks like any last
+  again until 2 days before that false day (a failed request in those last
+  2 days does not notice the wrong clock either). By then it looks like any last
   downloaded day. The days between the real day of that download and 10 days
   before the false one are missing without a gap (if the next download comes
   more than 78 days after the false day, up to the false day itself). With a
@@ -280,7 +281,8 @@ The app and `bank status` show an error until it is over. There are two kinds:
   `bank_too_many_movements`, `bank_history_locked`, `bank_request_refused`,
   `bank_movement_changed` from a download): only a successful download clears
   it. Checking the connection or saving a token does not, because neither brings
-  the movements.
+  the movements. Switching the account away from Fio and back also clears
+  it, because that starts the connection afresh.
 - **Any other error, and every error of Ověřit připojení:** a successful check
   or download, or a new token, clears it.
 

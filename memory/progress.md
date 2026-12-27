@@ -209,9 +209,12 @@ Template:
   the old token back, reversals keep their pair, no `splatno bank` command
   repeats a pasted token, one due date per invoice on the dashboard, clearer
   Czech texts ("stáhnout" everywhere).
-- State: branch claude/project-thread-5gtb3e, uncommitted on 19bf2e8; check
-  output in `.work/fio-bank-sync/fix2.md`.
-- Next: a fresh reviewer checks this diff, then commit and PR.
+- State: branch claude/project-thread-5gtb3e, committed; a fresh verifier
+  checked the round-2 fixes (ship, minor items only). fmt, clippy, 582
+  workspace tests, frontend, cargo-deny and MSRV pass locally on Linux.
+  Nothing has contacted the real Fio API or a real OS keychain yet.
+- Next: Jakub tests with a real read-only token (start with assumption A-8
+  in `docs/bank-sync.md`), then PR against main of the new public repository.
 - Blockers / open questions: unchanged: no real bank request and no real
   keychain yet; what a wrong clock can still hide is listed in
   `docs/bank-sync.md`.

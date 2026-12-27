@@ -496,8 +496,8 @@ export const cs = {
     /** An outage or a locked keychain, not a lasting problem. */
     lastDownloadFailed: (label: string | null) =>
       label
-        ? `Poslední stažení plateb z Fio (${label}) se nepovedlo.`
-        : "Poslední stažení plateb z Fio se nepovedlo.",
+        ? `Poslední spojení s Fio (${label}) se nepovedlo.`
+        : "Poslední spojení s Fio se nepovedlo.",
     noticesTitle: "Upozornění z banky",
     lastDay: (to: string) => `Poslední stažený den: ${to}.`,
     findOutWhy: "Zjistit proč",
