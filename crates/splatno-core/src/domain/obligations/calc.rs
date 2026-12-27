@@ -18,6 +18,9 @@
 //! - Health insurance: 13.5 % of 50 % of the tax base, at least the minimum
 //!   base of each active month unless the person is exempt from the minimum
 //!   (§ 3a and § 3c of act 592/1992 Sb.; VZP-V, VZP-N). No maximum.
+//! - The social bases (yearly, and monthly for the next advance) are rounded
+//!   up to whole crowns before the rate (§ 5d and § 14 odst. 13 of act
+//!   589/1992 Sb.).
 //! - Rounding: see [`crate::money::round_up_to_whole`] and
 //!   [`crate::money::round_down_to_hundreds`].
 
@@ -347,7 +350,9 @@ fn social(
     params: &YearParams,
 ) -> Result<SocialEstimate> {
     let next = params_for(year + 1).params;
-    let share_base = money(percent_of(tax_base, params.social_base_share))?;
+    // § 5d of act 589/1992 Sb.: the yearly base is rounded up to whole crowns
+    // before the rate.
+    let share_base = whole_up(percent_of(tax_base, params.social_base_share))?;
     let (minimum_base, decisive, below) = match settings.activity {
         Activity::Main => {
             let monthly = if reduced_start_applies(settings, year) {
@@ -384,7 +389,10 @@ fn social(
         Activity::Main => next.social_min_main_in(1).advance,
         Activity::Secondary => next.social_min_secondary_advance,
     };
-    let next_advance = monthly_advance(base, params.social_rate, months)?.max(minimum_advance);
+    // § 14 odst. 13 of act 589/1992 Sb.: the monthly base is rounded up to
+    // whole crowns too, then the advance.
+    let monthly_base = whole_up(base.to_decimal().checked_div(Decimal::from(months)))?;
+    let next_advance = whole_up(percent_of(monthly_base, params.social_rate))?.max(minimum_advance);
     Ok(SocialEstimate {
         base,
         minimum_base,
@@ -418,7 +426,7 @@ fn health(
     let insurance = whole_up(percent_of(base, params.health_rate))?;
     let (advances_paid, advances_known) = advances(settings.health_advance, months);
     let next_advance = if settings.health_minimum {
-        monthly_advance(base, params.health_rate, months)?.max(next.health_min_advance)
+        health_monthly_advance(base, params.health_rate, months)?.max(next.health_min_advance)
     } else {
         Amount::ZERO
     };
@@ -434,10 +442,11 @@ fn health(
     })
 }
 
-/// `rate` of the average monthly base (`base / months`), rounded up to
-/// whole crowns: how the overview sets the next year's advance (CSSZ-Z,
-/// VZP-V). Multiplies before dividing so an exact result stays exact.
-fn monthly_advance(base: Amount, rate: Decimal, months: u32) -> Result<Amount> {
+/// The next health advance: `rate` of the average monthly base
+/// (`base / months`), rounded up to whole crowns (VZP-V). Only the result is
+/// rounded; the rounded monthly base is a rule of social insurance.
+/// Multiplies before dividing so an exact result stays exact.
+fn health_monthly_advance(base: Amount, rate: Decimal, months: u32) -> Result<Amount> {
     if months == 0 {
         return Ok(Amount::ZERO);
     }

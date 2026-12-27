@@ -686,3 +686,28 @@ fn decisive_amount_2027_is_123_991() {
     assert!(!with_base(123_991).social.below_decisive_amount);
     assert!(with_base(123_990).social.below_decisive_amount);
 }
+
+/// § 14 odst. 13 of act 589/1992 Sb.: 244 640 / 12 = 20 386.67 is rounded up
+/// to 20 387 before the rate (5 953.004 -> 5 954).
+#[test]
+fn next_social_advance_rounds_the_monthly_base_up_first() {
+    let e = run(&main_activity(), 1_112_000, 2027);
+    assert_eq!(e.social.base, czk(244_640));
+    assert_eq!(e.social.next_advance, czk(5_954));
+}
+
+/// § 5d of act 589/1992 Sb.: 55 % of 400 000.40 is 220 000.22.
+#[test]
+fn yearly_social_base_is_rounded_up_to_whole_crowns() {
+    let e = run(&main_activity(), 1_000_001, 2027);
+    assert_eq!(e.tax_base, Amount::from_minor(40_000_040));
+    assert_eq!(e.social.base, czk(220_001));
+}
+
+#[test]
+fn secondary_minimum_base_2026_is_whole_crowns() {
+    let e = run(&secondary(), 295_000, 2026);
+    // Tax base 118 000: above the decisive amount; 55 % is 64 900.
+    assert_eq!(e.social.base, czk(64_900));
+    assert_eq!(e.social.minimum_base, czk(12 * 5_387));
+}
