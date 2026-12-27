@@ -120,12 +120,13 @@ fn ac5_student_credit_only_from_2027() {
 }
 
 #[test]
-fn ac6_2026_main_minimum_changes_in_july() {
+fn ac6_2026_main_minimum_is_the_lowered_base_all_year() {
     let e = run(&main_activity(), 0, 2026);
-    assert_eq!(e.social.minimum_base, czk(6 * 19_587 + 6 * 17_139));
-    assert_eq!(e.social.base, czk(220_356));
-    // 29.2 % of 220 356 = 64 343.95, rounded up.
-    assert_eq!(e.social.insurance, czk(64_344));
+    // CSSZ-P26, row 27; only the advances changed in July.
+    assert_eq!(e.social.minimum_base, czk(12 * 17_139));
+    assert_eq!(e.social.base, czk(205_668));
+    // 29.2 % of 205 668 = 60 055.06, rounded up.
+    assert_eq!(e.social.insurance, czk(60_056));
 }
 
 #[test]
@@ -631,4 +632,37 @@ fn credits_are_reported_separately() {
     assert_eq!(in_2026.income_tax.basic_credit, czk(30_840));
     assert_eq!(in_2026.income_tax.student_credit, Amount::ZERO);
     assert!(!in_2026.income_tax.student_credit_available);
+}
+
+/// CSSZ-P26 (row 27) and act 90/2026 Sb., Čl. II bod 5: the yearly minimum
+/// of 2026 uses the lowered 17 139 for every month, also January to June.
+#[test]
+fn main_minimum_2026_uses_the_lowered_base_all_year() {
+    let e = run(&main_activity(), 600_000, 2026);
+    assert_eq!(e.social.base, czk(205_668));
+    assert_eq!(e.social.insurance, czk(60_056));
+    assert_eq!(e.social.next_advance, czk(5_281));
+}
+
+#[test]
+fn main_minimum_2026_drops_17_139_per_inactive_month() {
+    let settings = ObligationSettings {
+        started_on: Some(date(2026, 3, 1)),
+        ..main_activity()
+    };
+    let e = run(&settings, 600_000, 2026);
+    assert_eq!(e.social.base, czk(171_390));
+    assert_eq!(e.social.insurance, czk(50_046));
+    assert_eq!(e.social.next_advance, czk(5_281));
+}
+
+#[test]
+fn reduced_start_minimum_2026_is_146_904_a_year() {
+    let settings = ObligationSettings {
+        started_on: Some(date(2026, 1, 1)),
+        reduced_start: true,
+        ..main_activity()
+    };
+    let e = run(&settings, 0, 2026);
+    assert_eq!(e.social.minimum_base, czk(146_904));
 }

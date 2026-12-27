@@ -25,6 +25,14 @@
 //!   nezdanitelné položky uplatníte v roce 2027?",
 //!   <https://www.pruvodcepodnikanim.cz/clanek/slevy-na-dani-a-nezdanitelne-polozky-2027/>
 //!
+//! Verified 2026-12-27:
+//!
+//! - CSSZ-P26: ČSSZ, "Pokyny k vyplnění Přehledu OSVČ za rok 2026",
+//!   <https://www.cssz.gov.cz/documents/20143/3378110/OSVC_2026_Pokyny%2Bk%2Bvypln%C4%9Bn%C3%AD.pdf/1bfde017-7f6a-6555-5c71-5bdeb4cedb3a>
+//! - CSSZ-ZM: ČSSZ, "Informace pro OSVČ o změně pojistného na důchodové
+//!   pojištění od 1. 7. 2026",
+//!   <https://www.cssz.gov.cz/-/informace-pro-osvc-o-zmene-pojistneho-na-duchodove-pojisteni-od-1-7-2026>
+//!
 //! `[derived]` marks a value computed by arithmetic from a sourced one, the
 //! way the law defines it; `(secondary)` marks a value only a secondary
 //! source confirmed.
@@ -69,8 +77,16 @@ pub struct YearParams {
     pub social_rate: Decimal,
     /// Share of the tax base that is the social assessment base.
     pub social_base_share: Decimal,
-    /// Minimum monthly base and advance for a main activity, by month.
+    /// Minimum monthly base and advance for a main activity, by month: what
+    /// the monthly advances follow. Not the yearly minimum, see
+    /// `social_min_main_year_base`.
     pub social_min_main: &'static [MinimumStep],
+    /// Monthly base behind the yearly minimum for a main activity: the
+    /// year's minimum is this times the months of activity. Separate from
+    /// `social_min_main` because in 2026 the lowered base counts for the
+    /// whole year, while the advances paid until June did not change
+    /// (CSSZ-P26, row 27; act 90/2026 Sb., Čl. II bod 5).
+    pub social_min_main_year_base: Amount,
     pub social_min_secondary_base: Amount,
     pub social_min_secondary_advance: Amount,
     /// Reduced minimum for a person starting a main activity (25 %).
@@ -120,7 +136,8 @@ impl YearParams {
         }
     }
 
-    /// The minimum monthly base and advance for a main activity in `month`.
+    /// The minimum monthly base and advance for a main activity in `month`,
+    /// for the advances (the yearly minimum is `social_min_main_year_base`).
     pub fn social_min_main_in(&self, month: u32) -> MinimumStep {
         self.social_min_main
             .iter()
@@ -204,7 +221,7 @@ const Y2026_SOCIAL_MAIN: &[MinimumStep] = &[
         from_month: 1,
         // [derived: 40 % of the average wage rounded up]
         base: czk(19_587),
-        // CSSZ-K
+        // CSSZ-K; CSSZ-ZM
         advance: czk(5_720),
     },
     MinimumStep {
@@ -225,6 +242,9 @@ const Y2026: YearParams = YearParams {
     // CSSZ-Z
     social_base_share: pct10(550),
     social_min_main: Y2026_SOCIAL_MAIN,
+    // CSSZ-P26, row 27: 205 668 a year, less 17 139 per month without a
+    // main activity
+    social_min_main_year_base: czk(17_139),
     // CSSZ-Z
     social_min_secondary_base: czk(5_387),
     // CSSZ-Z
@@ -282,6 +302,8 @@ const Y2027: YearParams = YearParams {
     // CSSZ-Z
     social_base_share: pct10(550),
     social_min_main: Y2027_SOCIAL_MAIN,
+    // As in Y2027_SOCIAL_MAIN: one minimum for the whole year
+    social_min_main_year_base: czk(18_083),
     // [derived: 11 % of the average wage rounded up]
     social_min_secondary_base: czk(5_683),
     // PP-Z (secondary)

@@ -9,9 +9,10 @@
 //!   average wage and 23 % above it (§ 16 of act 586/1992 Sb.), minus the
 //!   basic and (in years that have it) the student credit (§ 35ba), never
 //!   below zero.
-//! - Social insurance: 29.2 % of 55 % of the tax base, at least the minimum
-//!   base of each active month and at most the maximum base (§ 5b of act
-//!   589/1992 Sb.; CSSZ-Z). A secondary activity whose tax base stays below
+//! - Social insurance: 29.2 % of 55 % of the tax base, at least the yearly
+//!   minimum (one monthly base x active months; the 2026 change in July
+//!   moved only the advances, CSSZ-P26) and at most the maximum base (§ 5b
+//!   of act 589/1992 Sb.; CSSZ-Z). A secondary activity whose tax base stays below
 //!   the decisive amount pays nothing (§ 9 odst. 6 of act 155/1995 Sb.;
 //!   CSSZ-K).
 //! - Health insurance: 13.5 % of 50 % of the tax base, at least the minimum
@@ -90,7 +91,7 @@ pub struct IncomeTaxEstimate {
 pub struct SocialEstimate {
     /// The assessment base used (after minimum and maximum).
     pub base: Amount,
-    /// Sum of the minimum monthly bases over the active months.
+    /// The year's minimum monthly base times the active months.
     pub minimum_base: Amount,
     pub minimum_applied: bool,
     pub maximum_applied: bool,
@@ -183,12 +184,6 @@ pub fn active_months(settings: &ObligationSettings, year: i32) -> u32 {
         Some(start) if start.year() == year => MONTHS + 1 - start.month(),
         _ => MONTHS,
     }
-}
-
-/// First active month (1..=12) of `year`; meaningful only when
-/// [`active_months`] is not zero.
-fn first_active_month(settings: &ObligationSettings, year: i32) -> u32 {
-    MONTHS + 1 - active_months(settings, year)
 }
 
 /// Whether the reduced 25 % minimum social base applies in `year`: in the
@@ -355,18 +350,12 @@ fn social(
     let share_base = money(percent_of(tax_base, params.social_base_share))?;
     let (minimum_base, decisive, below) = match settings.activity {
         Activity::Main => {
-            let reduced = reduced_start_applies(settings, year);
-            let first = first_active_month(settings, year);
-            let minimum = (first..=MONTHS)
-                .map(|month| {
-                    if reduced {
-                        params.social_min_reduced_base
-                    } else {
-                        params.social_min_main_in(month).base
-                    }
-                })
-                .sum();
-            (minimum, None, false)
+            let monthly = if reduced_start_applies(settings, year) {
+                params.social_min_reduced_base
+            } else {
+                params.social_min_main_year_base
+            };
+            (times(monthly, months), None, false)
         }
         Activity::Secondary => (
             times(params.social_min_secondary_base, months),
