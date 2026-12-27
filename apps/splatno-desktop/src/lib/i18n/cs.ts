@@ -194,6 +194,7 @@ export const cs = {
     deadlinesTitle: "Nejbližší termíny",
     deadlinesNote: (horizon: number, soon: number) =>
       `Termíny na ${horizon} ${horizon === 1 ? "den" : horizon < 5 ? "dny" : "dní"} dopředu. Zvýrazněné jsou ty do ${soon} ${soon === 1 ? "dne" : "dnů"}.`,
+    creditedNote: "Termín platby je den, kdy musí být peníze připsané na účtu úřadu nebo pojišťovny, plaťte proto o pár dní dřív.",
     noDeadlines: (horizon: number) =>
       `V ${horizon === 1 ? "nejbližším 1 dni" : `nejbližších ${horizon} dnech`} není žádný termín.`,
     date: "Do kdy",
@@ -686,9 +687,9 @@ export const cs = {
     healthMinimum: "Platím alespoň minimum na zdravotním pojištění",
     healthMinimumHint:
       "Minimum neplatí ten, za koho platí pojistné stát (např. student, důchodce, rodič na rodičovské), nebo zaměstnanec, za kterého zaměstnavatel odvádí alespoň z minimální mzdy. Takový podnikatel neplatí ani zálohy a pojistné doplácí až po přehledu. U vedlejší činnosti to bývá právě tento případ.",
-    student: "Jsem student (sleva na dani)",
+    student: "Jsem student (mění jen slevu na dani; vedlejší činnost a minimum na zdravotním nastavte zvlášť)",
     reducedStart: "Snížené minimum na sociálním pojištění na začátku podnikání",
-    reducedStartHint: "Jen pro hlavní činnost v roce zahájení a dvou dalších; vyžaduje datum zahájení.",
+    reducedStartHint: "Jen pro hlavní činnost v roce zahájení a dvou dalších, pokud jste v předchozích 20 letech nepodnikali; vyžaduje datum zahájení.",
     startedOn: "Datum zahájení činnosti",
     startedOnHint: "Nechte prázdné, pokud podnikáte celý rok. První rok se počítá od měsíce zahájení.",
     socialAdvance: "Měsíční záloha na sociální pojištění",

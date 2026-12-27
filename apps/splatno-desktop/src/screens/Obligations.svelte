@@ -417,6 +417,7 @@
           </tbody>
         </table>
         <p class="hint">{m.deadlinesNote(report.horizon_days, report.alert_days)}</p>
+        <p class="hint">{m.creditedNote}</p>
       {/if}
     </section>
   {/if}
