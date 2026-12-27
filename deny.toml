@@ -45,6 +45,17 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "transitive via tauri/zbus; no fix upstream" },
     { id = "RUSTSEC-2026-0371", reason = "transitive via tauri/zbus; no fix upstream" },
     { id = "RUSTSEC-2026-0372", reason = "transitive via tauri/zbus; no fix upstream" },
+    # zbus 5.19.0 (a message with an unknown header field makes the client
+    # stop reading from D-Bus), via tauri-plugin-notification and
+    # tauri-plugin-opener, which require zbus ^5; the advisory lists no patched
+    # 5.x. Linux only. The desktop app is a client on the user's session bus,
+    # where only the user's own processes can send to it, and the effect is a
+    # lost D-Bus connection (notifications, opening a file), not data: the
+    # advisory rates confidentiality and integrity as none. zbus 6, used for
+    # the keychain, is at a patched version (>= 6.9.0) and this entry must not
+    # be read as covering it. Accepted by the owner 2026-12-27. Remove when
+    # both plugins move to zbus >= 6.9.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5 via tauri plugins, no patched 5.x; session-bus client only, loss of D-Bus connection, no data impact" },
 ]
 
 [licenses]
