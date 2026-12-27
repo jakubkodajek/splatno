@@ -733,3 +733,46 @@ fn next_advances_ignore_the_old_years_minimum() {
     assert_eq!(e.social.next_advance, czk(5_281));
     assert_eq!(e.health.next_advance, czk(3_488));
 }
+
+fn flat_tax(band: u8) -> ObligationSettings {
+    ObligationSettings {
+        tax_regime: TaxRegime::FlatTax,
+        flat_tax_band: band,
+        ..main_activity()
+    }
+}
+
+/// FS-P26 (band 1, cut to 9 162 for the whole year) and FS-PO (2 and 3).
+#[test]
+fn flat_tax_2026_has_a_yearly_cost_in_every_band() {
+    for (band, monthly) in [(1, 9_162), (2, 16_745), (3, 27_139)] {
+        let e = run(&flat_tax(band), 600_000, 2026);
+        assert_eq!(e.flat_tax.expect("flat").monthly, Some(czk(monthly)));
+        assert_eq!(e.total, czk(12 * monthly));
+    }
+    assert_eq!(run(&flat_tax(1), 600_000, 2026).total, czk(109_944));
+}
+
+/// A year without stored flat-tax amounts reaches the front ends as `null`,
+/// never as 0 CZK or 0 %.
+#[test]
+fn unknown_flat_tax_has_no_total_and_no_share() {
+    let params = YearParams {
+        flat_tax_monthly: None,
+        ..*params_for(2027).params
+    };
+    let e = estimate(
+        &flat_tax(1),
+        ExpenseRate::Rate60,
+        czk(600_000),
+        2027,
+        &params,
+    )
+    .expect("estimate");
+    let json = serde_json::to_value(&e).expect("json");
+    assert!(json["total"].is_null(), "{json}");
+    assert!(json["set_aside_share"].is_null(), "{json}");
+    let known = serde_json::to_value(run(&flat_tax(1), 600_000, 2027)).expect("json");
+    assert_eq!(known["total"], 12 * 966_100);
+    assert_eq!(known["set_aside_share"], "19.3");
+}

@@ -31,6 +31,11 @@
 //!   <https://www.cssz.gov.cz/documents/20143/3378110/OSVC_2026_Pokyny%2Bk%2Bvypln%C4%9Bn%C3%AD.pdf/1bfde017-7f6a-6555-5c71-5bdeb4cedb3a>
 //! - CSSZ-2027: ČSSZ, key figures for 2027,
 //!   <https://www.cssz.gov.cz/web/cz/uvod/-/asset_publisher/GQ48v1KeNe0J/content/id/3375422>
+//! - FS-P26: Finanční správa, "Poplatníkům v prvním pásmu paušálního režimu
+//!   ... snížení zálohy",
+//!   <https://financnisprava.gov.cz/cs/financni-sprava/media-a-verejnost/tiskove-zpravy-gfr/tiskove-zpravy-2026/poplatnikum-v-prvnim-pasmu-pausalniho-rezimu-snizeni-zalohy>
+//! - FS-PO: Finanční správa, "Paušální daň: obecné informace",
+//!   <https://financnisprava.gov.cz/cs/dane/dane/dan-z-prijmu/pausalni-dan/obecne-informace>
 //! - CSSZ-ZM: ČSSZ, "Informace pro OSVČ o změně pojistného na důchodové
 //!   pojištění od 1. 7. 2026",
 //!   <https://www.cssz.gov.cz/-/informace-pro-osvc-o-zmene-pojistneho-na-duchodove-pojisteni-od-1-7-2026>
@@ -283,8 +288,11 @@ const Y2026: YearParams = YearParams {
     expense_cap_60: CAP_60,
     expense_cap_40: CAP_40,
     expense_cap_30: CAP_30,
-    // Not stored: band 1 changed in the middle of 2026.
-    flat_tax_monthly: None,
+    // FS-P26 (band 1), FS-PO (bands 2 and 3). Band 1 was cut from 9 984 to
+    // 9 162 for the whole year; the advances of January to June were still
+    // paid at 9 984, and the difference (6 x 822 = 4 932) is an overpayment.
+    // The yearly cost is therefore 12 x 9 162 = 109 944.
+    flat_tax_monthly: Some([czk(9_162), czk(16_745), czk(27_139)]),
 };
 
 const Y2027_SOCIAL_MAIN: &[MinimumStep] = &[MinimumStep {

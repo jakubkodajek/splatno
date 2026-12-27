@@ -580,9 +580,11 @@ export interface YearEstimate {
   health: HealthEstimate;
   flat_tax: FlatTaxEstimate | null;
   flat_tax_comparison: { options: FlatTaxOption[]; lowest_band: number | null } | null;
-  total: Minor;
-  /** Percent with one decimal, as a decimal string ("12.3"). */
-  set_aside_share: DecimalText;
+  /** null when the year's flat-tax amount is unknown; never show it as 0. */
+  total: Minor | null;
+  /** Percent with one decimal, as a decimal string ("12.3"); null when it
+   *  must not be shown. */
+  set_aside_share: DecimalText | null;
   trackers: {
     higher_rate_threshold: Minor;
     expense_cap_income: Minor;

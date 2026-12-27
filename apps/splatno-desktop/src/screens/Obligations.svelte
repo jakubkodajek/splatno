@@ -288,15 +288,17 @@
           <p class="hint">{m.nextParamsEstimated(report.year + 1)}</p>
         {/if}
 
-        <div class="total">
-          <p>
-            <span class="label">{m.total}</span>
-            <span class="value">{money(e.total, CZK)}</span>
-          </p>
-          {#if e.income > 0}
-            <p class="set-aside">{m.setAside(decimalToInput(e.set_aside_share))}</p>
-          {/if}
-        </div>
+        {#if e.total !== null}
+          <div class="total">
+            <p>
+              <span class="label">{m.total}</span>
+              <span class="value">{money(e.total, CZK)}</span>
+            </p>
+            {#if e.income > 0 && e.set_aside_share !== null}
+              <p class="set-aside">{m.setAside(decimalToInput(e.set_aside_share))}</p>
+            {/if}
+          </div>
+        {/if}
       </section>
 
       {#if e.flat_tax_comparison && hasFlatTaxAmounts}

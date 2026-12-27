@@ -59,10 +59,23 @@ pub struct YearEstimate {
     pub flat_tax: Option<FlatTaxEstimate>,
     /// Only in the standard regime: what the flat tax would cost.
     pub flat_tax_comparison: Option<FlatTaxComparison>,
-    /// Income tax + social + health, or the flat tax for the year.
+    /// Income tax + social + health, or the flat tax for the year (0 when
+    /// its amount is not stored). Not serialized: front ends get
+    /// `known_total`, so an unknown amount cannot be shown as 0 CZK.
+    #[serde(skip)]
     pub total: Amount,
+    /// `total`, or `None` when the year has no stored flat-tax amount.
+    /// Serialized as `total`.
+    #[serde(rename = "total")]
+    pub known_total: Option<Amount>,
     /// `total / income` in percent with one decimal; 0 when income is 0.
+    /// Not serialized: front ends get `shown_share`.
+    #[serde(skip)]
     pub set_aside_share: Decimal,
+    /// `set_aside_share` when it may be shown as advice: `None` when the
+    /// total is unknown. Serialized as `set_aside_share`.
+    #[serde(rename = "set_aside_share")]
+    pub shown_share: Option<Decimal>,
     pub trackers: Trackers,
     /// True when the next year's parameters (behind `social.next_advance`
     /// and `health.next_advance`) are not in the table and were borrowed
@@ -253,7 +266,9 @@ pub fn estimate(
         flat_tax: None,
         flat_tax_comparison: None,
         total: Amount::ZERO,
+        known_total: None,
         set_aside_share: Decimal::ZERO,
+        shown_share: None,
         trackers,
         next_params_estimated: params_for(year.saturating_add(1)).estimated,
     };
@@ -275,6 +290,7 @@ pub fn estimate(
                 within_limit: income <= income_limit,
             });
             result.total = yearly.unwrap_or(Amount::ZERO);
+            result.known_total = yearly;
         }
         TaxRegime::Standard => {
             result.income_tax = income_tax(settings, tax_base, params)?;
@@ -306,9 +322,11 @@ pub fn estimate(
             });
             result.total =
                 result.income_tax.tax + result.social.insurance + result.health.insurance;
+            result.known_total = Some(result.total);
         }
     }
     result.set_aside_share = share_percent(result.total, income);
+    result.shown_share = result.known_total.map(|_| result.set_aside_share);
     Ok(result)
 }
 
