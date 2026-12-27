@@ -122,10 +122,14 @@ pub fn update_draft(
         check(validation::check_patch(&patch, mode))?;
         let contact_id = patch.new_contact_id(invoice.contact_id);
         if contact_id != invoice.contact_id {
-            // A newly picked customer brings its own rule unless the patch
-            // sets one, as `create_draft` does for a draft made with one.
-            let contact = load_contact(tx, contact_id)?;
-            invoice.due_from_delivery = contact.is_some_and(|c| c.data.due_from_delivery);
+            // A newly picked customer brings its own rules unless the patch
+            // sets them, as `create_draft` does for a draft made with one. A
+            // customer without due days leaves the draft's as they are.
+            let contact = load_contact(tx, contact_id)?.map(|c| c.data);
+            if let Some(days) = contact.as_ref().and_then(|c| c.default_due_days) {
+                invoice.due_days = days;
+            }
+            invoice.due_from_delivery = contact.is_some_and(|c| c.due_from_delivery);
             invoice.contact_id = contact_id;
         }
 
