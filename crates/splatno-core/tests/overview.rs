@@ -4,6 +4,7 @@ mod common;
 
 use common::{date, demo_draft, ready_db, today};
 use splatno_core::domain::actor::Actor;
+use splatno_core::domain::invoice::DraftPatch;
 use splatno_core::money::Amount;
 use splatno_core::service;
 
@@ -49,6 +50,32 @@ fn dashboard_sums_issued_paid_and_overdue() {
     assert_eq!(d.flat_tax.lowest_band, Some(1));
     assert_eq!(d.draft_count, 1);
     assert_eq!(d.pending_approvals, 1);
+}
+
+/// An invoice dated the last day of the month counts at once, in the month as
+/// in the year; the first day of the next month does not.
+#[test]
+fn month_figure_runs_to_the_last_day_of_the_month() {
+    let (mut db, customer) = ready_db();
+    let mut total = Amount::ZERO;
+    for issue_date in [date(2026, 11, 30), date(2026, 12, 1)] {
+        let draft = demo_draft(&mut db, Actor::Gui, &customer);
+        let patch = DraftPatch {
+            issue_date: Some(issue_date),
+            ..DraftPatch::default()
+        };
+        service::invoices::update_draft(&mut db, Actor::Gui, draft.id, patch, today())
+            .expect("date");
+        service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
+        total = draft.totals.total;
+    }
+    let d = service::overview::dashboard(&mut db, today()).expect("dashboard");
+    assert_eq!(
+        (d.month.from, d.month.to),
+        (date(2026, 11, 1), date(2026, 11, 30))
+    );
+    assert_eq!(d.month.invoiced, total);
+    assert_eq!(d.year.invoiced, total + total);
 }
 
 #[test]
