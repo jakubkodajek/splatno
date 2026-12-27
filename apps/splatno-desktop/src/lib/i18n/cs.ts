@@ -130,6 +130,7 @@ export const cs = {
     noIncome: (year: number) =>
       `V roce ${year} zatím nepřišla žádná platba. Odhad ukazuje jen minimální odvody, pokud se na vás vztahují.`,
     estimateTitle: (year: number) => `Odhad za rok ${year}`,
+    soFar: "Rok ještě neskončil: čísla jsou spočítaná z dosud přijatých plateb, není to předpověď za celý rok.",
     income: "Přijaté platby",
     expenses: (rate: string) => `Výdaje paušálem ${rate} %`,
     expensesCapped: "omezeno stropem",

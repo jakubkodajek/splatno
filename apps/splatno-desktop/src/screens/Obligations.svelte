@@ -155,6 +155,9 @@
             <p class="value">{money(e.tax_base, CZK)}</p>
           </div>
         </div>
+        {#if !e.year_finished}
+          <p class="hint">{m.soFar}</p>
+        {/if}
         {#if e.income === 0}
           <p class="hint">{m.noIncome(report.year)}</p>
         {/if}

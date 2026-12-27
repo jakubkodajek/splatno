@@ -80,7 +80,10 @@ pub fn obligations(db: &mut Database, today: NaiveDate, year: i32) -> Result<Obl
             .map(|profile| profile.expense_rate)
             .unwrap_or_default();
         let income = q::paid_between(tx, BASE_CURRENCY, year_start, year_end)?;
-        let estimate = calc::estimate(&settings, expense_rate, income, year, lookup.params)?;
+        let mut estimate = calc::estimate(&settings, expense_rate, income, year, lookup.params)?;
+        if today <= year_end {
+            estimate = estimate.for_unfinished_year();
+        }
         let vat = VatTracker {
             mode: db::profile::vat_mode_on(tx, today.min(year_end))?,
             year,

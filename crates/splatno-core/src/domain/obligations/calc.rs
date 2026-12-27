@@ -73,15 +73,42 @@ pub struct YearEstimate {
     #[serde(skip)]
     pub set_aside_share: Decimal,
     /// `set_aside_share` when it may be shown as advice: `None` when the
-    /// total is unknown. Serialized as `set_aside_share`.
+    /// total is unknown or [`YearEstimate::for_unfinished_year`] dropped it.
+    /// Serialized as `set_aside_share`.
     #[serde(rename = "set_aside_share")]
     pub shown_share: Option<Decimal>,
+    /// False while the year still runs: every figure then rests on the
+    /// payments received so far and is not a projection.
+    pub year_finished: bool,
     pub trackers: Trackers,
     /// True when the next year's parameters (behind `social.next_advance`
     /// and `health.next_advance`) are not in the table and were borrowed
     /// from the nearest known year, so the next advances rest on this
     /// year's minimums.
     pub next_params_estimated: bool,
+}
+
+impl YearEstimate {
+    /// Marks the estimate as one of a year that still runs, and drops the
+    /// share to set aside when it would mislead.
+    ///
+    /// The share divides the cost of the whole year by the income received
+    /// so far. That is fair only when the cost follows the income. The
+    /// minimum insurance and the flat tax are owed for the whole year
+    /// whatever comes in, so early in the year the share is absurd (2027
+    /// with 50 000 CZK received: 210 %). It is therefore not shown when a
+    /// minimum applies, in the flat-tax regime, or above 100 %
+    /// [convention: display rule, no legal source].
+    pub fn for_unfinished_year(mut self) -> Self {
+        let fixed_cost = self.social.minimum_applied
+            || self.health.minimum_applied
+            || self.tax_regime == TaxRegime::FlatTax;
+        self.year_finished = false;
+        self.shown_share = self
+            .shown_share
+            .filter(|share| !fixed_cost && *share <= Decimal::ONE_HUNDRED);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -269,6 +296,7 @@ pub fn estimate(
         known_total: None,
         set_aside_share: Decimal::ZERO,
         shown_share: None,
+        year_finished: true,
         trackers,
         next_params_estimated: params_for(year.saturating_add(1)).estimated,
     };

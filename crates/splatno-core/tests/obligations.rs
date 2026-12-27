@@ -776,3 +776,72 @@ fn unknown_flat_tax_has_no_total_and_no_share() {
     assert_eq!(known["total"], 12 * 966_100);
     assert_eq!(known["set_aside_share"], "19.3");
 }
+
+/// The report for `year` as the front ends get it, seen on `today`, with one
+/// invoice of `income` paid on `paid_on`.
+fn report_json(
+    settings: ObligationSettings,
+    income: &str,
+    paid_on: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+) -> serde_json::Value {
+    let (mut db, customer) = ready_db();
+    save_settings(&mut db, settings);
+    let input = DraftInput {
+        contact_id: Some(customer.id),
+        lines: vec![line("Vývoj", dec!(1), income)],
+        ..DraftInput::default()
+    };
+    let draft =
+        service::invoices::create_draft(&mut db, Actor::Gui, input, paid_on).expect("draft");
+    service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, paid_on).expect("issue");
+    service::invoices::mark_paid(&mut db, Actor::Gui, draft.id, paid_on).expect("paid");
+    let report = service::obligations::obligations(&mut db, today, 2027).expect("report");
+    serde_json::to_value(&report.estimate).expect("json")
+}
+
+/// 50 000 received by February against a full year of minimums is 210 %.
+#[test]
+fn unfinished_year_on_minimums_has_no_set_aside_share() {
+    let paid = date(2027, 2, 10);
+    let e = report_json(main_activity(), "50000", paid, date(2027, 2, 15));
+    assert!(e["set_aside_share"].is_null(), "{e}");
+    assert_eq!(e["year_finished"], false);
+    // The last day of the year is still unfinished.
+    let e = report_json(main_activity(), "50000", paid, date(2027, 12, 31));
+    assert!(e["set_aside_share"].is_null(), "{e}");
+}
+
+#[test]
+fn finished_year_keeps_the_set_aside_share() {
+    let e = report_json(
+        main_activity(),
+        "50000",
+        date(2027, 2, 10),
+        date(2028, 1, 1),
+    );
+    assert_eq!(e["set_aside_share"], "210.4");
+    assert_eq!(e["year_finished"], true);
+}
+
+/// Above both minimums the insurance follows the income, so the share means
+/// something during the year too.
+#[test]
+fn unfinished_year_above_the_minimums_keeps_the_share() {
+    let e = report_json(
+        main_activity(),
+        "1600000",
+        date(2027, 2, 10),
+        date(2027, 6, 1),
+    );
+    assert_eq!(e["health"]["minimum_applied"], false);
+    assert!(e["set_aside_share"].is_string(), "{e}");
+}
+
+/// The flat tax is a fixed yearly amount, whatever was received so far.
+#[test]
+fn unfinished_flat_tax_year_has_no_set_aside_share() {
+    let e = report_json(flat_tax(1), "600000", date(2027, 2, 10), date(2027, 6, 1));
+    assert!(e["set_aside_share"].is_null(), "{e}");
+    assert_eq!(e["total"], 12 * 966_100);
+}

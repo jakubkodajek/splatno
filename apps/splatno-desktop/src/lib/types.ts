@@ -585,6 +585,8 @@ export interface YearEstimate {
   /** Percent with one decimal, as a decimal string ("12.3"); null when it
    *  must not be shown. */
   set_aside_share: DecimalText | null;
+  /** False while the year runs: the figures rest on payments received so far. */
+  year_finished: boolean;
   trackers: {
     higher_rate_threshold: Minor;
     expense_cap_income: Minor;
