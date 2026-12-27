@@ -40,11 +40,14 @@ ignore = [
     # wry or gtk-rs update.
     # proc-macro-error, via gtk 0.18 (Linux webview).
     { id = "RUSTSEC-2024-0370", reason = "transitive via tauri/gtk; no fix upstream" },
-    # zvariant, zbus_names, zvariant_derive: folded into zbus, via tauri's
-    # Linux D-Bus support.
-    { id = "RUSTSEC-2026-0370", reason = "transitive via tauri/zbus; no fix upstream" },
-    { id = "RUSTSEC-2026-0371", reason = "transitive via tauri/zbus; no fix upstream" },
-    { id = "RUSTSEC-2026-0372", reason = "transitive via tauri/zbus; no fix upstream" },
+    # zbus 5.x, which tauri-plugin-notification 2.8 and tauri-plugin-opener
+    # 2.7 still require (`zbus = "^5"`); the fix exists only in zbus 6.9, and
+    # our own zbus 6 (keychain, notify-rust) is on a fixed version. Linux
+    # only. The flaw lets another program on the same D-Bus cut the app off
+    # from the bus: Splatno is a client on the user's session bus, so the
+    # worst case is that notifications and "show in folder" stop working
+    # until the app restarts. Remove when the Tauri plugins move to zbus 6.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5 pinned by tauri plugins; client on the session bus only, worst case lost notifications; zbus 6 is updated" },
 ]
 
 [licenses]

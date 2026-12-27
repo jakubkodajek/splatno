@@ -209,7 +209,9 @@ fn a_refused_bank_command_says_how_to_call_it() {
     let dir = tempfile::tempdir().expect("temp dir");
     let db = dir.path().join("splatno.db");
     let text = stderr(&splatno(&db, &["bank", "verify", "1", TOKEN], ""));
-    assert!(text.contains("splatno bank verify"), "{text}");
+    // On Windows the usage line names the binary `splatno.exe`.
+    let usage = text.replace("splatno.exe", "splatno");
+    assert!(usage.contains("splatno bank verify"), "{text}");
     assert!(text.contains("shell history"), "{text}");
     let text = stderr(&splatno(&db, &["bank", "set-provider", "1", "kb"], ""));
     for provider in ["none", "fio", "other"] {
