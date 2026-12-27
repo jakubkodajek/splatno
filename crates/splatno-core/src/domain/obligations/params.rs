@@ -29,6 +29,8 @@
 //!
 //! - CSSZ-P26: ČSSZ, "Pokyny k vyplnění Přehledu OSVČ za rok 2026",
 //!   <https://www.cssz.gov.cz/documents/20143/3378110/OSVC_2026_Pokyny%2Bk%2Bvypln%C4%9Bn%C3%AD.pdf/1bfde017-7f6a-6555-5c71-5bdeb4cedb3a>
+//! - CSSZ-2027: ČSSZ, key figures for 2027,
+//!   <https://www.cssz.gov.cz/web/cz/uvod/-/asset_publisher/GQ48v1KeNe0J/content/id/3375422>
 //! - CSSZ-ZM: ČSSZ, "Informace pro OSVČ o změně pojistného na důchodové
 //!   pojištění od 1. 7. 2026",
 //!   <https://www.cssz.gov.cz/-/informace-pro-osvc-o-zmene-pojistneho-na-duchodove-pojisteni-od-1-7-2026>
@@ -312,8 +314,10 @@ const Y2027: YearParams = YearParams {
     social_min_reduced_base: czk(12_916),
     // PP-Z (secondary)
     social_min_reduced_advance: czk(3_772),
-    // PP-Z (secondary)
-    decisive_amount: czk(123_992),
+    // CSSZ-2027. Do not derive it from the rounded average wage: § 10 odst. 2
+    // of act 155/1995 Sb. rounds up only the end of 2.4 x 48 900 x 1.0565 =
+    // 123 990.84, while 2.4 x 51 663 = 123 991.20 would give 123 992.
+    decisive_amount: czk(123_991),
     // [derived: 1/12 of the decisive amount rounded up, as in 2026]
     decisive_monthly_reduction: czk(10_333),
     // [derived: 48 x average wage, as in 2026]

@@ -84,7 +84,7 @@ fn ac3_secondary_below_decisive_amount_without_health_minimum() {
     };
     let e = run(&settings, 300_000, 2027);
     assert_eq!(e.tax_base, czk(120_000));
-    assert_eq!(e.social.decisive_amount, Some(czk(123_992)));
+    assert_eq!(e.social.decisive_amount, Some(czk(123_991)));
     assert!(e.social.below_decisive_amount);
     assert_eq!(e.social.insurance, Amount::ZERO);
     assert_eq!(e.social.next_advance, Amount::ZERO);
@@ -665,4 +665,24 @@ fn reduced_start_minimum_2026_is_146_904_a_year() {
     };
     let e = run(&settings, 0, 2026);
     assert_eq!(e.social.minimum_base, czk(146_904));
+}
+
+/// CSSZ-2027: a tax base of exactly 123 991 reaches the decisive amount, so
+/// social insurance is due; one crown less and it is not.
+#[test]
+fn decisive_amount_2027_is_123_991() {
+    let with_base = |tax_base: i64| {
+        // At 80 % flat-rate expenses the tax base is a fifth of the income.
+        estimate(
+            &secondary(),
+            ExpenseRate::Rate80,
+            czk(tax_base * 5),
+            2027,
+            params_for(2027).params,
+        )
+        .expect("estimate")
+    };
+    assert_eq!(with_base(123_991).tax_base, czk(123_991));
+    assert!(!with_base(123_991).social.below_decisive_amount);
+    assert!(with_base(123_990).social.below_decisive_amount);
 }
