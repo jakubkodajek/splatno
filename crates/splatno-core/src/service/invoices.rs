@@ -117,27 +117,23 @@ pub fn update_draft(
 ) -> Result<Invoice> {
     db.write(|tx| {
         let mut invoice = load_draft(tx, id)?;
-        let issue_date = patch.issue_date.or(invoice.issue_date).unwrap_or(today);
-        let mode = db::profile::vat_mode_on(tx, issue_date)?;
+        invoice.issue_date = patch.new_issue_date(invoice.issue_date);
+        let mode = db::profile::vat_mode_on(tx, invoice.issue_date.unwrap_or(today))?;
         check(validation::check_patch(&patch, mode))?;
-        if let Some(contact_id) = patch.contact_id {
-            let contact = load_contact(tx, Some(contact_id))?;
+        let contact_id = patch.new_contact_id(invoice.contact_id);
+        if contact_id != invoice.contact_id {
             // A newly picked customer brings its own rule unless the patch
             // sets one, as `create_draft` does for a draft made with one.
-            if patch.due_from_delivery.is_none() && invoice.contact_id != Some(contact_id) {
-                invoice.due_from_delivery = contact.is_some_and(|c| c.data.due_from_delivery);
-            }
-            invoice.contact_id = Some(contact_id);
+            let contact = load_contact(tx, contact_id)?;
+            invoice.due_from_delivery = contact.is_some_and(|c| c.data.due_from_delivery);
+            invoice.contact_id = contact_id;
         }
 
-        if let Some(date) = patch.issue_date {
-            invoice.issue_date = Some(date);
-        }
-        if let Some(date) = patch.taxable_supply_date {
-            invoice.taxable_supply_date = Some(date);
-        }
+        invoice.taxable_supply_date = patch.new_taxable_supply_date(invoice.taxable_supply_date);
         if let Some(days) = patch.due_days {
             invoice.due_days = days;
+        } else if patch.resets_due_days() {
+            invoice.due_days = default_due_days(tx, contact_id)?;
         }
         if let Some(currency) = patch.currency {
             invoice.currency = currency;
@@ -377,6 +373,14 @@ fn load_contact(
             .map(Some)
             .ok_or_else(|| Error::not_found("contact", id)),
     }
+}
+
+/// The due days of a draft that sets none: the contact's, then the profile's.
+fn default_due_days(conn: &Connection, contact_id: Option<i64>) -> Result<u32> {
+    if let Some(days) = load_contact(conn, contact_id)?.and_then(|c| c.data.default_due_days) {
+        return Ok(days);
+    }
+    Ok(db::profile::get(conn)?.unwrap_or_default().default_due_days)
 }
 
 fn build_lines(inputs: &[LineInput]) -> Result<Vec<InvoiceLine>> {

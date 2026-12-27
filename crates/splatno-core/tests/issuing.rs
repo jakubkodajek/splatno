@@ -7,7 +7,7 @@ use common::*;
 use rust_decimal_macros::dec;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::contact::ContactData;
-use splatno_core::domain::invoice::{DraftInput, DraftPatch, InvoiceStatus};
+use splatno_core::domain::invoice::{ClearableField, DraftInput, DraftPatch, InvoiceStatus};
 use splatno_core::domain::profile::{Profile, VatModeChange};
 use splatno_core::domain::totals;
 use splatno_core::domain::vat::{VatMode, VatRate};
@@ -144,6 +144,82 @@ fn new_year_restarts_the_counter() {
     service::invoices::update_draft(&mut db, Actor::Gui, next.id, patch, today()).expect("patch");
     let issued = issue(&mut db, next.id).expect("2027");
     assert_eq!(issued.number.as_deref(), Some("20270001"));
+}
+
+/// Patches a draft of `customer` that has both dates and 60 due days set.
+fn patch_dated_draft(
+    db: &mut Database,
+    customer: &splatno_core::domain::contact::Contact,
+    patch: DraftPatch,
+) -> splatno_core::domain::invoice::Invoice {
+    let draft = demo_draft(db, Actor::Gui, customer);
+    let dated = DraftPatch {
+        issue_date: Some(date(2026, 10, 1)),
+        taxable_supply_date: Some(date(2026, 9, 30)),
+        due_days: Some(60),
+        ..DraftPatch::default()
+    };
+    service::invoices::update_draft(db, Actor::Gui, draft.id, dated, today()).expect("dated");
+    service::invoices::update_draft(db, Actor::Gui, draft.id, patch, today()).expect("patch")
+}
+
+#[test]
+fn cleared_dates_are_issued_as_the_day_of_issue() {
+    let (mut db, customer) = ready_db();
+    let patch = DraftPatch {
+        clear: vec![ClearableField::IssueDate, ClearableField::TaxableSupplyDate],
+        ..DraftPatch::default()
+    };
+    let draft = patch_dated_draft(&mut db, &customer, patch);
+    assert_eq!((draft.issue_date, draft.taxable_supply_date), (None, None));
+    assert_eq!(draft.due_days, 60, "not named, so unchanged");
+    let issued = issue(&mut db, draft.id).expect("issue");
+    assert_eq!(issued.issue_date, Some(today()));
+    assert_eq!(issued.taxable_supply_date, Some(today()));
+}
+
+#[test]
+fn cleared_due_days_go_back_to_the_default() {
+    let (mut db, customer) = ready_db();
+    let patch = DraftPatch {
+        clear: vec![ClearableField::DueDays],
+        ..DraftPatch::default()
+    };
+    // The demo customer has no due days of its own; the profile has 14.
+    let draft = patch_dated_draft(&mut db, &customer, patch);
+    assert_eq!(draft.due_days, 14);
+    assert_eq!(draft.issue_date, Some(date(2026, 10, 1)));
+}
+
+#[test]
+fn cleared_customer_blocks_issuing() {
+    let (mut db, customer) = ready_db();
+    let patch = DraftPatch {
+        clear: vec![ClearableField::ContactId],
+        ..DraftPatch::default()
+    };
+    let draft = patch_dated_draft(&mut db, &customer, patch);
+    assert_eq!(draft.contact_id, None);
+    let err = issue(&mut db, draft.id).expect_err("no customer");
+    assert_eq!(err.issues(), [Issue::new(IssueCode::Required, "customer")]);
+}
+
+/// AI clients send `null` for "not given", which must not clear anything.
+#[test]
+fn null_in_a_json_patch_leaves_the_field() {
+    let (mut db, customer) = ready_db();
+    let patch: DraftPatch = serde_json::from_value(serde_json::json!({
+        "contact_id": null,
+        "issue_date": null,
+        "taxable_supply_date": null,
+        "due_days": null,
+    }))
+    .expect("patch");
+    let draft = patch_dated_draft(&mut db, &customer, patch);
+    assert_eq!(draft.contact_id, Some(customer.id));
+    assert_eq!(draft.issue_date, Some(date(2026, 10, 1)));
+    assert_eq!(draft.taxable_supply_date, Some(date(2026, 9, 30)));
+    assert_eq!(draft.due_days, 60);
 }
 
 #[test]

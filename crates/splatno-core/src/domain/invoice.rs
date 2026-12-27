@@ -237,9 +237,24 @@ pub struct DraftInput {
     pub lines: Vec<LineInput>,
 }
 
-/// A partial update of a draft. `None` leaves a field as it is; `lines`
-/// replaces all lines when set. Applying the same patch twice gives the same
-/// result.
+text_enum! {
+    /// A draft field a [`DraftPatch`] can put back to "not set".
+    pub enum ClearableField {
+        /// No customer.
+        ContactId => "contact_id",
+        /// The day the invoice is issued.
+        IssueDate => "issue_date",
+        /// Same as the issue date.
+        TaxableSupplyDate => "taxable_supply_date",
+        /// The contact's, then the profile's due days, as for a new draft.
+        DueDays => "due_days",
+    }
+}
+
+/// A partial update of a draft. `None` leaves a field as it is; a field named
+/// in `clear` goes back to "not set" (a value given for it as well wins);
+/// `lines` replaces all lines when set. Applying the same patch twice gives
+/// the same result.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DraftPatch {
@@ -253,6 +268,38 @@ pub struct DraftPatch {
     pub due_from_delivery: Option<bool>,
     pub email_note: Option<String>,
     pub lines: Option<Vec<LineInput>>,
+    /// Separate from the values because clients send `null` for "unchanged".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clear: Vec<ClearableField>,
+}
+
+impl DraftPatch {
+    fn clears(&self, field: ClearableField) -> bool {
+        self.clear.contains(&field)
+    }
+
+    /// The contact after the patch.
+    pub fn new_contact_id(&self, current: Option<i64>) -> Option<i64> {
+        let kept = current.filter(|_| !self.clears(ClearableField::ContactId));
+        self.contact_id.or(kept)
+    }
+
+    /// The issue date after the patch.
+    pub fn new_issue_date(&self, current: Option<NaiveDate>) -> Option<NaiveDate> {
+        let kept = current.filter(|_| !self.clears(ClearableField::IssueDate));
+        self.issue_date.or(kept)
+    }
+
+    /// The date of taxable supply after the patch.
+    pub fn new_taxable_supply_date(&self, current: Option<NaiveDate>) -> Option<NaiveDate> {
+        let kept = current.filter(|_| !self.clears(ClearableField::TaxableSupplyDate));
+        self.taxable_supply_date.or(kept)
+    }
+
+    /// The due days go back to their default.
+    pub fn resets_due_days(&self) -> bool {
+        self.due_days.is_none() && self.clears(ClearableField::DueDays)
+    }
 }
 
 #[cfg(test)]
