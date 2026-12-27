@@ -882,6 +882,7 @@ export const cs = {
     "supplier.registration_note": "Zápis dodavatele v rejstříku",
     bank_account: "Bankovní účet",
     "supplier.bank_account": "Bankovní účet dodavatele",
+    "supplier.bank_account.iban": "IBAN u bankovního účtu (neodpovídá číslu účtu, opravte ho v Nastavení)",
     due_date: "Datum splatnosti",
     customer: "Odběratel",
     "customer.name": "Název odběratele",

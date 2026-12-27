@@ -481,6 +481,36 @@ fn bank_account_is_required() {
     );
 }
 
+/// An account stored before the IBAN check was tightened may still carry
+/// another country's IBAN; the QR code would then pay a different account
+/// than the printed Czech number, so issuing refuses it.
+#[test]
+fn stored_iban_of_another_account_blocks_issuing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("splatno.db");
+    let mut db = Database::open(&path).expect("open");
+    service::profile::save_profile(&mut db, Actor::Gui, demo_profile()).expect("profile");
+    service::profile::add_bank_account(&mut db, Actor::Gui, demo_account()).expect("account");
+    let customer =
+        service::contacts::create_contact(&mut db, Actor::Gui, demo_customer()).expect("contact");
+    drop(db);
+    let conn = rusqlite::Connection::open(&path).expect("raw");
+    conn.execute(
+        "UPDATE bank_accounts SET iban = 'GB82WEST12345698765432'",
+        [],
+    )
+    .expect("old row");
+    drop(conn);
+    let mut db = Database::open(&path).expect("reopen");
+    assert_eq!(
+        issue_errors(&mut db, &customer),
+        [Issue::new(
+            IssueCode::InvalidFormat,
+            "supplier.bank_account.iban"
+        )]
+    );
+}
+
 #[test]
 fn mcp_may_not_change_settings() {
     let mut db = Database::open_in_memory().expect("open");

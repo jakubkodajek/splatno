@@ -270,6 +270,21 @@ fn check_payment(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
     {
         issues.push(Issue::new(IssueCode::Required, "supplier.bank_account"));
     }
+    // A Czech account number and bank code give exactly one IBAN (§ 4 of
+    // ČNB decree 169/2011 Sb.). QR Platba pays the stored IBAN while the
+    // invoice prints the domestic number, so the two must be the same
+    // account. Saving an account checks this too; this catches rows stored
+    // before that check covered foreign IBANs.
+    if let Some(account) = ctx.bank_account
+        && let Some(iban) = &account.iban
+        && crate::domain::bank::czech_iban(&account.account_number, &account.bank_code)
+            .is_some_and(|derived| &derived != iban)
+    {
+        issues.push(Issue::new(
+            IssueCode::InvalidFormat,
+            "supplier.bank_account.iban",
+        ));
+    }
     // Foreign-currency invoices store the ČNB rate of the issue date (F7).
     if ctx.invoice.currency != Currency::Czk && ctx.invoice.exchange_rate.is_none() {
         issues.push(Issue::new(IssueCode::Required, "exchange_rate"));
