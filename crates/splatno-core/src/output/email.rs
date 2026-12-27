@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::domain::invoice::Invoice;
 use crate::domain::language::Language;
 use crate::output::format;
-use crate::output::pdf::payment_message;
+use crate::output::pdf::{payment_message, qr_payload};
 
 /// Subject and plain-text body. The user pastes them into their mail client
 /// and attaches the PDF.
@@ -13,6 +13,19 @@ use crate::output::pdf::payment_message;
 pub struct EmailText {
     pub subject: String,
     pub body: String,
+}
+
+/// The clause pointing to the QR code on the invoice, or nothing when the
+/// invoice has none. Decided by [`qr_payload`], the function that decides it
+/// for the PDF.
+fn qr_clause(invoice: &Invoice) -> &'static str {
+    if !matches!(qr_payload(invoice), Ok(Some(_))) {
+        return "";
+    }
+    match invoice.language {
+        Language::Czech => ", případně použijte QR kód na faktuře",
+        Language::English => ", or scan the QR code on the invoice",
+    }
 }
 
 /// A polite payment reminder (upomínka) for an issued invoice that is past
@@ -27,6 +40,7 @@ pub fn reminder_text(invoice: &Invoice) -> Option<EmailText> {
     let amount = format::money(invoice.totals.total, invoice.currency, lang).replace('\u{a0}', " ");
     let due = format::date(due, lang);
     let vs = invoice.variable_symbol.as_deref().unwrap_or("");
+    let qr = qr_clause(invoice);
     let account = format!(
         "{}/{}",
         supplier.bank_account.account_number, supplier.bank_account.bank_code
@@ -38,8 +52,7 @@ pub fn reminder_text(invoice: &Invoice) -> Option<EmailText> {
                 "Dobrý den,\n\n\
                  dovoluji si připomenout fakturu č. {number} na částku {amount} \
                  se splatností {due}, kterou zatím neevidujeme jako uhrazenou.\n\
-                 Platbu prosím pošlete na účet {account} s variabilním symbolem {vs}, \
-                 případně použijte QR kód na faktuře.\n\n\
+                 Platbu prosím pošlete na účet {account} s variabilním symbolem {vs}{qr}.\n\n\
                  Pokud jste už platbu odeslali, děkuji a tuto zprávu prosím berte jako bezpředmětnou.\n\n\
                  S pozdravem\n{name}\n",
                 name = supplier.name
@@ -51,8 +64,7 @@ pub fn reminder_text(invoice: &Invoice) -> Option<EmailText> {
                 "Hello,\n\n\
                  this is a friendly reminder that invoice {number} for {amount}, \
                  due on {due}, has not been paid yet.\n\
-                 Please pay to account {account} with variable symbol {vs}, \
-                 or scan the QR code on the invoice.\n\n\
+                 Please pay to account {account} with variable symbol {vs}{qr}.\n\n\
                  If you have already sent the payment, thank you, and please disregard this message.\n\n\
                  Best regards\n{name}\n",
                 name = supplier.name
@@ -85,6 +97,7 @@ pub fn email_text(invoice: &Invoice) -> Option<EmailText> {
     let amount = format::money(invoice.totals.total, invoice.currency, lang).replace('\u{a0}', " ");
     let due = format::date(due, lang);
     let vs = invoice.variable_symbol.as_deref().unwrap_or("");
+    let qr = qr_clause(invoice);
     let account = format!(
         "{}/{}",
         supplier.bank_account.account_number, supplier.bank_account.bank_code
@@ -95,16 +108,14 @@ pub fn email_text(invoice: &Invoice) -> Option<EmailText> {
         Language::Czech => format!(
             "Dobrý den,\n\n\
              v příloze posílám fakturu č. {number} na částku {amount} se splatností {due}.\n\
-             Platbu prosím pošlete na účet {account} s variabilním symbolem {vs}, \
-             případně použijte QR kód na faktuře.\n\n\
+             Platbu prosím pošlete na účet {account} s variabilním symbolem {vs}{qr}.\n\n\
              {extra}Děkuji a přeji hezký den\n{name}\n",
             name = supplier.name
         ),
         Language::English => format!(
             "Hello,\n\n\
              please find attached invoice {number} for {amount}, due on {due}.\n\
-             Please pay to account {account} with variable symbol {vs}, \
-             or scan the QR code on the invoice.\n\n\
+             Please pay to account {account} with variable symbol {vs}{qr}.\n\n\
              {extra}Thank you and best regards\n{name}\n",
             name = supplier.name
         ),
