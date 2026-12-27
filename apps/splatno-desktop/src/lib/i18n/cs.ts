@@ -1004,7 +1004,6 @@ export const cs = {
     "bank_account.bank_code": "Kód banky",
     "bank_account.iban": "IBAN",
     "bank.token": "Token z Fio",
-    total: "Celková částka",
     lines: "Položky",
     "lines.description": "Popis položky",
     "lines.quantity": "Množství",
