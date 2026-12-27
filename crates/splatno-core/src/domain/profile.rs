@@ -206,8 +206,13 @@ impl NewBankAccount {
         self
     }
 
-    /// Checks the account number and IBAN with their checksums, and that a
-    /// Czech IBAN points to the same account and bank code.
+    /// Checks the account number and IBAN with their checksums, and that the
+    /// IBAN is the one of this account and bank code.
+    ///
+    /// A Czech account number and bank code determine exactly one IBAN (ČNB
+    /// vyhláška č. 169/2011 Sb., § 4). Any other IBAN, of whatever country,
+    /// is a different account: QR Platba would pay it while the invoice
+    /// prints the domestic number.
     pub fn validate(&self) -> Vec<Issue> {
         let mut issues = Vec::new();
         if let Some(code) = text::check(&self.label, text::MAX_NAME_CHARS, false) {
@@ -238,7 +243,7 @@ impl NewBankAccount {
             match bank::check_iban(iban) {
                 AccountCheck::Valid => {
                     let expected = bank::czech_iban(&self.account_number, &self.bank_code);
-                    if iban.starts_with("CZ") && expected.is_some_and(|e| &e != iban) {
+                    if expected.is_some_and(|e| &e != iban) {
                         issues.push(Issue::new(IssueCode::InvalidFormat, "bank_account.iban"));
                     }
                 }
@@ -341,5 +346,36 @@ mod tests {
         assert_eq!(profile.dic.as_deref(), Some("CZ12345679"));
         assert_eq!(profile.email, None);
         assert!(profile.validate().is_empty());
+    }
+
+    fn account_with_iban(iban: Option<&str>) -> NewBankAccount {
+        NewBankAccount {
+            label: "Main".into(),
+            account_number: "19-2000145399".into(),
+            bank_code: "0800".into(),
+            iban: iban.map(Into::into),
+            currency: Currency::Czk,
+            is_default: true,
+        }
+    }
+
+    #[test]
+    fn foreign_iban_next_to_a_czech_account_is_refused() {
+        // Valid on its own, but it is a different account than the printed one.
+        let issues = account_with_iban(Some("GB82WEST12345698765432")).validate();
+        assert_eq!(
+            issues,
+            [Issue::new(IssueCode::InvalidFormat, "bank_account.iban")]
+        );
+    }
+
+    #[test]
+    fn iban_of_the_same_czech_account_is_accepted() {
+        assert!(account_with_iban(None).validate().is_empty());
+        assert!(
+            account_with_iban(Some("CZ6508000000192000145399"))
+                .validate()
+                .is_empty()
+        );
     }
 }
