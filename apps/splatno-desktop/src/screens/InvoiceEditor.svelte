@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../components/Icon.svelte";
   // Draft editor on the left, PDF preview on the right. Issued invoices
   // open read-only. Totals come from core (preview_totals) as the user types.
   import ErrorBox from "../components/ErrorBox.svelte";
@@ -507,11 +508,13 @@
                 </td>
                 <td>
                   <button
-                    class="link danger"
+                    class="remove"
+                    aria-label={m.removeLine}
+                    title={m.removeLine}
                     onclick={() => {
                       form?.lines.splice(i, 1);
                       touch();
-                    }}>{m.removeLine}</button
+                    }}><Icon name="trash" size={16} /></button
                   >
                 </td>
               </tr>
@@ -806,6 +809,10 @@
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
   }
+  /* The same size as the chips beside it. */
+  .tags-row .link {
+    font-size: var(--size-small);
+  }
   .tags-label {
     font-size: var(--size-caption);
     font-weight: var(--weight-bold);
@@ -855,6 +862,23 @@
   }
   .lines td:first-child {
     width: 100%;
+  }
+  .lines td:last-child,
+  .lines th:last-child {
+    padding-right: var(--space-3);
+  }
+  /* An icon, so the row keeps room for the description in the narrow
+     column next to the preview. */
+  .lines .remove {
+    width: var(--control-height);
+    padding: 0;
+    border-color: transparent;
+    background: none;
+    color: var(--text-muted);
+  }
+  .lines .remove:hover:not(:disabled) {
+    color: var(--negative);
+    background: var(--negative-subtle);
   }
   .lines .desc {
     min-width: 120px;

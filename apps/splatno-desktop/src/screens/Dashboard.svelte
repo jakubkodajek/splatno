@@ -206,7 +206,7 @@
               {#each data.overdue as row (row.id)}
                 <tr class="clickable" onclick={() => router.go({ name: "invoice", id: row.id })}>
                   <td class="mono">{row.number}</td>
-                  <td>{row.customer_name}</td>
+                  <td class="customer">{row.customer_name}</td>
                   <td class="negative nowrap">{date(row.due_date)}</td>
                   <td class="num">{money(row.total, row.currency)}</td>
                 </tr>
@@ -336,6 +336,11 @@
   }
   .nowrap {
     white-space: nowrap;
+  }
+  /* The name takes the free width, so number, date and amount stay on one
+     line in the half-width card. */
+  .customer {
+    width: 100%;
   }
   .warning {
     color: var(--warning);

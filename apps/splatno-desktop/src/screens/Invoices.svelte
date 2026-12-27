@@ -183,8 +183,8 @@
                 <span class="muted">{i18n.m.common.none}</span>
               {/if}
             </td>
-            <td>{date(row.issue_date)}</td>
-            <td>{date(row.due_date)}</td>
+            <td class="nowrap">{date(row.issue_date)}</td>
+            <td class="nowrap">{date(row.due_date)}</td>
             <td><StatusLabel status={row.status} overdue={row.overdue} /></td>
             <td class="muted">{i18n.m.actor[row.created_by]}</td>
             <td class="num">{money(row.total, row.currency)}</td>
@@ -211,7 +211,7 @@
     color: var(--text-muted);
   }
   .customer {
-    min-width: 140px;
+    min-width: 120px;
   }
   /* Up to three tags (core's limit) in a fixed-width column. Chips wrap
      onto a second line rather than widening the table, and a long name

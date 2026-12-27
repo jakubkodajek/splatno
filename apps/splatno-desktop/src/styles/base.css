@@ -20,8 +20,6 @@ body {
   font-size: var(--size-body);
   font-weight: var(--weight-regular);
   line-height: 1.45;
-  font-feature-settings: "tnum" 1;
-  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -132,6 +130,10 @@ button.link {
   font-size: inherit;
   text-align: left;
   justify-content: flex-start;
+}
+
+button.link.danger {
+  color: var(--negative);
 }
 
 button.link:hover:not(:disabled) {
@@ -273,9 +275,20 @@ th {
   color: var(--text-muted);
 }
 
+/* Figures line up in columns. Running text keeps Inter's proportional
+   figures: tabular ones spread dates like "5. 1. 2027" apart. */
+table,
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
 td.num,
 th.num {
   text-align: right;
+  white-space: nowrap;
+}
+
+td.nowrap {
   white-space: nowrap;
 }
 
@@ -368,10 +381,11 @@ section {
   font-size: var(--size-caption);
 }
 
-/* Identifiers (numbers, accounts, IBAN): Inter's tabular figures already
-   line up, and a second family looked out of place next to it. */
+/* Identifiers (numbers, accounts, IBAN): Inter's tabular figures line
+   them up. No slashed zero: next to proportional text it read as a
+   terminal font, and Czech documents do not use it. */
 .mono {
-  font-variant-numeric: tabular-nums slashed-zero;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
