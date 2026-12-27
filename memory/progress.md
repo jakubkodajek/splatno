@@ -218,3 +218,25 @@ Template:
 - Blockers / open questions: unchanged: no real bank request and no real
   keychain yet; what a wrong clock can still hide is listed in
   `docs/bank-sync.md`.
+
+## 2026-12-27 - fin-audit (financial correctness audit and fixes)
+- Done: audit of invoice money, VAT limits, dates, QR Platba, ISDOC, payment
+  matching, yearly totals and the obligations watchdog against primary
+  sources (ČSSZ, VZP, Finanční správa, ČBA). Fixed: 2026 yearly social
+  minimum (205 668), 2027 decisive amount (123 991), social rounding order,
+  basic and electronic overview deadlines, 2026 flat tax amounts, misleading
+  set-aside share, future paid dates, cleared draft fields, a contact's due
+  days, month window, negative totals, IBAN of another account (save and
+  issue), ISDOC IBAN, QR mention in e-mails, account digits, SPAYD letters.
+- State: branch claude/project-thread-rbhbyl on top of ui-polish 5de86c7;
+  fmt, clippy, workspace tests, frontend and MSRV pass locally on Linux;
+  cargo-deny not run (no dependency changed). A fresh reviewer read the
+  diff; its blocker and should-fix findings are fixed.
+- Next: Jakub decides the open items: received-amount model (part payments,
+  reversals, paid-date correction), tax regime per year, exemption from
+  social advances for new OSVČ, tax advances per year, supply date of
+  recurring January invoices, VAT mode by supply date, "daň odvede
+  zákazník". Re-check health-insurer overview dates for 2027 once published.
+- Blockers / open questions: nine old test expectations were corrected to
+  the published figures (listed in the PR); AGENTS rule 4 wants Jakub's
+  decision recorded there.
