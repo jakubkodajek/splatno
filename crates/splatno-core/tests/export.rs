@@ -239,3 +239,28 @@ fn a_failed_export_leaves_nothing_behind() {
     export::export_all(&mut db, Actor::Cli, parent.path(), noon()).expect_err("no such table");
     assert_eq!(std::fs::read_dir(parent.path()).expect("dir").count(), 0);
 }
+
+/// The table is written with SQL, so this checks the export alone.
+#[test]
+fn exports_the_update_setting() {
+    let (mut db, _) = ready_db();
+    let parent = tempfile::tempdir().expect("tempdir");
+    let before = export::export_now(&mut db, Actor::Cli, parent.path()).expect("export");
+    let json = read_json(&before);
+    assert_eq!(
+        json.get("update_settings"),
+        Some(&serde_json::Value::Null),
+        "never saved"
+    );
+    db.conn()
+        .execute(
+            "INSERT INTO update_settings (id, check_on_start, updated_at) VALUES (1, 0, 'x')",
+            [],
+        )
+        .expect("setting");
+    let after = export::export_now(&mut db, Actor::Cli, parent.path()).expect("export");
+    assert_eq!(
+        read_json(&after)["update_settings"]["check_on_start"],
+        false
+    );
+}

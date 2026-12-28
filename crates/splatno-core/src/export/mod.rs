@@ -38,6 +38,7 @@ use crate::domain::pending::PendingAction;
 use crate::domain::profile::{BankAccount, Profile, VatModeChange};
 use crate::domain::recurring::RecurringTemplate;
 use crate::domain::tag::{InvoiceTag, Tag};
+use crate::domain::update_settings::UpdateSettings;
 use crate::error::{Error, Result};
 use crate::service::require_not_mcp;
 
@@ -83,6 +84,7 @@ pub const TABLES: &[(&str, Option<&str>)] = &[
     ("recurring_template_lines", Some("recurring_templates")),
     ("recurring_templates", Some("recurring_templates")),
     ("tags", Some("tags")),
+    ("update_settings", Some("update_settings")),
     ("vat_mode_history", Some("vat_mode_history")),
 ];
 
@@ -115,13 +117,15 @@ pub struct ExportData {
     pub bank_movements: Vec<MovementRecord>,
     pub bank_payment_links: Vec<PaymentLink>,
     pub bank_match_rejections: Vec<MatchRejection>,
-    /// This and the rest were added with schema 10. Templates have their
+    /// This and the next four were added with schema 10. Templates have their
     /// lines inside; `null` settings were never saved.
     pub recurring_templates: Vec<RecurringTemplate>,
     pub recurring_runs: Vec<db::recurring::RunRecord>,
     pub number_sequences: Vec<db::numbering::NumberSequence>,
     pub backup_settings: Option<BackupSettings>,
     pub obligation_settings: Option<ObligationSettings>,
+    /// Added with schema 11; `null` if never saved.
+    pub update_settings: Option<UpdateSettings>,
 }
 
 /// One issued invoice and the design it was printed with.
@@ -270,6 +274,7 @@ pub fn export_all(
             number_sequences: db::numbering::all(tx)?,
             backup_settings: db::backup_settings::stored(tx)?,
             obligation_settings: db::obligation_settings::stored(tx)?,
+            update_settings: db::update_settings::stored(tx)?,
         };
         Ok((data, payments))
     })?;

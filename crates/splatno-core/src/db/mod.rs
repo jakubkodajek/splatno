@@ -36,6 +36,7 @@ pub mod profile;
 pub mod recurring;
 mod sql;
 pub mod tags;
+pub mod update_settings;
 
 /// Current UTC time; the single clock for stored timestamps.
 pub(crate) use sql::now as sql_now;

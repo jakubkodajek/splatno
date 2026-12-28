@@ -4,6 +4,7 @@ use crate::db::{self, Database};
 use crate::domain::actor::Actor;
 use crate::domain::backup::BackupSettings;
 use crate::domain::obligations::ObligationSettings;
+use crate::domain::update_settings::UpdateSettings;
 use crate::error::{Result, check};
 use crate::service::require_not_mcp;
 
@@ -46,6 +47,28 @@ pub fn save_obligation_settings(
     db.write(|tx| {
         db::obligation_settings::save(tx, &settings)?;
         db::audit::record(tx, actor, "obligation_settings", "1", "save", &settings)?;
+        Ok(settings)
+    })
+}
+
+/// Whether the desktop app looks for a new version when it starts (on if
+/// never saved).
+pub fn update_settings(db: &Database) -> Result<UpdateSettings> {
+    db::update_settings::get(db.conn())
+}
+
+/// Turns the check for new versions at start on or off (ADR-0004). Not
+/// available to AI clients: one must not be able to keep the user on an old
+/// version.
+pub fn save_update_settings(
+    db: &mut Database,
+    actor: Actor,
+    settings: UpdateSettings,
+) -> Result<UpdateSettings> {
+    require_not_mcp(actor, "save_update_settings")?;
+    db.write(|tx| {
+        db::update_settings::save(tx, settings)?;
+        db::audit::record(tx, actor, "update_settings", "1", "save", &settings)?;
         Ok(settings)
     })
 }
