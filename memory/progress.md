@@ -317,6 +317,11 @@ Template:
   on offer, a closed database offers the install without a backup at once, a
   retry keeps the download, `publish` refuses a published release or a moved
   tag. The docs say which tokens the signing does not stop.
+- Review round 2 fixed: a late status answer no longer takes the cover off
+  during an install (`npm run check:updates` guards it), a download ends after
+  30 minutes, a failed install shows the window again; the setup in
+  `docs/releasing.md` has a new order of steps, tests the clipboard properly,
+  and says what a `gh` login left on the Mac allows.
 - Blockers / open questions: the release workflow refuses a tag until the
   public key is in `tauri.release.conf.json`. `features.json` has no item for
   updates; Jakub adds items. Whether macOS asks for the keychain again after an

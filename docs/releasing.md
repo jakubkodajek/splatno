@@ -49,21 +49,29 @@ A release has exactly nine files (V is the version):
    mistakes, not an attacker: a tag runs the `release.yml` of the commit it
    points at, so whoever can push a tag can also push a workflow without
    them.
-4. When the builds are done (about an hour), GitHub mails you that the run
-   waits for approval. **Approve only if the run's commit is the one you
-   tagged.** The tag's name is not enough: someone acting as you could move
-   the tag to a commit with a changed workflow, and that run looks the same.
-   In the clone where you made the tag, without fetching tags first:
+4. When the builds are done (about an hour), the run waits for your approval.
+   Look for it in the Actions tab; GitHub's documentation promises no mail for
+   this. **Approve only if the commit of the very run you have open is the
+   one you tagged.** The tag's name is not enough: someone acting as you could
+   move the tag to a commit with a changed workflow, and that run looks the
+   same. Do not look the run up in a list either: a changed workflow in
+   another file can also be called "Release". Take the number from the address
+   of the page where you are about to approve
+   (`.../actions/runs/<number>`), and in the clone where you made the tag,
+   without fetching tags first:
 
    ```sh
+   RUN=1234567890   # the number from the address
+   gh run view "$RUN" --repo jakubkodajek/splatno --json headSha,headBranch,status,url
    git rev-parse 'v0.2.0^{commit}'
-   gh run list --workflow release.yml --repo jakubkodajek/splatno --json databaseId,headBranch,headSha,status
    ```
 
-   The `headSha` of the waiting run must be exactly the commit the first
-   command prints. If it is not, or if you did not push the tag, reject the
-   run. Otherwise open the run > Review deployments > `release` > Approve and
-   deploy. The approval gives the job `sign` the update key. It can wait 30
+   `headSha` must be exactly the commit the last command prints. If it is
+   not, or if you did not push the tag, reject the run. Otherwise, on that same
+   page: Review deployments > `release` > Approve and deploy ([GitHub docs:
+   Reviewing
+   deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments)).
+   The approval gives the job `sign` the update key. It can wait 30
    days; a waiting run holds up the next release, so reject one you do not
    want.
 5. The workflow signs the files, checks the signatures as an installed app
@@ -95,15 +103,17 @@ Get-FileHash -Algorithm SHA256 *-setup.exe
 The sums do not show who made a file: they come from the same place, so
 whoever replaced one could replace the other. The signature does. macOS and
 Windows apps check it before every update; **on Linux nothing checks it for
-you**, so do it before installing a `.deb`. In a clone of this repository
-(needs `minisign` and `jq`), with the `.deb` and its `.deb.sig` downloaded into
-`~/Downloads`:
+you**, so do it before installing a `.deb`. Take the public key from the copy
+you kept at the [setup](#one-time-setup), **not from this repository or the
+release page**: whoever can replace the `.deb` may be able to change `main` too.
+On the Linux computer save that one line once as `~/.tauri/splatno.key.pub`.
+Then, with the `.deb` and its `.deb.sig` downloaded into `~/Downloads` (needs
+`minisign`):
 
 ```sh
 V=0.2.0
 F=~/Downloads/Splatno_${V}_amd64.deb
-git show origin/main:apps/splatno-desktop/src-tauri/tauri.release.conf.json \
-  | jq -r .plugins.updater.pubkey | base64 -d > /tmp/splatno.pub
+base64 -d ~/.tauri/splatno.key.pub > /tmp/splatno.pub
 base64 -d "$F.sig" > /tmp/splatno.minisig
 minisign -V -p /tmp/splatno.pub -m "$F" -x /tmp/splatno.minisig
 ```
@@ -112,6 +122,12 @@ It must print `Signature and comment signature verified`, and the trusted
 comment must name this file and this version (`file:Splatno_0.2.0_amd64.deb`,
 `version:0.2.0`). The version matters: an old signed file is still signed. The
 `.dmg` has no signature; the `.exe` can be checked the same way.
+
+What this check leaves open: it is only as good as your copy of the public
+key, so someone who can change files on that computer can fool it. And it
+says that the file was signed with the key, not that it is harmless: a token
+that can approve the signing ([below](#what-protects-the-updates-from-a-stolen-token))
+gets a file through it.
 
 The `.dmg` needs macOS 13 or later (`minimumSystemVersion` in
 `tauri.conf.json`; Tauri's default is 10.13): the frontend is built for Safari
@@ -136,6 +152,9 @@ The updater is the official Tauri plugin, called from Rust only
   into the app, and whose signature names the offered version. The last point
   stops an old release from being offered as new. `latest.json` itself is
   not signed.
+- A download that takes longer than 30 minutes, or is silent for a minute,
+  ends with an error and can be tried again. Closing the window during the
+  download ends Splatno and installs nothing: the file is only in memory.
 - After the download it backs up, if a backup folder is set. If that fails it
   stops and asks. Then it waits until no command works with the database,
   installs and starts again. From the press to the end the window shows only
@@ -253,14 +272,20 @@ not covered.
   deployments](https://docs.github.com/en/rest/actions/workflow-runs#review-pending-deployments-for-a-workflow-run)).
   Nothing in `release.yml` can stop it either. What helps is not handing such
   a token out (step 8 of the setup) and two-factor sign-in on the account.
+- **Your `gh` login stays on the Mac.** `gh` keeps it in the system's credential
+  store, and every program that runs under your macOS account can use it by
+  calling `gh`, a local AI session included. So while you are logged in, such a
+  session is a token of the second kind, whatever token you gave it. Log `gh` out
+  when you do not need it (step 8).
 - **The first installation, and every one by hand,** trusts what the release
   page offers. So does every `.deb`, unless you check its signature as above.
 - **A freeze:** whoever can write to releases can mark an older one as the
   latest or delete the newest. Installed apps then say they are up to date.
   They never go back to an older version.
 
-This follows from GitHub's documentation (which permission each request needs is
-in the REST API pages above); it was not tried against GitHub.
+What the tokens can do follows from GitHub's documentation (which permission
+each request needs is in the REST API pages above), and what `gh` keeps from
+`gh auth login --help`; none of it was tried against GitHub.
 
 ## The update key
 
@@ -321,43 +346,83 @@ into a chat, a file of the repository or a log.
    Enter a new password when asked, one your password manager generated with
    20 characters or more. Do not leave out `-w` (the key
    would be printed), and do not pass the password with `-p` (it would stay in
-   the shell history). From now until step 6 build nothing on this computer
-   and start no AI session on it: the file could be copied.
+   the shell history). From now until the end of step 5 build nothing on this
+   computer and start no AI session on it: the file could be copied.
 2. Keep the content of `~/.tauri/splatno.key` **and** the password in the
    password manager, plus one offline copy (a USB stick in a drawer, say).
-   `pbcopy < ~/.tauri/splatno.key` puts the content into the clipboard of a
-   Mac.
-3. Print the public half with `cat ~/.tauri/splatno.key.pub`. This one line
-   is safe to share. Put it into `pubkey` in
-   `apps/splatno-desktop/src-tauri/tauri.release.conf.json` with a normal
-   pull request.
-4. On GitHub: Settings > Environments > New environment, name `release`.
-   - Required reviewers: yourself. "Prevent self-review" stays off.
+   Keep the one line of `~/.tauri/splatno.key.pub` there too: it is not
+   secret, and checking a `.deb` needs a copy from outside GitHub.
+
+   The clipboard is a weak spot. A clipboard manager, or a clipboard history of
+   macOS itself, may keep what you copy, and Handoff (Universal Clipboard) may
+   offer it on your other Apple devices. Turn these off until the end of step
+   5, and afterwards look into the history and delete the key and the password.
+   (General knowledge about macOS, not verified here.) If your password manager
+   can attach a file, attach the key file and leave the clipboard out.
+
+   ```sh
+   pbcopy < ~/.tauri/splatno.key
+   ```
+
+   Paste and save it in the password manager, then empty the clipboard at once:
+
+   ```sh
+   pbcopy < /dev/null
+   ```
+
+3. On GitHub: Settings > Environments > New environment, name `release`.
+   - Required reviewers: yourself. "Prevent self-review" stays off. Click
+     **Save protection rules**.
    - Untick "Allow administrators to bypass configured protection rules".
+     Click **Save protection rules** again.
    - Deployment branches and tags: Selected, add a **tag** rule `v*`.
 
+   Without the clicks on Save nothing is protected. Load the page again and
+   look that all three are still set, or ask GitHub:
+
+   ```sh
+   gh api repos/jakubkodajek/splatno/environments/release --jq '[.protection_rules[].type]'
+   ```
+
+   The answer must contain `required_reviewers` and `branch_policy`; it does
+   not show the administrators' bypass.
+
    Do this before the next step and before the first tag: GitHub makes a
-   missing environment by itself, without any protection ([GitHub docs:
-   Deployments and
-   environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
-5. Put the key into that environment, not into the repository's secrets:
+   missing environment by itself, without any protection ([GitHub docs: Managing
+   environments for
+   deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
+   which also describes the clicks above).
+4. Put the key into that environment, not into the repository's secrets:
 
    ```sh
    gh secret set TAURI_SIGNING_PRIVATE_KEY --env release --repo jakubkodajek/splatno < ~/.tauri/splatno.key
    gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release --repo jakubkodajek/splatno
    ```
 
-   The second command asks for the value. The web form (Environments >
-   `release` > Add environment secret) works too.
-6. Delete the key file, once both copies are checked. Copy the key out of the
-   password manager into the clipboard, then on a Mac:
+   The second command asks for the value. Paste it from the password manager,
+   do not type it from memory: then the first signing also proves that the
+   stored password is right. (If it fails, start again with a new key; no
+   installed app depends on this one yet.) The web form (Environments >
+   `release` > Add environment secret) works too, but the key then goes through
+   the clipboard.
+5. Delete the key file, once both copies are checked. Empty the clipboard
+   first, or the check could find the key from step 2 there and prove nothing:
 
    ```sh
-   [ "$(pbpaste)" = "$(cat ~/.tauri/splatno.key)" ] && echo "password manager: same"
-   cmp ~/.tauri/splatno.key /Volumes/USB/splatno.key && echo "offline copy: same"
+   pbcopy < /dev/null
    ```
 
-   Only if both say "same" (put the real path of the offline copy in):
+   Now copy the key out of the password manager, then:
+
+   ```sh
+   K=~/.tauri/splatno.key
+   [ -s "$K" ] && [ "$(pbpaste)" = "$(cat "$K")" ] && echo "password manager: same"
+   [ -s "$K" ] && cmp "$K" /Volumes/USB/splatno.key && echo "offline copy: same"
+   ```
+
+   If you attached the file instead, save the attachment under another name,
+   compare it with `cmp` like the offline copy, and delete it. Only if both say
+   "same" (put the real path of the offline copy in):
 
    ```sh
    rm ~/.tauri/splatno.key
@@ -366,20 +431,39 @@ into a chat, a file of the repository or a log.
 
    A backup of this computer (Time Machine) made meanwhile may still hold the
    file. The password protects it there. The public half,
-   `~/.tauri/splatno.key.pub`, may stay.
+   `~/.tauri/splatno.key.pub`, stays.
+6. Print the public half with `cat ~/.tauri/splatno.key.pub`. This one line
+   is safe to share. Put it into `pubkey` in
+   `apps/splatno-desktop/src-tauri/tauri.release.conf.json` with a normal
+   pull request, and look that the merged line is the one you printed.
 7. Restrict who can make version tags: Settings > Rules > Rulesets > New tag
    ruleset, target `v*`, with Restrict creations, Restrict updates and
-   Restrict deletions, bypass: Repository admin ([GitHub docs: About
-   rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)).
+   Restrict deletions, bypass: Repository admin. Set **Enforcement status** to
+   **Active**: a new ruleset is "Disabled" and does nothing until you do
+   ([GitHub docs: Creating rulesets for a
+   repository](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)).
    This does not stop your own tokens, because you are an administrator.
 8. Give AI sessions and tools a token of their own, never your `gh` login: a
    fine-grained personal access token for this repository only, **without**
    the permissions Administration (changes the environment's rules),
    Deployments (approves a waiting run), Environments and Secrets (replace the
    key) and Workflows. Contents and Pull requests are enough for normal work.
-   A session that works
-   under your own login can do all you can, so do not run one while a release
-   waits for approval.
+
+   The token alone is not enough on this Mac: the login you used in steps 3
+   and 4 is still there, and a local AI session can use it. So log out:
+
+   ```sh
+   gh auth logout
+   ```
+
+   This removes the login from the computer but does not revoke it on GitHub
+   (`gh auth logout --help` says how to do that too). Git may keep a login of
+   its own for `github.com` in the Keychain; `gh auth logout` is not known to
+   remove that one. For `gh run view` when publishing log in again, or give `gh`
+   the restricted token in `GH_TOKEN` (not tried), and approve in the browser.
+   A session that works under your own login, or may use a browser where you
+   are signed in to GitHub, can do all you can, so do not run one while a
+   release waits for approval.
 9. Make published releases unchangeable: Settings > General > section
    "Releases" > **Enable release immutability** ([GitHub docs: Preventing
    changes to your
