@@ -300,3 +300,20 @@ Template:
   expectations in `tests/bank_payments.rs` for Jakub (AGENTS.md rule 4).
 - Blockers / open questions: money that replaces a reversed payment outside
   the connected bank account cannot be recorded.
+
+## 2026-12-28 - app-updates
+- Done: in-app updates (ADR-0004). Core: migration 0011_update_settings,
+  `service::settings::save_update_settings`. Desktop: `updates.rs`, the gate
+  in `state.rs`, five commands, Nastavení > Aktualizace, the notice in the
+  sidebar. Release workflow: jobs `sign` (environment `release`) and a
+  verifying `publish`, nine files, tested by `scripts/test_release.py`.
+- State: branch claude/project-thread-r2rj1i, not pushed. The macOS and
+  Windows installs, the job `build` and a real update have not run.
+- Next: Jakub does the one-time setup in `docs/releasing.md` (key,
+  environment `release`, tag ruleset) before the tag v0.2.0; then a small
+  0.2.1 to try a real update on the Mac first.
+- Blockers / open questions: the release workflow refuses a tag until the
+  public key is in `tauri.release.conf.json`. `features.json` has no item for
+  updates; Jakub adds items. `AGENTS.md` and `memory/project-context.md` still
+  say that ARES and Fio are the only network calls; the change is proposed to
+  Jakub.

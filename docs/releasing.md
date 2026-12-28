@@ -3,10 +3,23 @@
 A release is a set of installers for the desktop app in a GitHub release of
 this repository: a `.dmg` for macOS (one universal build for Apple
 silicon and Intel), an NSIS `-setup.exe` for Windows and a `.deb` for
-Linux, with a `SHA256SUMS` file. `.github/workflows/release.yml` builds them
-when a version tag is pushed. The workflow follows the release workflow of
-Jakub's Buzzdome repository, without its update signing key (Splatno has no
-auto-updater, see below).
+Linux, with what installed apps need to update themselves.
+`.github/workflows/release.yml` builds and signs them when a version tag is
+pushed. The workflow follows the release workflow of Jakub's Buzzdome
+repository. Before the first release do the [one-time
+setup](#one-time-setup); until then the workflow refuses to release.
+
+A release has exactly nine files (V is the version):
+
+| File | For |
+| --- | --- |
+| `Splatno_V_universal.dmg` | installing on a Mac |
+| `Splatno_V_x64-setup.exe` | installing and updating on Windows |
+| `Splatno_V_amd64.deb` | installing on Linux |
+| `Splatno_V_universal.app.tar.gz` | updating on a Mac |
+| three `.sig` files | the signatures of the `.exe`, the `.deb` and the `.app.tar.gz` |
+| `latest.json` | tells installed apps what the newest version is |
+| `SHA256SUMS` | checking a download by hand |
 
 ## Publish a new version
 
@@ -31,13 +44,31 @@ auto-updater, see below).
 3. The workflow refuses a tag that does not name the version the commit
    declares, a commit that is not on `main` or whose CI run for the push to
    `main` has not passed, and a version that is not higher than every
-   published release. It then builds the three installers and adds them,
-   with `SHA256SUMS`, to a **draft** release. These checks catch mistakes,
-   not an attacker: a tag runs the `release.yml` of the commit it points
-   at, so whoever can push a tag can also push a workflow without them.
-4. Look at the draft (Releases > the draft), and publish it by hand. A run
-   that failed can be run again from the Actions tab ("Re-run all jobs");
-   it starts from a fresh draft.
+   published release, and an update key that is missing or malformed. It
+   then starts a **draft** release and builds the files. These checks catch
+   mistakes, not an attacker: a tag runs the `release.yml` of the commit it
+   points at, so whoever can push a tag can also push a workflow without
+   them.
+4. When the builds are done (about an hour), GitHub mails you that the run
+   waits for approval. Open the run > Review deployments > `release` >
+   Approve and deploy. **Approve only if you pushed that tag yourself.** The
+   approval gives the job `sign` the update key. It can wait 30 days; a
+   waiting run holds up the next release, so reject one you do not want.
+5. The workflow signs the files, checks the signatures as an installed app
+   would, and fills the draft. Look at it (Releases > the draft): nine files,
+   the right version and notes. Then publish it with **Set as the latest
+   release** ticked. Only publishing makes installed apps see it; they never
+   see a draft or a pre-release.
+
+A run that failed can be run again from the Actions tab ("Re-run all
+jobs"); it starts from a fresh draft.
+
+The app shows the notes from the tag message. Editing the draft's text on
+GitHub does not change them, because they are in `latest.json` already.
+
+If a migration in the release breaks an older Splatno that still runs (an AI
+app keeps its `mcp` process), say in the notes that AI apps must be closed
+before the update.
 
 To check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing` on
 macOS, `sha256sum -c SHA256SUMS --ignore-missing` on Linux. On Windows, in
@@ -55,6 +86,43 @@ macOS 11 and 12 got Safari 16 only as an update (Apple, [Safari 16
 release notes](https://developer.apple.com/documentation/safari-release-notes/safari-16-release-notes)
 and [16.1](https://developer.apple.com/documentation/safari-release-notes/safari-16_1-release-notes)).
 
+## How installed apps update
+
+The updater is the official Tauri plugin, called from Rust only
+([ADR-0004](adr/0004-in-app-updates.md), `src-tauri/src/updates.rs`).
+
+- Once per start, and on the button in Nastavení > Aktualizace, the app asks
+  GitHub for `releases/latest/download/latest.json` of this repository. The
+  check at start can be turned off there. GitHub sees the IP address; no data
+  of the user are sent.
+- Nothing is downloaded or installed until the user presses "Stáhnout a
+  nainstalovat".
+- The app installs only a file that comes from this repository's releases
+  over HTTPS, is newer, is signed with the key whose public half is built
+  into the app, and whose signature names the offered version. The last point
+  stops an old release from being offered as new. `latest.json` itself is
+  not signed.
+- After the download it backs up, if a backup folder is set. If that fails it
+  stops and asks. Then it waits until no command works with the database,
+  installs and starts again.
+- Data are outside the installed program on every system, and an update runs
+  no uninstaller.
+- **Linux** gets a notice and a link to the release page, no installation:
+  when the system's password prompt is cancelled, the plugin asks for the
+  sudo password itself, and `dpkg -i` does not install new dependencies. The
+  `.deb` is signed and listed all the same.
+- A development build, and one made without a key, has no updater.
+
+A running `splatno-desktop mcp` (started by an AI app) keeps the old version
+on macOS and Linux until the AI app restarts. On Windows the installer ends
+it, and the AI app has to be restarted. The app says so before the button.
+
+The macOS app is only ad-hoc signed, so after an update the keychain may ask
+again whether Splatno may read the Fio token. This, and an update on a real Mac
+or Windows computer, can be tried only with the release after the first
+one: make a small second release soon after it, and try it before relying on
+updates.
+
 ## How the workflow keeps a compromised dependency out of reach
 
 The threat is a dependency (a Rust crate, an npm package or a GitHub
@@ -69,9 +137,18 @@ What runs the dependencies' code, and what it can reach:
   the Tauri CLI). Its token can only read the repository (`contents:
   read`), it has no secret, and the checkout does not leave the token in
   `.git/config` (`persist-credentials: false`).
+  On macOS it signs with a key made on the spot and thrown away, because
+  the bundler makes the `.app.tar.gz` only together with a signature.
 - The jobs that can write (`prepare` creates the draft, `publish` uploads
   the files) check out nothing, build nothing and use no action: only the
-  runner's own `git`, `gh`, `jq` and `sha256sum`.
+  runner's own tools (`gh`, `jq`, `sha256sum`) and, in `publish`, `minisign`
+  from Ubuntu's archive.
+- The job `sign` alone can read the update key, and only after your
+  approval. It compiles nothing, uses no action and cannot write to the
+  repository; one step sees the key. It does run one dependency, the Tauri
+  CLI from `package-lock.json`, which makes the signatures.
+- `publish` takes the signatures as text and checks them against the public
+  key in the tagged commit before it uploads anything.
 - The release build uses no cache. A cache can hold files that another run
   put there, and nothing checks them.
 - Every action is pinned to a full commit SHA. The release workflow uses
@@ -105,38 +182,37 @@ What this does **not** do:
 - A build leg that runs malicious code with the runner's privileges could,
   in principle, take the run's internal Actions token from the runner
   process and replace another leg's artifact. It still cannot write to the
-  repository or the release. The job `publish` accepts exactly the three
-  expected file names and nothing else.
+  repository or the release. The jobs `sign` and `publish` accept exactly
+  the four expected file names and nothing else.
+- The signature says where a file came from, not that it is harmless: what
+  a malicious build leg made gets signed too.
 - Code that a dependency's own author shipped in a version that is in the
   lock file is in the app. The defence there is the lock file, the 7-day
   wait, `cargo deny`, and reading the lock-file diff of a dependency pull
   request before merging it.
 
-## Why there is no approval step or update signing
+`scripts/test_release.py` (CI job `agent-config`, `make release-test`) runs the
+shell steps of `prepare`, `sign` and `publish` with a fake GitHub and real
+signatures, and checks what they refuse. The job `build` and GitHub itself are
+not covered.
 
-Buzzdome's installed apps update themselves, so its releases are signed
-with a key that a GitHub environment guards behind a required reviewer.
-Splatno has neither:
+## The update key
 
-- It has no auto-updater, so there is no key whose theft would let anyone
-  push an update to an installed app. An updater would also be another
-  network call, and the project allows only ARES and the Fio API.
-- The workflow was written while the repository was private, where GitHub
-  Free and Pro give environments no required reviewers ([GitHub docs:
-  Deployments and
-  environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
-  The draft release is the approval step instead: nothing is published
-  until you publish it.
+The private key and its password exist in two places: the GitHub environment
+`release`, and your password manager with an offline copy.
 
-- GitHub's artifact attestations (signed build provenance) were not
-  available while the repository was private ([GitHub docs: Use artifact
-  attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)).
-  The repository is public now, so adding them to the job `publish` with
-  `actions/attest-build-provenance` is an open follow-up.
+- **Lost:** no installed app can be updated again. Make a new key, put its
+  public half into `tauri.release.conf.json`, release, and install that
+  version by hand on every computer.
+- **Leaked:** whoever has it and can also publish a release of this
+  repository can push an update to the apps. Delete the two secrets, check
+  the published releases, then do the same as for a lost key.
 
-If Splatno ever gets an updater, add a separate signing job like
-Buzzdome's `sign`: on its own runner, with the key in an environment, and
-with no compilation and no action in it.
+Considered and left out: GitHub's artifact attestations (signed build
+provenance, [GitHub
+docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)).
+They need an action and an OIDC token in a pipeline whose privileged jobs use
+no action, and say little beyond a signature that you approve.
 
 ## Code signing
 
@@ -160,9 +236,51 @@ npm run tauri -- build --bundles deb --config src-tauri/tauri.release.conf.json 
 Use `--bundles app,dmg` on macOS and `--bundles nsis` on Windows. The
 files are in `target/release/bundle/` at the repository root.
 
-## One-time setup (optional)
+The app built this way has no updater while `pubkey` in
+`tauri.release.conf.json` is empty.
 
-- **Who may push tags.** A ruleset for tags `v*` (Settings > Rules >
-  Rulesets) can restrict who creates them ([GitHub docs: About
-  rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)). Claude sessions act as you, so the real check is
-  step 4: a draft you did not expect is deleted, not published.
+## One-time setup
+
+Do this once, before the first tag. The private key and its password never go
+into a chat, a file of the repository or a log.
+
+1. Make the key, on your own computer in `apps/splatno-desktop`:
+
+   ```sh
+   npm ci
+   npm run tauri -- signer generate -w ~/.tauri/splatno.key
+   ```
+
+   Enter a new, strong password when asked. Do not leave out `-w` (the key
+   would be printed), and do not pass the password with `-p` (it would stay in
+   the shell history).
+2. Keep `~/.tauri/splatno.key` **and** the password in the password manager,
+   plus one offline copy.
+3. Print the public half with `cat ~/.tauri/splatno.key.pub`. This one line
+   is safe to share. Put it into `pubkey` in
+   `apps/splatno-desktop/src-tauri/tauri.release.conf.json` with a normal
+   pull request.
+4. On GitHub: Settings > Environments > New environment, name `release`.
+   - Required reviewers: yourself. "Prevent self-review" stays off.
+   - Untick "Allow administrators to bypass configured protection rules".
+   - Deployment branches and tags: Selected, add a **tag** rule `v*`.
+
+   Do this before the next step and before the first tag: GitHub makes a
+   missing environment by itself, without any protection ([GitHub docs:
+   Deployments and
+   environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
+5. Put the key into that environment, not into the repository's secrets:
+
+   ```sh
+   gh secret set TAURI_SIGNING_PRIVATE_KEY --env release --repo jakubkodajek/splatno < ~/.tauri/splatno.key
+   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release --repo jakubkodajek/splatno
+   ```
+
+   The second command asks for the value. The web form (Environments >
+   `release` > Add environment secret) works too.
+6. Restrict who can make version tags: Settings > Rules > Rulesets > New tag
+   ruleset, target `v*`, with Restrict creations, Restrict updates and
+   Restrict deletions, bypass: Repository admin ([GitHub docs: About
+   rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)).
+   Claude sessions act as you, so the real checks are yours: the approval in
+   step 4 and the draft in step 5 of publishing.

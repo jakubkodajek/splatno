@@ -117,6 +117,20 @@ of the demo day its start-up download ends with "token missing", or "keychain
 not available" without a Secret Service, and Settings shows that error. Do not
 save a token on demo data; the next download would go to the real bank.
 
+## Updates (Aktualizace)
+
+A release build with a public key in `tauri.release.conf.json` looks for a
+newer release once per start and on the button in Settings, and installs it
+only when the user asks ([docs/releasing.md](../../docs/releasing.md),
+[ADR-0004](../../docs/adr/0004-in-app-updates.md)). A development build has no
+updater: the plugin is not registered, because without its configuration the
+app would not start. The window gets no events, so `lib/updates.svelte.ts`
+asks `update_status` while something runs. `src/updates.rs` takes the network
+and the installer through the trait `Source`, which the tests fake.
+
+An app started with `SPLATNO_DB` may open the default database after an update
+on Windows, because the installer starts it again.
+
 ## Security settings
 
 - CSP (`tauri.conf.json`): `default-src 'self'`, scripts and styles only from
@@ -124,7 +138,8 @@ save a token on demo data; the next download would go to the real bank.
   no frames, IPC as the only connection. The PDF preview arrives as PNG pages
   (`data:` images), because WebKitGTK on Linux cannot show a PDF inline.
 - No Tauri plugin is exposed to the window. `tauri-plugin-opener` is used
-  from Rust only (to open an issued PDF in the system viewer).
+  from Rust only (to open an issued PDF in the system viewer or the release
+  page in the browser), and so is `tauri-plugin-updater`.
 - `withGlobalTauri` is off and `freezePrototype` is on.
 - The ARES lookup runs in Rust; the IČO is checksum-validated before it is
   put into the URL. The requests to Fio run in Rust too, so the CSP needs
