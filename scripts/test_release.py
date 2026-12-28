@@ -94,7 +94,9 @@ if args[0] == "api":
     if path.startswith("git/ref/tags/"):
         answer({"object": {"type": "tag", "sha": "b" * 40}})
     elif path.startswith("git/tags/"):
-        answer({"object": {"sha": os.environ["GITHUB_SHA"]}, "message": os.environ["FAKE_NOTES"]})
+        moved = (fake / "tag-moved").exists()
+        commit = "c" * 40 if moved else os.environ["GITHUB_SHA"]
+        answer({"object": {"sha": commit}, "message": os.environ["FAKE_NOTES"]})
     elif path.startswith("contents/"):
         name, _, ref = path.removeprefix("contents/").partition("?ref=")
         ref = ref or option("-f")
@@ -126,7 +128,8 @@ elif args[:2] == ["release", "list"]:
 elif args[:2] == ["release", "view"]:
     if not release.is_dir():
         refuse("release not found")
-    answer({"isDraft": True, "body": notes.read_text("utf-8"), "tagName": args[2]})
+    draft = not (fake / "published").exists()
+    answer({"isDraft": draft, "body": notes.read_text("utf-8"), "tagName": args[2]})
 elif args[:2] == ["release", "create"]:
     if "--draft" not in args:
         refuse("published at once")
@@ -564,6 +567,27 @@ class Publish(ReleaseTest):
                 }.items()
             })
 
+    def refuses_after_approval(self, change):
+        """`change(release)` is what happened while the run waited."""
+        with self.release() as release:
+            self.passes(release, "prepare", "sign", "publish")
+            shutil.rmtree(release.fake / "release")
+            (release.fake / "release").mkdir()
+            change(release)
+            result = self.refuses(release, "publish")
+            self.assertIn("::error::", result.log)
+            self.assertEqual(release.released(), set(), "files were added")
+
+    def test_a_release_published_meanwhile_is_refused(self):
+        """Its files would be live at once, without a look at the draft."""
+        self.refuses_after_approval(lambda release: (release.fake / "published").touch())
+
+    def test_a_deleted_draft_is_refused(self):
+        self.refuses_after_approval(lambda release: (release.fake / "release").rmdir())
+
+    def test_a_tag_moved_meanwhile_is_refused(self):
+        self.refuses_after_approval(lambda release: (release.fake / "tag-moved").touch())
+
     def refuses_signature(self, name: str, forge):
         """`forge(release, file)` gives the text that replaces the signature."""
         with self.release() as release:
@@ -614,6 +638,24 @@ class Publish(ReleaseTest):
         ]:
             with self.subTest(comment):
                 self.refuses_signature(EXE, lambda release, file: release.key.sign(file, comment))
+
+
+class Make(unittest.TestCase):
+    def test_other_systems_skip_this_test_and_say_so(self):
+        """The steps need GNU tools and bash 4, so `make check` could never
+        pass on a Mac."""
+        with tempfile.TemporaryDirectory(prefix="splatno-make-") as folder:
+            for name, code in {"uname": "echo Darwin", "python3": "exit 9"}.items():
+                path = Path(folder, name)
+                path.write_text(f"#!/bin/sh\n{code}\n", "utf-8")
+                path.chmod(0o755)
+            done = subprocess.run(
+                ["make", "-C", ROOT, "release-test"], text=True, check=False,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env={**os.environ, "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"},
+            )
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("skipped", done.stdout)
 
 
 class Shape(unittest.TestCase):

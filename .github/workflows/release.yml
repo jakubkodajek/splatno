@@ -296,7 +296,8 @@ jobs:
           retention-days: 35
 
   # Waits for your approval, because only the environment "release" has the
-  # key. Approve it only if you pushed the tag.
+  # key. Approve it only if the run's commit is the one you tagged
+  # (docs/releasing.md).
   sign:
     needs: [prepare, build]
     runs-on: ubuntu-latest
@@ -444,6 +445,27 @@ jobs:
           verify "Splatno_${VERSION}_amd64.deb" "$DEB"
           verify "Splatno_${VERSION}_x64-setup.exe" "$EXE"
           verify "Splatno_${VERSION}_universal.app.tar.gz" "$APP"
+
+      # The run may have waited 30 days for the approval. Files added to a
+      # release that was published meanwhile would be live at once, without a
+      # look at the draft, and a tag that moved names another commit than the
+      # one the files were built from. Late in the job, so that little can
+      # change before the upload.
+      - name: Refuse a published release or a moved tag
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != true ]; then
+            echo "::error::The release $TAG is not a draft any more, so nothing was added to it."
+            exit 1
+          fi
+          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG")
+          sha=$(jq -r .object.sha <<< "$ref")
+          if [ "$(jq -r .object.type <<< "$ref")" = tag ]; then
+            sha=$(gh api "repos/$GH_REPO/git/tags/$sha" --jq .object.sha)
+          fi
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG has moved since it was pushed. Push the tag again to release."
+            exit 1
+          fi
 
       # What the installed apps ask for. The address is written out, not taken
       # from github.repository, which may spell the name with capitals; the

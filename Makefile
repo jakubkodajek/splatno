@@ -39,8 +39,12 @@ agents: ## Generated agent files are in sync with .claude/
 hooks: ## Claude Code hooks block what they should
 	bash scripts/test_hooks.sh
 
-release-test: ## The release workflow refuses what it should (Linux; needs minisign, jq, PyYAML)
-	python3 scripts/test_release.py
+release-test: ## The release workflow refuses what it should (Linux only; needs minisign, jq, PyYAML)
+	@if [ "$$(uname -s)" = Linux ]; then \
+		python3 scripts/test_release.py; \
+	else \
+		echo "release-test skipped: it needs Linux (GNU tools and bash 4). CI runs it."; \
+	fi
 
 check: agents hooks release-test frontend lint test ## Everything CI runs on Linux except deny and msrv
 
