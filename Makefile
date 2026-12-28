@@ -1,7 +1,7 @@
 # Convenience wrapper for humans, agents and CI on Linux and macOS (and Git
 # Bash on Windows). The cargo and npm commands in AGENTS.md are the source of
 # truth; CI runs them directly on three operating systems.
-.PHONY: setup fmt fmt-check lint test test-core frontend deny msrv agents hooks check dev
+.PHONY: setup fmt fmt-check lint test test-core frontend deny msrv agents hooks release-test check dev
 
 DESKTOP := apps/splatno-desktop
 LOCKED := --locked
@@ -39,7 +39,10 @@ agents: ## Generated agent files are in sync with .claude/
 hooks: ## Claude Code hooks block what they should
 	bash scripts/test_hooks.sh
 
-check: agents hooks frontend lint test ## Everything CI runs on Linux except deny and msrv
+release-test: ## The release workflow refuses what it should (Linux; needs minisign, jq, PyYAML)
+	python3 scripts/test_release.py
+
+check: agents hooks release-test frontend lint test ## Everything CI runs on Linux except deny and msrv
 
 dev: ## Desktop app in dev mode on the real database (see apps/splatno-desktop/README.md for demo data)
 	cd $(DESKTOP) && npm run tauri dev

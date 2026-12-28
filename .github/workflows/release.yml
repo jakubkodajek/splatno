@@ -1,16 +1,25 @@
 name: Release
 
-# Builds the desktop app when a version tag (v0.2.0, say) is pushed and puts
-# the installers into a draft GitHub release of this repository, with their
-# SHA-256 sums. You publish the draft by hand. How to release, and why it is
-# built this way: docs/releasing.md.
+# Builds the desktop app when a version tag (v0.2.0, say) is pushed, signs
+# the files that installed apps update from, and puts everything into a draft
+# GitHub release of this repository. You approve the signing and publish the
+# draft by hand. How to release, and why it is built this way:
+# docs/releasing.md.
 #
 # The threat this guards against is a compromised dependency (a crate, an
-# npm package or an action). Their code runs only in the job "build", while
-# it compiles the app: that job has a read-only token, no secret, and no
-# cache that another run could have filled. The jobs that can write to the
-# repository ("prepare" and "publish") check out nothing, build nothing and
-# use no action: only the runner's own git, gh, jq and sha256sum.
+# npm package or an action). Who holds what:
+#
+# - "prepare" can write to the repository (it makes the draft). It checks out
+#   nothing, builds nothing and uses no action.
+# - "build" runs the dependencies' code, while it compiles the app. It has a
+#   read-only token, no secret, and no cache another run could have filled.
+# - "sign" holds the update key, after you approve it (the environment
+#   "release"). It cannot write to the repository, compiles nothing and uses
+#   no action. The one dependency it runs is the Tauri CLI that signs.
+# - "publish" can write to the repository (it fills the draft) and has no
+#   secret. It runs no code from the repository and no action, only the
+#   runner's own tools and Ubuntu's minisign, with which it checks every
+#   signature against the public key of the tagged commit.
 on:
   push:
     tags: ["v*"]
@@ -84,6 +93,34 @@ jobs:
             exit 1
           fi
           echo "version=$tauri" >> "$GITHUB_OUTPUT"
+
+      # A release whose apps could not verify the next update would have to be
+      # replaced by hand on every computer.
+      - name: Refuse a build that could not update itself
+        env:
+          CONFIG: apps/splatno-desktop/src-tauri/tauri.release.conf.json
+        run: |
+          config=$(gh api "repos/$GH_REPO/contents/$CONFIG?ref=$GITHUB_SHA" --jq .content | base64 -d)
+          pubkey=$(jq -r '.plugins.updater.pubkey // ""' <<< "$config")
+          if [ -z "$pubkey" ]; then
+            echo "::error::There is no update key in $CONFIG yet. See \"One-time setup\" in docs/releasing.md."
+            exit 1
+          fi
+          # Two lines in base64: a comment and the key.
+          lines=()
+          if decoded=$(base64 -d 2>/dev/null <<< "$pubkey" | tr -d '\0'); then
+            mapfile -t lines <<< "$decoded"
+          fi
+          if [ ${#lines[@]} != 2 ] || ! [[ ${lines[1]} =~ ^RW[A-Za-z0-9+/]{54}$ ]]; then
+            echo "::error::The update key in $CONFIG is not the content of a .key.pub file."
+            exit 1
+          fi
+          if ! jq -e '.plugins.updater
+              | .endpoints == ["https://github.com/jakubkodajek/splatno/releases/latest/download/latest.json"]
+                and .requireSignedVersion == true' <<< "$config" > /dev/null; then
+            echo "::error::$CONFIG must name only this repository's latest.json and set requireSignedVersion."
+            exit 1
+          fi
 
       # Only a commit of main whose CI passed goes out.
       - name: Refuse a commit main's checks did not pass
@@ -201,12 +238,27 @@ jobs:
 
       # The app's own Tauri CLI (package-lock.json); cargo held to Cargo.lock.
       # Building runs the UI build first (beforeBuildCommand).
+      #
+      # A Mac updates from a .app.tar.gz, which the bundler makes only together
+      # with a signature. That one is by a key made here and thrown away; the
+      # job "sign" makes the real one. The other two update from the installer
+      # itself and need no key here.
       - name: Build and bundle
         working-directory: apps/splatno-desktop
         env:
           TARGET: ${{ matrix.target }}
           BUNDLES: ${{ matrix.bundles }}
-        run: npm run tauri -- build --ci --bundles "$BUNDLES" ${TARGET:+--target "$TARGET"} --config src-tauri/tauri.release.conf.json -- --locked
+        run: |
+          updater=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            npm run tauri -- signer generate --ci --force --write-keys "$RUNNER_TEMP/throwaway.key" > /dev/null
+            TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/throwaway.key")
+            export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=
+            updater=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+          fi
+          # ${updater[@]+...}: the bash 3.2 of macOS calls an empty array unset.
+          npm run tauri -- build --ci --bundles "$BUNDLES" ${TARGET:+--target "$TARGET"} \
+            --config src-tauri/tauri.release.conf.json ${updater[@]+"${updater[@]}"} -- --locked
 
       - name: Name the files as the release does
         env:
@@ -227,21 +279,103 @@ jobs:
           case "$RUNNER_OS" in
             Linux) only "Splatno_${VERSION}_amd64.deb" "$bundle"/deb/*.deb ;;
             Windows) only "Splatno_${VERSION}_x64-setup.exe" "$bundle"/nsis/*-setup.exe ;;
-            macOS) only "Splatno_${VERSION}_universal.dmg" "$bundle"/dmg/*.dmg ;;
+            macOS)
+              only "Splatno_${VERSION}_universal.dmg" "$bundle"/dmg/*.dmg
+              only "Splatno_${VERSION}_universal.app.tar.gz" "$bundle"/macos/*.app.tar.gz
+              ;;
           esac
           ls -l out
 
-      - name: Hand the files to the job that publishes them
+      - name: Hand the files to the jobs that sign and publish them
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-${{ runner.os }}
           path: out/*
           if-no-files-found: error
-          retention-days: 7
+          # Longer than an approval of "sign" may take (30 days).
+          retention-days: 35
+
+  # Waits for your approval, because only the environment "release" has the
+  # key. Approve it only if you pushed the tag.
+  sign:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read # fetches the tagged commit
+      actions: read # downloads what the build jobs handed over
+    outputs:
+      deb: ${{ steps.sign.outputs.deb }}
+      exe: ${{ steps.sign.outputs.exe }}
+      app: ${{ steps.sign.outputs.app }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      # Without an action, and without a token: the repository is public.
+      - name: Fetch the tagged commit
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "https://github.com/$GH_REPO" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      # For the Tauri CLI: the version package-lock.json names, checked against
+      # its integrity hash, no install scripts.
+      - name: Install the Tauri CLI
+        working-directory: apps/splatno-desktop
+        run: npm ci --ignore-scripts
+
+      # Exactly the four files, nothing a build step may have added.
+      - name: Fetch the built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for os in Linux Windows macOS; do
+            gh run download "$GITHUB_RUN_ID" --name "installer-$os" --dir "artifacts/$os"
+          done
+          expected=(
+            "Splatno_${VERSION}_amd64.deb"
+            "Splatno_${VERSION}_x64-setup.exe"
+            "Splatno_${VERSION}_universal.dmg"
+            "Splatno_${VERSION}_universal.app.tar.gz"
+          )
+          found=$(find artifacts ! -type d -printf '%f\n' | sort)
+          if [ "$found" != "$(printf '%s\n' "${expected[@]}" | sort)" ]; then
+            echo "::error::Expected exactly ${expected[*]}, found: ${found//$'\n'/ }"
+            exit 1
+          fi
+          mkdir upload
+          find artifacts -type f -exec mv -t upload {} +
+          ls -l upload
+
+      # The only step that sees the key. A signature also covers the file's
+      # name and the version, so an old release cannot be passed off as new.
+      # The signatures go on as outputs: this job cannot write to the release.
+      - id: sign
+        name: Sign the files the apps update from
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
+            echo "::error::The environment \"release\" lacks TAURI_SIGNING_PRIVATE_KEY or its password. See docs/releasing.md."
+            exit 1
+          fi
+          # Signs `upload/$2` and hands the signature on as the output `$1`.
+          sign() {
+            local signature
+            node apps/splatno-desktop/node_modules/@tauri-apps/cli/tauri.js \
+              signer sign --app-version "$VERSION" "upload/$2" > /dev/null
+            signature=$(tr -d '\r\n' < "upload/$2.sig")
+            echo "$1=$signature" >> "$GITHUB_OUTPUT"
+          }
+          sign deb "Splatno_${VERSION}_amd64.deb"
+          sign exe "Splatno_${VERSION}_x64-setup.exe"
+          sign app "Splatno_${VERSION}_universal.app.tar.gz"
 
   # Builds nothing and runs no action and no code from the repository.
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -249,31 +383,95 @@ jobs:
       actions: read # downloads what the build jobs handed over
     env:
       GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      # Exactly the three installers, nothing a build step may have added.
+      # Exactly the four files, nothing a build step may have added.
       - name: Fetch the built files
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           for os in Linux Windows macOS; do
             gh run download "$GITHUB_RUN_ID" --name "installer-$os" --dir "artifacts/$os"
           done
-          expected=("Splatno_${VERSION}_amd64.deb" "Splatno_${VERSION}_x64-setup.exe" "Splatno_${VERSION}_universal.dmg")
-          found=$(find artifacts -type f | sort)
-          if [ "$(wc -l <<< "$found")" != ${#expected[@]} ]; then
-            echo "::error::Expected only ${expected[*]}, found: $found"
+          expected=(
+            "Splatno_${VERSION}_amd64.deb"
+            "Splatno_${VERSION}_x64-setup.exe"
+            "Splatno_${VERSION}_universal.dmg"
+            "Splatno_${VERSION}_universal.app.tar.gz"
+          )
+          found=$(find artifacts ! -type d -printf '%f\n' | sort)
+          if [ "$found" != "$(printf '%s\n' "${expected[@]}" | sort)" ]; then
+            echo "::error::Expected exactly ${expected[*]}, found: ${found//$'\n'/ }"
             exit 1
           fi
           mkdir upload
-          for name in "${expected[@]}"; do
-            file=$(find artifacts -type f -name "$name")
-            if [ -z "$file" ]; then
-              echo "::error::$name is missing; found: $found"
+          find artifacts -type f -exec mv -t upload {} +
+          ls -l upload
+
+      # From Ubuntu's own archive, whose packages apt checks.
+      - name: Install minisign
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+
+      # As the installed apps will do it: with the public key of the tagged
+      # commit, and the version has to be in what is signed.
+      - name: Refuse a signature the apps would refuse
+        env:
+          DEB: ${{ needs.sign.outputs.deb }}
+          EXE: ${{ needs.sign.outputs.exe }}
+          APP: ${{ needs.sign.outputs.app }}
+        run: |
+          gh api "repos/$GH_REPO/contents/apps/splatno-desktop/src-tauri/tauri.release.conf.json?ref=$GITHUB_SHA" --jq .content \
+            | base64 -d | jq -r .plugins.updater.pubkey | base64 -d > "$RUNNER_TEMP/update.pub"
+          # Checks the signature `$2` of `upload/$1` and puts it next to the file.
+          verify() {
+            local comment fields
+            if [ -z "$2" ] || ! base64 -d <<< "$2" > "$RUNNER_TEMP/one.minisig"; then
+              echo "::error::$1 has no signature."
               exit 1
             fi
-            mv "$file" upload/
-          done
-          ls -l upload
+            # Prints the signed comment, only if the signature is good.
+            if ! comment=$(minisign -V -Q -p "$RUNNER_TEMP/update.pub" -m "upload/$1" -x "$RUNNER_TEMP/one.minisig"); then
+              echo "::error::The signature of $1 is not by the key in tauri.release.conf.json. Is the secret the other half of it?"
+              exit 1
+            fi
+            fields=$(tr '\t' '\n' <<< "$comment" | grep -E '^(file|version):' | sort || true)
+            if [ "$fields" != "file:$1"$'\n'"version:$VERSION" ]; then
+              echo "::error::The signature of $1 is for something else: $comment"
+              exit 1
+            fi
+            printf '%s' "$2" > "upload/$1.sig"
+          }
+          verify "Splatno_${VERSION}_amd64.deb" "$DEB"
+          verify "Splatno_${VERSION}_x64-setup.exe" "$EXE"
+          verify "Splatno_${VERSION}_universal.app.tar.gz" "$APP"
+
+      # What the installed apps ask for. The address is written out, not taken
+      # from github.repository, which may spell the name with capitals; the
+      # apps know this one (src-tauri/src/updates.rs). The notes are the tag's
+      # message: editing the draft on GitHub does not change them here.
+      - name: Write latest.json
+        run: |
+          signature() { cat "upload/$1.sig"; }
+          deb="Splatno_${VERSION}_amd64.deb"
+          exe="Splatno_${VERSION}_x64-setup.exe"
+          app="Splatno_${VERSION}_universal.app.tar.gz"
+          notes=$(gh release view "$TAG" --json body --jq .body)
+          jq -n \
+            --arg version "$VERSION" --arg notes "$notes" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg base "https://github.com/jakubkodajek/splatno/releases/download/$TAG/" \
+            --arg deb "$deb" --arg deb_sig "$(signature "$deb")" \
+            --arg exe "$exe" --arg exe_sig "$(signature "$exe")" \
+            --arg app "$app" --arg app_sig "$(signature "$app")" \
+            '{
+              version: $version, notes: $notes, pub_date: $date,
+              platforms: {
+                "darwin-aarch64": {url: ($base + $app), signature: $app_sig},
+                "darwin-x86_64": {url: ($base + $app), signature: $app_sig},
+                "windows-x86_64": {url: ($base + $exe), signature: $exe_sig},
+                "linux-x86_64-deb": {url: ($base + $deb), signature: $deb_sig}
+              }
+            }' > upload/latest.json
+          cat upload/latest.json
 
       - name: Write the SHA-256 sums
         working-directory: upload
@@ -281,7 +479,7 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
 
-      # Stays a draft: nothing installs it on its own, and you publish it
-      # once you have looked at it (docs/releasing.md).
+      # Nine files. Stays a draft: installed apps see it only once you have
+      # looked at it and published it (docs/releasing.md).
       - name: Add the files to the draft
         run: gh release upload "$TAG" upload/* --clobber

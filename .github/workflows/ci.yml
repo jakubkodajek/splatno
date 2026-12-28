@@ -77,7 +77,7 @@ jobs:
   agent-config:
     name: AI agent configuration
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,6 +96,13 @@ jobs:
         run: shellcheck .claude/hooks/*.sh scripts/test_hooks.sh
       - name: Hooks block what they should
         run: bash scripts/test_hooks.sh
+      # Runs the shell steps of release.yml with a fake GitHub and a key made
+      # for the test: what they must refuse, and the files they let out.
+      - name: The release workflow refuses what it should
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign python3-yaml
+          python3 scripts/test_release.py
 
   fmt:
     name: rustfmt
