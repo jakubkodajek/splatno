@@ -791,7 +791,7 @@ export const cs = {
     restarts: "Splatno se po instalaci samo spustí znovu. Faktury a nastavení zůstanou.",
     saveFirst: "Nejdřív uložte rozepsané změny. Během stahování a instalace nejde se Splatnem pracovat.",
     closedNoBackup:
-      "Databázi teď nejde otevřít, proto se před instalací neudělá záloha. Instalace soubor s daty nemění.",
+      "Databázi teď nejde otevřít, proto se záloha před instalací neudělá. Instalace soubor s daty nemění.",
     linuxBackup: "Před instalací si zálohujte data.",
     linuxQuit:
       "Zavřete Splatno i AI aplikace, které ho používají, a po instalaci je spusťte znovu. Faktury a nastavení zůstanou.",
@@ -805,9 +805,11 @@ export const cs = {
       const mb = (bytes: number) => Math.round(bytes / 1_000_000);
       return total === null ? `${mb(done)} MB` : `${mb(done)} z ${mb(total)} MB`;
     },
+    closeWhileDownloading:
+      "Během stahování můžete okno zavřít. Splatno se tím ukončí a nic se nenainstaluje.",
     backingUp: "Zálohuji data…",
     waiting:
-      "Čekám, až Splatno dokončí rozdělanou práci, například stahování plateb. Pokud se počítač ptá na heslo ke Klíčence, odpovězte mu.",
+      "Čekám, až Splatno dokončí rozdělanou práci, například stahování plateb. Pokud se objevila výzva k zadání hesla ke Klíčence, vyplňte ji.",
     installing: "Instaluji. Splatno se za chvíli spustí znovu.",
     backupFailed: "Záloha před aktualizací se nepovedla, proto se nic nenainstalovalo.",
     withoutBackup: "Nainstalovat bez zálohy",

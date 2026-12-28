@@ -147,12 +147,13 @@
           <li>{m.linuxQuit}</li>
         </ul>
       {/if}
-      {#if noBackup && !closed}
-        <p class="warning">
-          {status.self_install ? m.noBackup : m.noBackupLinux}
-          <button class="link" onclick={() => openSection("backups")}>{i18n.m.backups.open}</button>
-        </p>
-      {/if}
+    {/if}
+    <!-- Also after a failure, where the button says "Zkusit znovu". -->
+    {#if offered && noBackup && !closed}
+      <p class="warning">
+        {status.self_install ? m.noBackup : m.noBackupLinux}
+        <button class="link" onclick={() => openSection("backups")}>{i18n.m.backups.open}</button>
+      </p>
     {/if}
     {#if closed && offered && status.self_install}
       <p class="warning">{m.closedNoBackup}</p>

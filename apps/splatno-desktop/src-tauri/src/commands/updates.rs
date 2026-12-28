@@ -15,7 +15,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{CommandError, CommandResult};
 use crate::state::AppState;
-use crate::updates::{Plugin, Status, Updates, WAIT_FOR_WORK, release_page};
+use crate::updates::{Plugin, Status, Updates, WAIT_FOR_WORK, after_install, release_page};
 
 /// What the update section shows.
 #[derive(Debug, Serialize)]
@@ -40,10 +40,10 @@ pub fn check_for_update(
     updates: State<'_, Updates>,
 ) -> CommandResult<UpdateStatus> {
     updates.begin_check()?;
-    std::thread::spawn(move || {
+    updates.started(std::thread::Builder::new().spawn(move || {
         let source = app.state::<Plugin>();
         app.state::<Updates>().run_check(source.inner(), Utc::now());
-    });
+    }));
     Ok(status(&state, &updates))
 }
 
@@ -59,18 +59,17 @@ pub fn install_update(
     without_backup: bool,
 ) -> CommandResult<UpdateStatus> {
     updates.begin_install(&version)?;
-    std::thread::spawn(move || {
-        let installed = app.state::<Updates>().run_install(
-            app.state::<Plugin>().inner(),
-            app.state::<AppState>().inner(),
-            without_backup,
-            WAIT_FOR_WORK,
-        );
-        // Not reached on Windows, where the installer restarts the app.
-        if installed {
-            app.restart();
-        }
-    });
+    updates.started(std::thread::Builder::new().spawn(move || {
+        let install = || {
+            app.state::<Updates>().run_install(
+                app.state::<Plugin>().inner(),
+                app.state::<AppState>().inner(),
+                without_backup,
+                WAIT_FOR_WORK,
+            )
+        };
+        after_install(install, || app.restart(), || show_window(&app));
+    }));
     Ok(status(&state, &updates))
 }
 
@@ -102,11 +101,61 @@ pub fn open_update_page(app: AppHandle, updates: State<'_, Updates>) -> CommandR
         })
 }
 
+fn show_window(app: &AppHandle) {
+    let shown = app.get_webview_window("main").map(|window| window.show());
+    if let Some(Err(error)) = shown {
+        eprintln!("splatno: cannot show the window again: {error}");
+    }
+}
+
 fn status(state: &AppState, updates: &Updates) -> UpdateStatus {
+    // First, because it may wait for another command: the status would be
+    // old by then.
+    let check_on_start = state
+        .with_db(|db| Ok(settings::update_settings(db)?.check_on_start))
+        .ok();
     UpdateStatus {
         status: updates.status(),
-        check_on_start: state
-            .with_db(|db| Ok(settings::update_settings(db)?.check_on_start))
-            .ok(),
+        check_on_start,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::updates::Phase;
+
+    /// An old status would take the cover off the window during an install.
+    #[test]
+    fn a_status_that_waited_for_the_database_is_not_old() {
+        let folder = std::env::temp_dir().join(format!("splatno-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).expect("temporary folder");
+        let state = AppState::open(Some(folder.join("splatno.db")));
+        let updates = Updates::new(true, true);
+        let (asking, asked) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let (state, updates) = (&state, &updates);
+            let answer = state
+                .with_db(|_| {
+                    let answer = scope.spawn(move || {
+                        asking.send(()).expect("the test waits");
+                        status(state, updates)
+                    });
+                    asked.recv().expect("started");
+                    // Time to get to the lock. Too little cannot fail the test.
+                    std::thread::sleep(Duration::from_millis(200));
+                    updates.begin_check()?;
+                    Ok(answer)
+                })
+                .expect("database");
+            let answer = answer.join().expect("status");
+            assert_eq!(answer.status.phase, Phase::Checking);
+            assert_eq!(answer.check_on_start, Some(true));
+        });
+        drop(state);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -738,6 +738,58 @@ fn a_panic_in_the_plugin_ends_the_action() {
     }
 }
 
+/// Whatever hid the window for the installer, a failure shows it again.
+#[test]
+fn only_a_failed_install_shows_the_window_again() {
+    let after = |install: &dyn Fn() -> bool| {
+        let then = Mutex::new(Vec::new());
+        let note = |what: &'static str| then.lock().expect("then").push(what);
+        after_install(install, || note("restart"), || note("show"));
+        then.into_inner().expect("then")
+    };
+    let bench = Bench::new();
+    let updates = with_update();
+    assert_eq!(
+        after(&|| install(&updates, &Fake::update(), &bench, false)),
+        ["restart"]
+    );
+
+    let bench = Bench::new();
+    for failing in [
+        Fake {
+            download: Err("update_offline"),
+            ..Fake::update()
+        },
+        Fake {
+            install: Err("update_install_failed"),
+            ..Fake::update()
+        },
+        Fake::update().during(|call| assert!(call != "install", "in the plugin")),
+    ] {
+        let updates = with_update();
+        assert_eq!(
+            after(&|| install(&updates, &failing, &bench, false)),
+            ["show"]
+        );
+        assert_eq!(updates.status().phase, Phase::Failed);
+    }
+}
+
+#[test]
+fn a_thread_that_does_not_start_ends_the_action() {
+    let updates = with_update();
+    let no_thread = || Err::<(), _>(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+    updates.begin_install("0.2.1").expect("free");
+    updates.started(Ok(()));
+    assert_eq!(updates.status().phase, Phase::Downloading);
+    updates.started(no_thread());
+    assert_failed(&updates, "internal");
+
+    updates.begin_check().expect("free again");
+    updates.started(no_thread());
+    assert_failed(&updates, "internal");
+}
+
 /// Windows ends the process inside `install`: a write under way would be
 /// cut off.
 #[test]

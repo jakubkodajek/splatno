@@ -37,7 +37,7 @@
   role="dialog"
   aria-modal="true"
   aria-labelledby="update-progress-title"
-  aria-describedby="update-progress-text"
+  aria-describedby="update-progress-text update-progress-hint"
   tabindex="-1"
   bind:this={box}
 >
@@ -52,6 +52,7 @@
       ></progress>
       <span class="muted mono">{m.megabytes(status.downloaded, status.total)}</span>
     </div>
+    <p class="hint" id="update-progress-hint">{m.closeWhileDownloading}</p>
   {/if}
 </div>
 

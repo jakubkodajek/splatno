@@ -184,7 +184,8 @@ load skills can read them as plain checklists.
 - Output tests (`tests/documents.rs`): SPAYD strings, QR, the stored PDF
   and its text extracted with `pdf-extract`, preview, export, e-mail text.
 - Desktop frontend: `svelte-check --fail-on-warnings`, the WCAG contrast
-  check of the design tokens, the production build (CI `frontend` job).
+  check of the design tokens, the order of the updater's answers
+  (`scripts/check-updates.mjs`), the production build (CI `frontend` job).
 - CI on every push to main, every PR (except docs-only ones) and weekly:
   rustfmt, clippy with `-D warnings`, tests on Linux, Windows and macOS,
   MSRV check, cargo-deny.

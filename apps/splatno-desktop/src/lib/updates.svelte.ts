@@ -19,6 +19,10 @@ let status = $state<UpdateStatus | null>(null);
 let pressed = $state<"check" | "install" | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let startUntil: number | undefined;
+/** Rust answers in any order, so an answer may be older than what is shown.
+ *  Every question takes a number, and a press or a change another when it
+ *  ends; an answer to `load` counts only while its number is the newest. */
+let newest = 0;
 
 function wait(): number | null {
   if (!status) return null;
@@ -42,9 +46,12 @@ function show(next: UpdateStatus): void {
 }
 
 async function load(): Promise<void> {
+  const number = ++newest;
   try {
-    show(await api.updateStatus());
+    const next = await api.updateStatus();
+    if (number === newest) show(next);
   } catch {
+    if (number !== newest) return;
     // Asked again only if something was running; it does not stop for us.
     const ms = wait();
     clearTimeout(timer);
@@ -54,8 +61,15 @@ async function load(): Promise<void> {
 
 async function press(what: "check" | "install", action: () => Promise<UpdateStatus>): Promise<void> {
   pressed = what;
+  newest++;
   try {
-    show(await action());
+    const next = await action();
+    newest++;
+    show(next);
+  } catch (e) {
+    // An answer that came meanwhile was ignored, so ask again.
+    void load();
+    throw e;
   } finally {
     pressed = null;
   }
@@ -79,6 +93,13 @@ export const updates = {
   install: (version: string, withoutBackup: boolean): Promise<void> =>
     press("install", () => api.installUpdate(version, withoutBackup)),
   async setCheckOnStart(on: boolean): Promise<void> {
-    show(await api.setUpdateCheck(on));
+    newest++;
+    try {
+      await api.setUpdateCheck(on);
+      // Only the switch: the rest of the answer may be older than a press.
+      if (status) status = { ...status, check_on_start: on };
+    } finally {
+      void load();
+    }
   },
 };

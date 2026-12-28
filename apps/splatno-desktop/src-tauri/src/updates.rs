@@ -6,6 +6,7 @@
 //! when the user presses the button for the version the window showed.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -32,9 +33,11 @@ pub const WAIT_FOR_WORK: Duration = Duration::from_secs(30);
 
 /// Limit for the whole request of a check.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
-/// Limit for a silence on the line. A download has no limit as a whole, so a
-/// slow line gets there and a dead one ends.
+/// Limit for a silence on the line.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// Limit for a whole download, because the window is covered meanwhile and a
+/// line that only trickles is never silent. Enough for 35 MB at 20 kB/s.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 const DOWNLOADS: &str = "https://github.com/jakubkodajek/splatno/releases/download/";
 const RELEASE_PAGE: &str = "https://github.com/jakubkodajek/splatno/releases/tag/v";
@@ -339,12 +342,36 @@ impl Updates {
         }
     }
 
+    /// Ends the action that has begun if the thread for its work did not
+    /// start.
+    pub fn started<T>(&self, thread: std::io::Result<T>) {
+        if let Err(error) = thread {
+            eprintln!("splatno: cannot start a thread for the update: {error}");
+            self.fail("internal", false);
+        }
+    }
+
     fn fail(&self, code: &str, backup_failed: bool) {
         let mut status = self.lock();
         status.phase = Phase::Failed;
         status.error = Some(code.to_owned());
         status.backup_failed = backup_failed;
     }
+}
+
+/// Runs `install`, then `restart` if it says that it installed. After any
+/// failure, also a panic, `show_window`: if something hid the window for the
+/// installer, the user would be left with an app that runs unseen. On
+/// Windows a successful install does not return, the installer restarts the
+/// app.
+pub fn after_install(
+    install: impl FnOnce() -> bool,
+    restart: impl FnOnce(),
+    show_window: impl FnOnce(),
+) {
+    // The panic is on stderr already, and `EndOnPanic` has ended the action.
+    let installed = std::panic::catch_unwind(AssertUnwindSafe(install)).unwrap_or(false);
+    if installed { restart() } else { show_window() }
 }
 
 /// Whether this build has an updater: a release build whose configuration
@@ -518,11 +545,12 @@ impl Source for Plugin {
         version: &str,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Vec<u8>, &'static str> {
-        let update = self
+        let mut update = self
             .update()
             .clone()
             .filter(|update| update.version == version)
             .ok_or("update_not_offered")?;
+        update.timeout = Some(DOWNLOAD_TIMEOUT);
         let mut downloaded = 0;
         let on_chunk = |length: usize, total| {
             downloaded += length as u64;

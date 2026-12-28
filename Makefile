@@ -24,8 +24,8 @@ test: ## Whole workspace (needs WebKitGTK on Linux and a built frontend)
 test-core: ## Core, keychain, MCP server and CLI only; no Tauri system libraries needed
 	cargo test -p splatno-core -p splatno-keychain -p splatno-mcp -p splatno-cli --all-features $(LOCKED)
 
-frontend: ## svelte-check, WCAG contrast check, production build
-	cd $(DESKTOP) && npm run check && npm run check:contrast && npm run build
+frontend: ## svelte-check, WCAG contrast check, update state check, production build
+	cd $(DESKTOP) && npm run check && npm run check:contrast && npm run check:updates && npm run build
 
 deny: ## Dependency audit (needs cargo-deny)
 	cargo deny check advisories bans licenses sources
