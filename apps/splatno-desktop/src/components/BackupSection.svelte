@@ -9,6 +9,9 @@
   import { errorMessage, i18n } from "../lib/i18n/index.svelte";
   import type { BackupStatus, CommandError } from "../lib/types";
 
+  /** `onsaved`: the folder was changed; the update section speaks of it. */
+  let { onsaved }: { onsaved?: () => void } = $props();
+
   let status = $state<BackupStatus | null>(null);
   let folder = $state("");
   let error = $state<CommandError | null>(null);
@@ -51,6 +54,7 @@
     const sent = folder;
     await run("save", () => api.setBackupFolder(sent));
     if (done !== "save") return;
+    onsaved?.();
     // What was typed during the save stays, and is not saved.
     if (folder === sent) folder = status?.folder ?? "";
     else done = null;

@@ -282,6 +282,7 @@ fn the_phases_have_stable_names() {
         (Phase::Available, "available"),
         (Phase::Downloading, "downloading"),
         (Phase::BackingUp, "backing_up"),
+        (Phase::Waiting, "waiting"),
         (Phase::Installing, "installing"),
         (Phase::Failed, "failed"),
     ] {
@@ -366,6 +367,62 @@ fn notes_are_plain_short_text() {
     check(&updates, &source);
     let notes = updates.status().notes.expect("notes");
     assert!(notes.starts_with('x') && notes.len() <= 4000);
+}
+
+/// The same characters as in core's check of free text: they show nothing,
+/// but can reorder or disguise the text around them.
+#[test]
+fn notes_lose_invisible_and_direction_characters() {
+    for c in [
+        '\u{061C}',
+        '\u{200B}',
+        '\u{200E}',
+        '\u{200F}',
+        '\u{2028}',
+        '\u{2029}',
+        '\u{2060}',
+        '\u{FEFF}',
+        '\u{E0041}',
+        '\u{E0100}',
+    ] {
+        assert_eq!(clean_notes(&format!("a{c}b")), "ab", "{c:?}");
+    }
+}
+
+/// The window shows the version and the release page is built from it.
+/// `release.yml` makes no other form than 1.2.3.
+#[test]
+fn only_a_plain_version_is_offered() {
+    for version in [
+        format!("0.2.1-{}", "a".repeat(1_000_000)),
+        format!("0.2.{}", "1".repeat(1_000_000)),
+        "0.2.1-beta.1".into(),
+        "0.2.1+build".into(),
+        "0.2".into(),
+        "0.2.1.0".into(),
+        "0..1".into(),
+        "v0.2.1".into(),
+        "0.2.1\u{202e}".into(),
+        "0.2.\u{0661}".into(),
+        String::new(),
+    ] {
+        let updates = Updates::new(true, true);
+        check(
+            &updates,
+            &Fake::finds(Ok(Some(Found { version, ..found() }))),
+        );
+        assert_failed(&updates, "update_invalid");
+        assert_eq!(updates.status().version, None);
+    }
+    for version in ["0.2.1", "10.20.30"] {
+        let updates = Updates::new(true, true);
+        let version = version.to_owned();
+        check(
+            &updates,
+            &Fake::finds(Ok(Some(Found { version, ..found() }))),
+        );
+        assert_eq!(updates.status().phase, Phase::Available);
+    }
 }
 
 #[test]
@@ -560,6 +617,125 @@ fn a_failed_install_reopens_the_app_and_can_be_retried() {
     bench.app.with_db(|_| Ok(())).expect("works again");
 
     assert!(install(&updates, &Fake::update(), &bench, false), "retry");
+}
+
+fn downloads(source: &Fake<'_>) -> usize {
+    let calls = source.calls();
+    calls.iter().filter(|c| c.starts_with("download")).count()
+}
+
+#[test]
+fn a_retry_after_a_failed_backup_does_not_download_again() {
+    let bench = Bench::new();
+    bench.backups(false);
+    let updates = with_update();
+    let source = Fake::update();
+    for _ in 0..2 {
+        assert!(!install(&updates, &source, &bench, false));
+        assert_failed(&updates, "backup_folder_missing");
+    }
+    assert!(install(&updates, &source, &bench, true));
+    assert_eq!(source.calls(), ["download 0.2.1", "install"]);
+}
+
+#[test]
+fn a_retry_after_waiting_in_vain_does_not_download_again() {
+    let bench = Bench::new();
+    let updates = with_update();
+    let source = Fake::update();
+    updates.begin_install("0.2.1").expect("free");
+    let installed = bench
+        .app
+        .with_own_db(|_| {
+            let limit = Duration::from_millis(20);
+            Ok(updates.run_install(&source, &bench.app, false, limit))
+        })
+        .expect("own connection");
+    assert!(!installed);
+    assert_failed(&updates, "update_busy");
+    assert!(install(&updates, &source, &bench, false));
+    assert_eq!(source.calls(), ["download 0.2.1", "install"]);
+}
+
+/// The window words the two differently: while waiting, answering a keychain
+/// prompt lets the install go on.
+#[test]
+fn waiting_for_running_work_is_a_phase_of_its_own() {
+    let bench = Bench::new();
+    let updates = with_update();
+    let source = Fake::update();
+    updates.begin_install("0.2.1").expect("free");
+    let (started, working) = mpsc::channel();
+    let (finish, finished) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let bench = &bench;
+        scope.spawn(move || {
+            let work = |_: &mut splatno_core::Database| {
+                started.send(()).expect("the test waits");
+                finished.recv().expect("told to finish");
+                Ok(())
+            };
+            bench.app.with_own_db(work).expect("work");
+        });
+        working.recv().expect("started");
+        let install = scope.spawn(|| updates.run_install(&source, &bench.app, false, SOON));
+        let deadline = std::time::Instant::now() + SOON;
+        while updates.status().phase != Phase::Waiting && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let phase = updates.status().phase;
+        let error = updates.begin_check().expect_err("still running");
+        finish.send(()).expect("the work waits");
+        assert_eq!(phase, Phase::Waiting);
+        assert_eq!(error.code, "update_in_progress");
+        assert!(install.join().expect("install"));
+    });
+    assert_eq!(updates.status().phase, Phase::Installing);
+}
+
+/// The kept file belongs to one check: the release may have been replaced
+/// since.
+#[test]
+fn a_new_check_or_a_failed_install_downloads_again() {
+    let bench = Bench::new();
+    bench.backups(false);
+    let updates = with_update();
+    let source = Fake::update();
+    assert!(!install(&updates, &source, &bench, false));
+    check(&updates, &source);
+    assert!(!install(&updates, &source, &bench, false));
+    assert_eq!(downloads(&source), 2, "after a check");
+
+    let source = Fake {
+        install: Err("update_install_failed"),
+        ..Fake::update()
+    };
+    assert!(!install(&updates, &source, &bench, true));
+    assert_eq!(downloads(&source), 0, "still kept");
+    assert!(!install(&updates, &source, &bench, true));
+    assert_eq!(downloads(&source), 1, "after a failed install");
+}
+
+/// The window's buttons are off while an action runs, so a phase that never
+/// ends would lock the updater until a restart.
+#[test]
+fn a_panic_in_the_plugin_ends_the_action() {
+    let bench = Bench::new();
+    for call in ["check", "download 0.2.1", "install"] {
+        let updates = with_update();
+        let source = Fake::update().during(|name| assert!(name != call, "in the plugin"));
+        let run = std::panic::AssertUnwindSafe(|| {
+            if call == "check" {
+                check(&updates, &source);
+            } else {
+                install(&updates, &source, &bench, false);
+            }
+        });
+        std::panic::catch_unwind(run).expect_err("the panic goes on");
+        assert_failed(&updates, "internal");
+        bench.app.with_db(|_| Ok(())).expect("the app works again");
+        updates.begin_check().expect("the updater is free");
+    }
 }
 
 /// Windows ends the process inside `install`: a write under way would be

@@ -776,6 +776,7 @@ export const cs = {
   updates: {
     title: "Aktualizace",
     notice: (version: string) => `Nová verze ${version}`,
+    noticeFailed: "Aktualizace se nepovedla",
     notChecked: "Od spuštění se aktualizace nekontrolovaly.",
     check: "Zkontrolovat aktualizace",
     checking: "Zjišťuji, jestli je nová verze…",
@@ -788,9 +789,16 @@ export const cs = {
     install: "Stáhnout a nainstalovat",
     openPage: "Otevřít stránku ke stažení",
     restarts: "Splatno se po instalaci samo spustí znovu. Faktury a nastavení zůstanou.",
-    saveFirst: "Nejdřív uložte rozepsané změny.",
+    saveFirst: "Nejdřív uložte rozepsané změny. Během stahování a instalace nejde se Splatnem pracovat.",
+    closedNoBackup:
+      "Databázi teď nejde otevřít, proto se před instalací neudělá záloha. Instalace soubor s daty nemění.",
+    linuxBackup: "Před instalací si zálohujte data.",
+    linuxQuit:
+      "Zavřete Splatno i AI aplikace, které ho používají, a po instalaci je spusťte znovu. Faktury a nastavení zůstanou.",
     quitAi: "Pokud používáte Splatno v AI aplikaci, ukončete ji a po aktualizaci ji spusťte znovu.",
     noBackup: "Zálohy nejsou nastavené, před instalací se žádná neudělá.",
+    noBackupLinux: "Zálohy nejsou nastavené.",
+    updating: (version: string) => `Aktualizace na verzi ${version}`,
     downloading: (version: string) => `Stahuji verzi ${version}…`,
     progress: "Průběh stahování",
     megabytes: (done: number, total: number | null) => {
@@ -798,9 +806,12 @@ export const cs = {
       return total === null ? `${mb(done)} MB` : `${mb(done)} z ${mb(total)} MB`;
     },
     backingUp: "Zálohuji data…",
+    waiting:
+      "Čekám, až Splatno dokončí rozdělanou práci, například stahování plateb. Pokud se počítač ptá na heslo ke Klíčence, odpovězte mu.",
     installing: "Instaluji. Splatno se za chvíli spustí znovu.",
     backupFailed: "Záloha před aktualizací se nepovedla, proto se nic nenainstalovalo.",
     withoutBackup: "Nainstalovat bez zálohy",
+    installWithoutBackup: "Stáhnout a nainstalovat bez zálohy",
     retry: "Zkusit znovu",
     notConfigured: "Tahle verze se aktualizovat neumí. Je to vývojové sestavení.",
     checkOnStart: "Kontrolovat nové verze při spuštění",
@@ -943,7 +954,7 @@ export const cs = {
     update_busy: "Splatno právě ukládá data nebo mluví s bankou. Zkuste to za chvíli.",
     update_installing: "Probíhá instalace nové verze. Počkejte, až se Splatno znovu spustí.",
     update_not_writable:
-      "Splatno nemůže přepsat samo sebe. Přesuňte ho do složky Aplikace, spusťte ho odtud a zkuste to znovu.",
+      "Splatno nemůže přepsat samo sebe. Na Macu ho přesuňte do složky Aplikace, spusťte ho odtud a zkuste to znovu. Ve Windows stáhněte novou verzi ze stránky na GitHubu a nainstalujte ji ručně.",
     update_install_failed: "Instalace se nepovedla. Zkuste to znovu, nebo si novou verzi stáhněte z GitHubu.",
     update_page_not_opened: "Stránku s novou verzí se nepodařilo otevřít v prohlížeči.",
     internal: "Neočekávaná chyba aplikace.",

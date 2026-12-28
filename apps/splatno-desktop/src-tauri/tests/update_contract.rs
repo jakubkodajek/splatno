@@ -131,15 +131,29 @@ fn every_update_code_is_worded() {
         "update_invalid",
         "update_signature_invalid",
         "update_in_progress",
+        "update_not_offered",
         "update_busy",
         "update_installing",
         "update_not_writable",
         "update_install_failed",
+        "update_page_not_opened",
     ]
     .into_iter()
     .filter(|code| !errors.contains(&format!("\n    {code}:")))
     .collect();
     assert!(missing.is_empty(), "no wording in cs.ts: {missing:?}");
+}
+
+/// On Windows the plugin runs this hook before it starts the installer, and
+/// its default hides every window. If the installer then does not start, the
+/// app would go on without one. Only the text can be checked here: the hook
+/// exists on Windows alone and needs a real installer.
+#[test]
+fn a_failed_installer_start_leaves_the_window_open() {
+    let updates = text(&["src", "updates.rs"]);
+    let (_, builder) = updates.split_once(".updater_builder()").expect("builder");
+    let (builder, _) = builder.split_once(".build()").expect("build");
+    assert!(builder.contains(".on_before_exit(|| ())"), "{builder}");
 }
 
 /// What an AI app starts must not be able to reach the updater

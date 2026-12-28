@@ -42,6 +42,8 @@
   let errors = $state<Record<string, CommandError | null>>({});
   let errorBoxes = $state<Record<string, ErrorBox | undefined>>({});
   let notices = $state<Record<string, boolean>>({});
+  /** Counts saves of the backup folder, which the update section speaks of. */
+  let backupSaves = $state(0);
 
   function blankAccount(): NewBankAccount {
     return {
@@ -501,7 +503,7 @@
     </section>
   {/if}
   <DesignsSection />
-  <BackupSection />
+  <BackupSection onsaved={() => (backupSaves += 1)} />
 
   <section>
     <h2>{m.appearance}</h2>
@@ -518,7 +520,7 @@
     <p class="hint">{m.laterNote}</p>
   </section>
 
-  <UpdateSection version={info.version} />
+  <UpdateSection version={info.version} {backupSaves} />
 
   <section>
     <h2>{m.data}</h2>

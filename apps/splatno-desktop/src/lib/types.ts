@@ -816,6 +816,7 @@ export type UpdatePhase =
   | "available"
   | "downloading"
   | "backing_up"
+  | "waiting"
   | "installing"
   | "failed";
 

@@ -186,11 +186,9 @@ if (fixtures.update_status) {
     "aktualni": {},
     "k-dispozici": offer,
     "linux": { ...offer, self_install: false },
-    "stahuji": { ...offer, phase: "downloading", downloaded: 12e6, total: 34e6 },
-    "zalohuji": { ...offer, phase: "backing_up" },
-    "instaluji": { ...offer, phase: "installing" },
     "zaloha-selhala": { ...failed, error: "backup_folder_missing", backup_failed: true },
     "instalace-selhala": { ...failed, error: "update_install_failed" },
+    "nejde-prepsat": { ...failed, error: "update_not_writable" },
     "offline": { phase: "failed", error: "update_offline" },
     "vyvojova": { configured: false },
   };
@@ -213,10 +211,22 @@ if (fixtures.update_status) {
     await updateSection.screenshot({ path: path.join(outDir, `9-aktualizace-${name}.png`) });
     console.log(`saved 9-aktualizace-${name}`);
   }
+  // An install covers the whole window.
+  const steps = {
+    "stahuji": { phase: "downloading", downloaded: 12e6, total: 34e6 },
+    "zalohuji": { phase: "backing_up" },
+    "cekam": { phase: "waiting" },
+    "instaluji": { phase: "installing" },
+  };
+  for (const [name, state] of Object.entries(steps)) {
+    await open({ ...offer, ...state });
+    await shot(`9-aktualizace-${name}`);
+  }
   await open(offer);
   await page.getByRole("button", { name: "Nová verze 0.2.1" }).click();
   await shot("9b-aktualizace-z-listy");
-  await open(offer, { db_error: "schema_too_new" });
+  // The switch cannot be read there.
+  await open({ ...offer, check_on_start: null }, { db_error: "schema_too_new" });
   await shot("9c-aktualizace-databaze-nejde-otevrit");
   await open({}, { db_error: null });
   await nav(/Nastavení/);

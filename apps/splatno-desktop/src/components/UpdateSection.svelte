@@ -11,7 +11,12 @@
   import type { CommandError } from "../lib/types";
   import { updates } from "../lib/updates.svelte";
 
-  let { version, closed = false }: { version: string; closed?: boolean } = $props();
+  // `backupSaves` changes when the backup folder was saved on this screen.
+  let {
+    version,
+    closed = false,
+    backupSaves = 0,
+  }: { version: string; closed?: boolean; backupSaves?: number } = $props();
 
   /** Why the last press was refused; a failure of the work itself is in the
    *  status. */
@@ -37,8 +42,7 @@
       : undefined,
   );
 
-  /** One sentence per phase. The numbers of a download are not in it, so a
-   *  screen reader is told once and not twice a second. */
+  /** One sentence per phase; UpdateProgress words those of an install. */
   const phaseText = $derived.by((): string => {
     if (!status) return "";
     switch (phase) {
@@ -50,13 +54,7 @@
         return m.upToDate(version, timestamp(status.checked_at));
       case "available":
         return status.self_install ? m.available(offered ?? "") : m.availableLinux(offered ?? "");
-      case "downloading":
-        return m.downloading(offered ?? "");
-      case "backing_up":
-        return m.backingUp;
-      case "installing":
-        return m.installing;
-      case "failed":
+      default:
         return "";
     }
   });
@@ -65,17 +63,17 @@
 
   // The missing backup folder is said before the button is pressed.
   $effect(() => {
-    if (closed || !offered || !status?.self_install) return;
+    void backupSaves;
+    if (closed || !offered) return;
     api
       .backupStatus()
       .then((backup) => (noBackup = backup.folder === null))
       .catch(() => (noBackup = false));
   });
 
-  // When what was started here ends, its button may be gone. The focus goes
-  // to the error, or to the heading, but only if the user has not moved on.
+  // When what was started here ends, its button may be gone, and an install
+  // took the focus (UpdateProgress). The focus goes to the error, or to the heading, but only if the user has not moved on.
   $effect(() => {
-    void phase;
     if (updates.running || !pressed) return;
     pressed = false;
     tick().then(() => {
@@ -127,16 +125,6 @@
   {:else if status}
     <!-- Always there: a live region announces only changes. -->
     <div role="status"><p>{phaseText}</p></div>
-    {#if phase === "downloading"}
-      <div class="progress">
-        <progress
-          aria-label={m.progress}
-          max={status.total ?? undefined}
-          value={status.total ? status.downloaded : undefined}
-        ></progress>
-        <span class="muted mono">{m.megabytes(status.downloaded, status.total)}</span>
-      </div>
-    {/if}
     <ErrorBox error={failure} title={failureTitle} bind:this={errorBox} />
 
     {#if phase === "available"}
@@ -149,38 +137,48 @@
       {#if status.self_install}
         <ul class="hint">
           <li>{m.restarts}</li>
-          <li>{m.saveFirst}</li>
+          <!-- With a closed database there is nothing to save. -->
+          {#if !closed}<li>{m.saveFirst}</li>{/if}
           <li>{m.quitAi}</li>
         </ul>
-        {#if noBackup}
-          <p class="warning">
-            {m.noBackup}
-            <button class="link" onclick={() => openSection("backups")}>{i18n.m.backups.open}</button>
-          </p>
-        {/if}
+      {:else}
+        <ul class="hint">
+          {#if !closed}<li>{m.linuxBackup}</li>{/if}
+          <li>{m.linuxQuit}</li>
+        </ul>
       {/if}
+      {#if noBackup && !closed}
+        <p class="warning">
+          {status.self_install ? m.noBackup : m.noBackupLinux}
+          <button class="link" onclick={() => openSection("backups")}>{i18n.m.backups.open}</button>
+        </p>
+      {/if}
+    {/if}
+    {#if closed && offered && status.self_install}
+      <p class="warning">{m.closedNoBackup}</p>
     {/if}
 
     <!-- aria-disabled, not disabled: the pressed button keeps the focus. -->
     <div class="toolbar">
       {#if offered && !status.self_install}
         <button class="primary" onclick={openPage}>{m.openPage}</button>
-      {:else if offered && phase === "failed"}
-        <button class="primary" onclick={() => install(false)}>{m.retry}</button>
-        {#if status.backup_failed}
+      {:else if offered}
+        <!-- No backup can be made of a closed database, so the choice is made
+             here and not after a download that would end at the backup. -->
+        <button class="primary" aria-disabled={updates.running} onclick={() => install(closed)}>
+          {closed ? m.installWithoutBackup : phase === "failed" ? m.retry : m.install}
+        </button>
+        {#if status.backup_failed && !closed}
           <button onclick={() => install(true)}>{m.withoutBackup}</button>
-        {:else if status.error === "update_install_failed"}
+        {:else if status.error === "update_install_failed" || status.error === "update_not_writable"}
           <button onclick={openPage}>{m.openPage}</button>
         {/if}
-      {:else if offered}
-        <button class="primary" aria-disabled={updates.running} onclick={() => install(false)}>
-          {m.install}
-        </button>
-      {:else}
-        <button aria-disabled={updates.running} onclick={check}>
-          {phase === "failed" ? m.retry : m.check}
-        </button>
       {/if}
+      <!-- One button in every state: with a version on offer too, because the
+           release may have been replaced or a newer one published. -->
+      <button aria-disabled={updates.running} onclick={check}>
+        {phase === "failed" && !offered ? m.retry : m.check}
+      </button>
     </div>
 
     {#if status.check_on_start !== null}
@@ -223,16 +221,6 @@
   ul {
     margin: 0;
     padding-left: var(--space-4);
-  }
-  .progress {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-  }
-  progress {
-    width: 280px;
-    max-width: 100%;
-    accent-color: var(--accent);
   }
   .warning {
     color: var(--warning);

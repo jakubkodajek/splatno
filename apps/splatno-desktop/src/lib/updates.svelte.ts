@@ -1,25 +1,39 @@
-// The updater's state, shared by the sidebar notice and Settings. The window
-// gets no events from Rust, so it asks while something runs.
+// The updater's state, shared by the sidebar notice, Settings and the cover
+// during an install. The window gets no events from Rust, so it asks while
+// something runs.
 
 import { api } from "./api";
 import type { UpdatePhase, UpdateStatus } from "./types";
 
-const RUNNING: readonly UpdatePhase[] = ["checking", "downloading", "backing_up", "installing"];
+const INSTALLING: readonly UpdatePhase[] = ["downloading", "backing_up", "waiting", "installing"];
+const RUNNING: readonly UpdatePhase[] = ["checking", ...INSTALLING];
 const POLL_MS = 500;
 /** While the check that runs when the app starts has not begun yet. */
 const POLL_START_MS = 2000;
+/** How long after the first answer that check may still begin. Later nothing
+ *  is to come, also when the switch in Settings is turned on. */
+const START_MS = 30_000;
 
 let status = $state<UpdateStatus | null>(null);
+/** From the press of a button until Rust has answered it. */
+let pressed = $state<"check" | "install" | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
+let startUntil: number | undefined;
 
 function wait(): number | null {
   if (!status) return null;
   if (RUNNING.includes(status.phase)) return POLL_MS;
-  const starting = status.phase === "idle" && status.configured && status.check_on_start === true;
+  const starting =
+    status.phase === "idle" &&
+    status.configured &&
+    status.check_on_start === true &&
+    startUntil !== undefined &&
+    performance.now() < startUntil;
   return starting ? POLL_START_MS : null;
 }
 
 function show(next: UpdateStatus): void {
+  startUntil ??= performance.now() + START_MS;
   // Unreadable while an install runs; the switch keeps its last position.
   status = { ...next, check_on_start: next.check_on_start ?? status?.check_on_start ?? null };
   clearTimeout(timer);
@@ -38,21 +52,32 @@ async function load(): Promise<void> {
   }
 }
 
+async function press(what: "check" | "install", action: () => Promise<UpdateStatus>): Promise<void> {
+  pressed = what;
+  try {
+    show(await action());
+  } finally {
+    pressed = null;
+  }
+}
+
 export const updates = {
   get status(): UpdateStatus | null {
     return status;
   },
   get running(): boolean {
-    return status !== null && RUNNING.includes(status.phase);
+    return pressed !== null || (status !== null && RUNNING.includes(status.phase));
+  },
+  /** From the press to the end. The app restarts then without asking, so the
+   *  window must not take any input meanwhile (App.svelte). */
+  get installing(): boolean {
+    return pressed === "install" || (status !== null && INSTALLING.includes(status.phase));
   },
   load,
   // These throw a CommandError when refused.
-  async check(): Promise<void> {
-    show(await api.checkForUpdate());
-  },
-  async install(version: string, withoutBackup: boolean): Promise<void> {
-    show(await api.installUpdate(version, withoutBackup));
-  },
+  check: (): Promise<void> => press("check", api.checkForUpdate),
+  install: (version: string, withoutBackup: boolean): Promise<void> =>
+    press("install", () => api.installUpdate(version, withoutBackup)),
   async setCheckOnStart(on: boolean): Promise<void> {
     show(await api.setUpdateCheck(on));
   },

@@ -48,7 +48,8 @@ pub fn check_for_update(
 }
 
 /// Starts downloading and installing `version`, the one the window showed.
-/// `without_backup` is the user's answer after the backup failed.
+/// `without_backup` is the user's answer after the backup failed, or before
+/// the download when the database is closed and no backup can be made.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn install_update(
     app: AppHandle,

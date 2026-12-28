@@ -125,7 +125,9 @@ only when the user asks ([docs/releasing.md](../../docs/releasing.md),
 [ADR-0004](../../docs/adr/0004-in-app-updates.md)). A development build has no
 updater: the plugin is not registered, because without its configuration the
 app would not start. The window gets no events, so `lib/updates.svelte.ts`
-asks `update_status` while something runs. `src/updates.rs` takes the network
+asks `update_status` while something runs. During an install
+`UpdateProgress.svelte` covers the window and `App.svelte` makes the rest
+`inert`, because the app restarts without asking. `src/updates.rs` takes the network
 and the installer through the trait `Source`, which the tests fake.
 
 An app started with `SPLATNO_DB` may open the default database after an update

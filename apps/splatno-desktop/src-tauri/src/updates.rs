@@ -12,6 +12,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
+use splatno_core::domain::text;
 use splatno_core::service::settings;
 use tauri::AppHandle;
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
@@ -79,6 +80,8 @@ pub enum Phase {
     Available,
     Downloading,
     BackingUp,
+    /// Until no command works with the database.
+    Waiting,
     Installing,
     Failed,
 }
@@ -88,7 +91,11 @@ impl Phase {
     fn is_running(self) -> bool {
         matches!(
             self,
-            Phase::Checking | Phase::Downloading | Phase::BackingUp | Phase::Installing
+            Phase::Checking
+                | Phase::Downloading
+                | Phase::BackingUp
+                | Phase::Waiting
+                | Phase::Installing
         )
     }
 }
@@ -121,6 +128,28 @@ pub struct Status {
 #[derive(Debug)]
 pub struct Updates {
     status: Mutex<Status>,
+    /// A verified download that was not installed, because the backup failed
+    /// or running work did not end: a retry need not download it again. Kept
+    /// until the next check or install.
+    kept: Mutex<Option<Download>>,
+}
+
+#[derive(Debug)]
+struct Download {
+    version: String,
+    file: Vec<u8>,
+}
+
+/// Ends the action if its thread panics. The window lets the user do nothing
+/// while one runs, so a phase that never ends would need a restart.
+struct EndOnPanic<'a>(&'a Updates);
+
+impl Drop for EndOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.fail("internal", false);
+        }
+    }
 }
 
 impl Updates {
@@ -131,6 +160,7 @@ impl Updates {
                 self_install,
                 ..Status::default()
             }),
+            kept: Mutex::new(None),
         }
     }
 
@@ -142,6 +172,10 @@ impl Updates {
     /// whole even after a panic.
     fn lock(&self) -> MutexGuard<'_, Status> {
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Option<Download>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Claims the updater for a check; [`run_check`](Self::run_check) must
@@ -166,9 +200,16 @@ impl Updates {
 
     /// Looks for a newer version and keeps what it finds. Downloads nothing.
     pub fn run_check(&self, source: &dyn Source, now: DateTime<Utc>) {
+        let _guard = EndOnPanic(self);
+        // The release may have been replaced since the download.
+        *self.kept() = None;
         let found = source.check().and_then(|found| match found {
             Some(found) if !is_our_download(&found.url) => {
                 eprintln!("splatno: update from a foreign address refused");
+                Err("update_invalid")
+            }
+            Some(found) if !is_plain_version(&found.version) => {
+                eprintln!("splatno: update with a malformed version refused");
                 Err("update_invalid")
             }
             other => Ok(other),
@@ -232,9 +273,11 @@ impl Updates {
     }
 
     /// Downloads and verifies the offered version, backs up, waits up to
-    /// `limit` until no command works with the database, and installs. The
-    /// app stays usable until the last step. `true` means installed: the
-    /// caller must restart the app, whose commands stay refused.
+    /// `limit` until no command works with the database, and installs.
+    /// Commands work until the last step, but the window lets the user do
+    /// nothing meanwhile: the restart would drop what was typed. `true` means
+    /// installed: the caller must restart the app, whose commands stay
+    /// refused.
     pub fn run_install(
         &self,
         source: &dyn Source,
@@ -242,6 +285,7 @@ impl Updates {
         without_backup: bool,
         limit: Duration,
     ) -> bool {
+        let _guard = EndOnPanic(self);
         let Some(version) = self.status().version else {
             self.fail("update_not_offered", false);
             return false;
@@ -251,12 +295,16 @@ impl Updates {
             status.downloaded = downloaded;
             status.total = total;
         };
-        let file = match source.download(&version, &mut progress) {
-            Ok(file) => file,
-            Err(code) => {
-                self.fail(code, false);
-                return false;
-            }
+        let kept = self.kept().take().filter(|kept| kept.version == version);
+        let download = match kept {
+            Some(kept) => kept,
+            None => match source.download(&version, &mut progress) {
+                Ok(file) => Download { version, file },
+                Err(code) => {
+                    self.fail(code, false);
+                    return false;
+                }
+            },
         };
         if !without_backup {
             self.lock().phase = Phase::BackingUp;
@@ -265,17 +313,26 @@ impl Updates {
                 // The window said before the button that there is none.
                 Err(error) if error.code == backups::NOT_CONFIGURED => {}
                 Err(error) => {
+                    *self.kept() = Some(download);
                     self.fail(&error.code, true);
                     return false;
                 }
             }
         }
-        self.lock().phase = Phase::Installing;
-        let installed =
-            app.install_exclusively(limit, || source.install(&file).map_err(CommandError::code));
+        self.lock().phase = Phase::Waiting;
+        let mut tried = false;
+        let installed = app.install_exclusively(limit, || {
+            tried = true;
+            self.lock().phase = Phase::Installing;
+            source.install(&download.file).map_err(CommandError::code)
+        });
         match installed {
             Ok(()) => true,
             Err(error) => {
+                // After a failed install the file itself may be the reason.
+                if !tried {
+                    *self.kept() = Some(download);
+                }
                 self.fail(&error.code, false);
                 false
             }
@@ -327,20 +384,32 @@ fn is_our_download(url: &str) -> bool {
             .is_some_and(|(tag, file)| plain(tag) && plain(file))
 }
 
+/// Whether a version is of the form 1.2.3, the only one `release.yml` makes.
+/// It comes from the unsigned `latest.json` and is shown in the sidebar, so a
+/// pre-release part of any length must not get there.
+fn is_plain_version(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| (1..=9).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The page of a release, built from the version: an address from
 /// `latest.json` is never opened.
 pub fn release_page(version: &str) -> String {
     format!("{RELEASE_PAGE}{version}")
 }
 
-/// Release notes as plain text: no control characters but the line break, no
-/// bidirectional controls that could reorder what is shown, and not endless.
+/// Release notes as plain text: no control characters but the line break,
+/// none that core's check of free text refuses because they show nothing but
+/// can reorder or disguise the text, and not endless.
 fn clean_notes(notes: &str) -> String {
     notes
         .replace('\t', " ")
         .chars()
         .filter(|&c| c == '\n' || !c.is_control())
-        .filter(|c| !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        .filter(|&c| !text::is_invisible(c) && !matches!(c, '\u{2028}' | '\u{2029}'))
         .take(MAX_NOTES_CHARS)
         .collect()
 }
@@ -426,6 +495,11 @@ impl Source for Plugin {
             .timeout(CHECK_TIMEOUT)
             // Also for the redirects GitHub answers with.
             .configure_client(|client| client.https_only(true).read_timeout(READ_TIMEOUT))
+            // Windows only. The plugin runs this hook before it starts the
+            // installer, and its default hides every window. If a policy or
+            // an antivirus then blocks the installer, the app would go on
+            // without a window. After a good start the process ends anyway.
+            .on_before_exit(|| ())
             .build()
             .map_err(|error| logged(&error))?;
         let update =

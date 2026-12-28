@@ -100,7 +100,7 @@ pub fn sanitize(value: &str, max_chars: usize) -> Option<String> {
 /// Characters that show nothing but can reorder or disguise the text around
 /// them: bidirectional controls, zero-width characters, the byte order mark,
 /// tag characters (U+E0000 block) and the supplementary variation selectors.
-fn is_invisible(c: char) -> bool {
+pub fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{061C}'
