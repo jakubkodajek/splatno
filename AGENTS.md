@@ -30,7 +30,8 @@ updated 2026-12-26:
 - **In:** profile, contacts (ARES), drafts, issuing with PDF/A and QR Platba
   (Typst), mark paid by hand, dashboard, backups, export, recurring
   templates (F16, pulled forward), desktop app, read-only Fio bank sync with
-  payment matching (Jakub 2026-12-26, `docs/bank-sync.md`), and the local MCP server
+  payment matching (Jakub 2026-12-26, `docs/bank-sync.md`), in-app updates from
+  this repository's signed GitHub releases (Jakub 2026-12-28, ADR-0004), and the local MCP server
   `splatno mcp` (stdio, `Actor::Mcp`; wanted by Jakub 2026-11-28,
   `docs/mcp.md`).
 - **Not needed now:** expenses (F18), because flat-rate expenses need no
@@ -59,7 +60,8 @@ the spec disagree, this file wins, because it holds the later decisions.
   owns stdout.
 - `apps/splatno-desktop`: Tauri 2 + Svelte 5 + TypeScript. Its Rust
   commands call `splatno_core::service` with `Actor::Gui`; the frontend only
-  draws and asks. It is a workspace member, so building the workspace on
+  draws and asks. `updates.rs` wraps the Tauri updater plugin, from Rust only
+  and in release builds only. It is a workspace member, so building the workspace on
   Linux needs the WebKitGTK libraries (`TAURI_LINUX_DEPS` in CI) and a built
   frontend (`npm ci && npm run build` in `apps/splatno-desktop`).
 
@@ -116,7 +118,9 @@ run a plain `cargo build` once and commit the lock file.
 - **No real data in the repo.** Tests, fixtures and screenshots use the
   generated demo profile, never a real IČO, name or account number.
 - **Secrets** (Fio token; later SMTP password) only in the OS keychain.
-  `Actor::Mcp` never reaches bank data.
+  `Actor::Mcp` never reaches bank data. The update signing key exists only in
+  the GitHub environment `release`; never ask for it.
+- **Network:** only ARES, the Fio API and this repository's GitHub releases.
 - **Dependencies** pass `cargo deny` (licences in `deny.toml`). GitHub
   Actions are pinned to full commit SHAs with the tag in a comment; checkouts use
   `persist-credentials: false`; npm runs no install scripts (`.npmrc`).
