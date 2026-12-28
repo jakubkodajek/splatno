@@ -21,11 +21,16 @@
 //! | read PDF, ISDOC, preview, e-mail text     | yes | yes | yes |
 //! | write PDF or ISDOC to a file              | yes | yes | no  |
 //! | read obligations report and alerts        | yes | yes | yes |
+//! | connect a bank account, verify, sync      | yes | yes | no  |
+//! | mark days not downloaded as checked       | yes | yes | no  |
+//! | read bank movements and suggestions       | yes | yes | no  |
+//! | confirm, reject, dismiss a bank payment   | yes | no  | no  |
 //!
 //! The MCP server will simply not expose profile tools; the core still
 //! refuses them for `Actor::Mcp` so the rule does not depend on the server.
 
 pub mod approvals;
+pub mod bank;
 pub mod contacts;
 pub mod designs;
 pub mod documents;
@@ -37,6 +42,7 @@ pub mod overview;
 pub mod profile;
 pub mod queries;
 pub mod recurring;
+pub mod scheduled;
 pub mod settings;
 pub mod tags;
 

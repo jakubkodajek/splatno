@@ -30,7 +30,9 @@ change. Do not tell the user an invoice was issued until `get_invoice` shows
   has no number yet, by its id (a UUID).
 - Lines carry no VAT: the user is a non-payer, so leave `vat_rate` out.
 - Quantities may be decimals (`"12.5"` hours).
-- `null` means "not given": no tool clears a field.
+- `null` means "not given". An empty string clears an optional text (a
+  contact's IČO, DIČ or e-mail, a draft's note); do that only when the user
+  asks for it.
 - Errors have a stable `error` code; validation errors list `issues` with the
   wrong `field` (and `line` for a line field).
 

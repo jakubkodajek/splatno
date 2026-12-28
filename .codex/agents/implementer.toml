@@ -31,7 +31,7 @@ You are the **implementer** for Splatno.
   and `permissions/app.toml`; a new error code needs wording in
   `src/lib/i18n/cs.ts`.
 - Do not expand scope. No dependency without a reason in the report; never
-  for deferred features (bank sync, MCP).
+  for deferred features (Moneta, statement-file import, payment orders).
 
 ## Output
 Handoff report: files changed, the commands run with their final output,

@@ -45,10 +45,16 @@ fn kind_name(kind: DeadlineKind) -> &'static str {
     match kind {
         DeadlineKind::SocialAdvance => "Záloha na sociální pojištění",
         DeadlineKind::HealthAdvance => "Záloha na zdravotní pojištění",
-        DeadlineKind::TaxReturn => "Daňové přiznání a úhrada daně",
-        DeadlineKind::TaxReturnElectronic => "Elektronické daňové přiznání a úhrada daně",
-        DeadlineKind::SocialOverview => "Přehled pro ČSSZ",
-        DeadlineKind::HealthOverview => "Přehled pro zdravotní pojišťovnu",
+        DeadlineKind::TaxReturn => "Daňové přiznání a úhrada daně (základní lhůta)",
+        DeadlineKind::TaxReturnElectronic => "Daňové přiznání a úhrada daně (elektronicky)",
+        DeadlineKind::SocialOverviewBasic => "Přehled pro ČSSZ (přiznání podáno do 1. 4.)",
+        DeadlineKind::HealthOverviewBasic => {
+            "Přehled pro zdravotní pojišťovnu (přiznání podáno do 1. 4.)"
+        }
+        DeadlineKind::SocialOverview => "Přehled pro ČSSZ (přiznání podáno elektronicky po 1. 4.)",
+        DeadlineKind::HealthOverview => {
+            "Přehled pro zdravotní pojišťovnu (přiznání podáno elektronicky po 1. 4.)"
+        }
         DeadlineKind::IncomeTaxAdvance => "Záloha na daň z příjmů",
         DeadlineKind::FlatTaxAdvance => "Paušální daň",
         DeadlineKind::FlatTaxRegistration => "Vstup do paušální daně nebo změna pásma",

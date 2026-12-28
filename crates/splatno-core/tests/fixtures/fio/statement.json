@@ -1,0 +1,223 @@
+{
+  "accountStatement": {
+    "info": {
+      "accountId": "1000000005",
+      "bankId": "2010",
+      "currency": "CZK",
+      "iban": "CZ8920100000001000000005",
+      "bic": "FIOBCZPPXXX",
+      "openingBalance": 195.00,
+      "closingBalance": 7434.99,
+      "dateStart": 1796079600000,
+      "dateEnd": 1797289200000,
+      "yearList": null,
+      "idList": null,
+      "idFrom": null,
+      "idTo": null,
+      "idLastDownload": null
+    },
+    "transactionList": {
+      "transaction": [
+        {
+          "column22": {
+            "value": 1148734530,
+            "name": "ID pohybu",
+            "id": 22
+          },
+          "column0": {
+            "value": 1796857200000,
+            "name": "Datum",
+            "id": 0
+          },
+          "column1": {
+            "value": 8500.00,
+            "name": "Objem",
+            "id": 1
+          },
+          "column14": {
+            "value": "CZK",
+            "name": "Měna",
+            "id": 14
+          },
+          "column2": {
+            "value": "1234567890",
+            "name": "Protiúčet",
+            "id": 2
+          },
+          "column10": {
+            "value": "Odběratel s.r.o.",
+            "name": "Název protiúčtu",
+            "id": 10
+          },
+          "column3": {
+            "value": "9999",
+            "name": "Kód banky",
+            "id": 3
+          },
+          "column12": {
+            "value": "Demo banka",
+            "name": "Název banky",
+            "id": 12
+          },
+          "column4": {
+            "value": "0558",
+            "name": "KS",
+            "id": 4
+          },
+          "column5": {
+            "value": "0020260001",
+            "name": "VS",
+            "id": 5
+          },
+          "column6": {
+            "value": " ",
+            "name": "SS",
+            "id": 6
+          },
+          "column7": {
+            "value": "Odběratel s.r.o.",
+            "name": "Uživatelská identifikace",
+            "id": 7
+          },
+          "column16": {
+            "value": "Faktura 20260001",
+            "name": "Zpráva pro příjemce",
+            "id": 16
+          },
+          "column8": {
+            "value": "Bezhotovostní příjem",
+            "name": "Typ",
+            "id": 8
+          },
+          "column9": null,
+          "column18": null,
+          "column25": null,
+          "column26": null,
+          "column17": {
+            "value": 2105685816,
+            "name": "ID pokynu",
+            "id": 17
+          },
+          "column27": {
+            "value": "OBJ-7",
+            "name": "Reference plátce",
+            "id": 27
+          }
+        },
+        {
+          "column22": {
+            "value": 1148734531,
+            "name": "ID pohybu",
+            "id": 22
+          },
+          "column0": {
+            "value": 1796943600000,
+            "name": "Datum",
+            "id": 0
+          },
+          "column1": {
+            "value": -1250.01,
+            "name": "Objem",
+            "id": 1
+          },
+          "column14": {
+            "value": "CZK",
+            "name": "Měna",
+            "id": 14
+          },
+          "column2": {
+            "value": "1234567890",
+            "name": "Protiúčet",
+            "id": 2
+          },
+          "column10": {
+            "value": "Pavel, Demo",
+            "name": "Název protiúčtu",
+            "id": 10
+          },
+          "column3": {
+            "value": "9999",
+            "name": "Kód banky",
+            "id": 3
+          },
+          "column12": null,
+          "column4": null,
+          "column5": null,
+          "column6": null,
+          "column7": null,
+          "column16": null,
+          "column8": {
+            "value": "Platba převodem uvnitř banky",
+            "name": "Typ",
+            "id": 8
+          },
+          "column9": {
+            "value": "Jan Demo",
+            "name": "Provedl",
+            "id": 9
+          },
+          "column18": null,
+          "column25": null,
+          "column26": null,
+          "column17": {
+            "value": 2105685817,
+            "name": "ID pokynu",
+            "id": 17
+          },
+          "column27": null
+        },
+        {
+          "column22": {
+            "value": 1148734532,
+            "name": "ID pohybu",
+            "id": 22
+          },
+          "column0": {
+            "value": 1796943600000,
+            "name": "Datum",
+            "id": 0
+          },
+          "column1": {
+            "value": -10.00,
+            "name": "Objem",
+            "id": 1
+          },
+          "column14": {
+            "value": "CZK",
+            "name": "Měna",
+            "id": 14
+          },
+          "column2": null,
+          "column10": null,
+          "column3": null,
+          "column12": null,
+          "column4": null,
+          "column5": null,
+          "column6": null,
+          "column7": null,
+          "column16": null,
+          "column8": {
+            "value": "Poplatek",
+            "name": "Typ",
+            "id": 8
+          },
+          "column9": null,
+          "column18": null,
+          "column25": null,
+          "column26": null,
+          "column17": {
+            "value": 2105685817,
+            "name": "ID pokynu",
+            "id": 17
+          },
+          "column27": null,
+          "column99": {
+            "value": "future column",
+            "name": "Budoucí",
+            "id": 99
+          }
+        }
+      ]
+    }
+  }
+}

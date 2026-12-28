@@ -4,10 +4,18 @@
   import type { CommandError } from "../lib/types";
 
   let { error, title }: { error: CommandError | null; title?: string } = $props();
+
+  let box: HTMLDivElement | undefined = $state();
+
+  /** For a refused action whose button is gone or disabled: otherwise a
+   *  keyboard user would start again at the top (WCAG 2.4.3). */
+  export function focus(): void {
+    box?.focus();
+  }
 </script>
 
 {#if error}
-  <div class="error" role="alert">
+  <div class="error" role="alert" tabindex="-1" bind:this={box}>
     <p class="error-text">{title ?? errorMessage(error)}</p>
     {#if error.issues.length > 0}
       <ul>

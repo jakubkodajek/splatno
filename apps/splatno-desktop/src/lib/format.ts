@@ -6,7 +6,9 @@ import type { Currency, IsoDate, Minor, Timestamp } from "./types";
 
 const MINOR_PER_UNIT = 100;
 
-export function money(minor: Minor, currency: Currency): string {
+/** `currency` is any ISO 4217 code: bank payments are not limited to the
+ *  currencies invoices use. */
+export function money(minor: Minor, currency: Currency | string): string {
   return new Intl.NumberFormat(i18n.intlTag, {
     style: "currency",
     currency,

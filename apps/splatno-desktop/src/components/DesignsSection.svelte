@@ -2,6 +2,7 @@
   // Settings section for invoice designs: import a design file, see each
   // design on a sample invoice, show its file to copy and edit, delete an
   // unused one. Which customer uses which design is chosen on the contact.
+  import { tick } from "svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import { api } from "../lib/api";
   import { i18n } from "../lib/i18n/index.svelte";
@@ -10,6 +11,7 @@
   let designs = $state<DesignSummary[]>([]);
   let thumbs = $state<Record<string, string>>({});
   let error = $state<CommandError | null>(null);
+  let errorBox: ErrorBox | undefined = $state();
   let notice = $state<string | null>(null);
   let busy = $state(false);
   let openFile = $state<{ key: string; text: string } | null>(null);
@@ -46,14 +48,25 @@
     load();
   });
 
+  /** Shows why an action was refused. The box is above the cards, so the
+   *  pressed button may be far below it. */
+  async function refuse(e: CommandError): Promise<void> {
+    error = e;
+    notice = null;
+    await tick();
+    errorBox?.focus();
+  }
+
   async function importChosen(event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
     if (file.size > MAX_FILE_BYTES) {
-      error = { code: "validation_failed", issues: [{ code: "out_of_range", field: "design.file" }] };
-      notice = null;
+      await refuse({
+        code: "validation_failed",
+        issues: [{ code: "out_of_range", field: "design.file" }],
+      });
       return;
     }
     busy = true;
@@ -64,8 +77,7 @@
       notice = imported.created ? m.designImported(name) : m.designDuplicate;
       error = null;
     } catch (e) {
-      error = e as CommandError;
-      notice = null;
+      await refuse(e as CommandError);
     } finally {
       busy = false;
     }
@@ -80,7 +92,7 @@
     try {
       openFile = { key, text: await api.designFile(id) };
     } catch (e) {
-      error = e as CommandError;
+      await refuse(e as CommandError);
     }
   }
 
@@ -99,7 +111,7 @@
       if (openFile?.key === keyOf(id)) openFile = null;
       await load();
     } catch (e) {
-      error = e as CommandError;
+      await refuse(e as CommandError);
     } finally {
       busy = false;
     }
@@ -123,7 +135,7 @@
     />
   </div>
   <p class="hint">{m.designsHint}</p>
-  <ErrorBox {error} />
+  <ErrorBox {error} bind:this={errorBox} />
   {#if notice}<p class="muted" role="status">{notice}</p>{/if}
 
   <ul class="cards">

@@ -1,8 +1,8 @@
 //! `splatno` command-line tool.
 //!
 //! Creates and inspects the database, exports issued invoices (PDF, e-mail
-//! text), manages recurring templates, invoice designs, backups and full
-//! exports, and runs scheduled work (`run-due`). `splatno mcp` is a local MCP
+//! text), manages recurring templates, invoice designs, bank connections,
+//! backups and full exports, and runs scheduled work (`run-due`). `splatno mcp` is a local MCP
 //! server for AI clients (the `splatno-mcp` crate, `docs/mcp.md`); the
 //! desktop app serves the same with `Splatno mcp`.
 //!
@@ -12,19 +12,28 @@
 //! notice.
 
 mod backup_cmd;
+mod bank_cmd;
+mod console;
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use chrono::{Datelike, Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate, Utc};
 use clap::{Args, Parser, Subcommand};
 use splatno_core::Database;
+use splatno_core::bank::fio::HttpTransport;
 use splatno_core::db::migrations::LATEST_VERSION;
 use splatno_core::domain::actor::Actor;
+use splatno_core::domain::invoice::Invoice;
 use splatno_core::domain::recurring::{RecurringTemplate, Schedule, TemplateData};
 use splatno_core::output::email::EmailText;
 use splatno_core::service;
-use splatno_core::service::recurring;
+use splatno_core::service::{recurring, scheduled};
+use splatno_keychain::OsKeychain;
+
+use console::{err, out};
 
 /// Every change made through this tool is recorded with this actor.
 const ACTOR: Actor = Actor::Cli;
@@ -32,6 +41,9 @@ const ACTOR: Actor = Actor::Cli;
 #[derive(Debug, Parser)]
 #[command(
     name = "splatno",
+    // Without this clap takes the name from argv[0], so usage lines on
+    // Windows say `splatno.exe`, unlike the docs and the other systems.
+    bin_name = "splatno",
     version,
     about = "Local-first invoicing for a Czech sole trader"
 )]
@@ -95,10 +107,12 @@ enum Command {
         to: PathBuf,
     },
     /// Do all scheduled work that is due: create drafts from recurring
-    /// templates, back up, then list overdue and soon-due invoices and tax and
-    /// insurance deadlines of the next 7 days. Meant for the OS scheduler (cron, launchd,
-    /// Task Scheduler; see docs/scheduling.md); safe to run as often as you
-    /// like. Exits with status 1 if any step failed.
+    /// templates, back up, list overdue and soon-due invoices and tax and
+    /// insurance deadlines of the next 7 days, and last download movements of
+    /// connected bank accounts (at most once an hour). Meant for the OS
+    /// scheduler (cron, launchd, Task Scheduler; see docs/scheduling.md);
+    /// safe to run as often as you like. Exits with status 1 if any step
+    /// failed.
     RunDue,
     /// Manage recurring templates, which create drafts (never issued
     /// invoices) on a monthly schedule.
@@ -121,6 +135,11 @@ enum Command {
     /// format is described in docs/invoice-designs.md.
     #[command(subcommand)]
     Design(DesignCommand),
+    /// Connect bank accounts (Fio) and download their movements; see
+    /// docs/bank-sync.md. Deciding which invoice a payment belongs to stays
+    /// in the desktop app.
+    #[command(subcommand)]
+    Bank(bank_cmd::BankCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -162,8 +181,9 @@ enum RecurringCommand {
     },
     /// Create a template from a JSON file. Fields: name, contact_id,
     /// schedule {day_of_month, interval_months}, starts_on, ends_on, active,
-    /// due_days, currency, language, note, lines [{description, quantity,
-    /// unit, unit_price, vat_rate}]. `unit_price` is in minor units
+    /// due_days, currency (CZK; an EUR invoice cannot be issued yet),
+    /// language, note, lines [{description, quantity, unit, unit_price,
+    /// vat_rate}]. `unit_price` is in minor units
     /// (haléře): 800 CZK is 80000. Note and descriptions may contain {MM},
     /// {YYYY}, {PREV_MM} and {PREV_YYYY}.
     Create {
@@ -189,8 +209,40 @@ struct ScheduleArgs {
     every: u32,
 }
 
-fn main() -> Result<()> {
-    let cli = Cli::parse();
+fn main() -> ExitCode {
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+        // `use_stderr` is false for --help and --version.
+        if error.use_stderr()
+            && bank_cmd::is_bank_command(std::env::args_os())
+            && let Some(refusal) = bank_cmd::refusal(&error)
+        {
+            err(format_args!("{}", refusal.trim_end()));
+            std::process::exit(error.exit_code());
+        }
+        error.exit()
+    });
+    let scheduled = matches!(cli.command, Command::RunDue);
+    if let Err(error) = run(cli) {
+        if !error.is::<AlreadyReported>() {
+            err(format_args!("Error: {}", console::report(&error)));
+        }
+        return ExitCode::FAILURE;
+    }
+    match console::stdout_error() {
+        None => ExitCode::SUCCESS,
+        // The work is done; status 1 is for a step that failed.
+        Some(error) if scheduled => {
+            err(format_args!("warning: cannot print the results: {error}"));
+            ExitCode::SUCCESS
+        }
+        Some(error) => {
+            err(format_args!("Error: cannot print the results: {error}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
     let path = match cli.db {
         Some(path) => path,
         None => splatno_core::paths::default_database_path()
@@ -200,8 +252,8 @@ fn main() -> Result<()> {
 
     match cli.command {
         Command::Init => {
-            open(&path)?;
-            eprintln!("database ready at {}", path.display());
+            open_or_create(&path)?;
+            err(format_args!("database ready at {}", path.display()));
         }
         Command::Info => {
             let db = open(&path)?;
@@ -215,24 +267,27 @@ fn main() -> Result<()> {
             let mut db = open(&path)?;
             let invoice = service::invoices::find(&db, &number)?;
             let out = out.unwrap_or_else(|| {
-                PathBuf::from(service::documents::pdf_file_name(&number, invoice.language))
+                PathBuf::from(service::documents::pdf_file_name(
+                    printed_number(&invoice, &number),
+                    invoice.language,
+                ))
             });
             service::documents::export_pdf(&mut db, ACTOR, invoice.id, &out, force)
                 .with_context(|| format!("cannot export invoice {number}"))?;
-            eprintln!("wrote {}", out.display());
+            err(format_args!("wrote {}", out.display()));
         }
         Command::ExportIsdoc { number, out, force } => {
             let mut db = open(&path)?;
             let invoice = service::invoices::find(&db, &number)?;
             let out = out.unwrap_or_else(|| {
                 PathBuf::from(service::documents::isdoc_file_name(
-                    &number,
+                    printed_number(&invoice, &number),
                     invoice.language,
                 ))
             });
             service::documents::export_isdoc(&mut db, ACTOR, invoice.id, &out, force)
                 .with_context(|| format!("cannot export invoice {number}"))?;
-            eprintln!("wrote {}", out.display());
+            err(format_args!("wrote {}", out.display()));
         }
         Command::MarkDelivered { number, on } => {
             let mut db = open(&path)?;
@@ -256,19 +311,54 @@ fn main() -> Result<()> {
         }
         Command::Backup(args) => backup_cmd::run(&path, args)?,
         Command::Export { to } => backup_cmd::export(&path, &to)?,
-        Command::RunDue => run_due(&mut open(&path)?, today)?,
+        Command::RunDue => {
+            if is_missing(&path) {
+                err(format_args!(
+                    "note: no database at {}; creating an empty one",
+                    path.display()
+                ));
+            }
+            let mut db = open_or_create(&path)?;
+            with_bank_io(|io| run_due(&mut db, today, io))?;
+        }
         Command::Recurring(command) => run_recurring(&mut open(&path)?, command, today)?,
         // The server asks the clock on every call (`crate::today`, not the
         // date above), so a session left open past midnight stays right.
         Command::Mcp => splatno_mcp::serve(&path, crate::today)?,
         Command::Obligations { year } => {
             let year = year.unwrap_or_else(|| today.year());
-            let report = service::obligations::obligations(&mut open(&path)?, today, year)?;
+            // The default estimate needs no data, so a missing database is
+            // worth a warning only; it is not created.
+            let mut db = if is_missing(&path) {
+                err(format_args!(
+                    "warning: no database at {}; estimating with default settings and no invoices",
+                    path.display()
+                ));
+                Database::open_in_memory()?
+            } else {
+                open(&path)?
+            };
+            let report = service::obligations::obligations(&mut db, today, year)?;
             out(format_args!("{}", serde_json::to_string_pretty(&report)?));
         }
         Command::Design(command) => run_design(&mut open(&path)?, command)?,
+        Command::Bank(command) => {
+            let mut db = open(&path)?;
+            let stdin = std::io::stdin();
+            let input = bank_cmd::TokenInput {
+                is_terminal: stdin.is_terminal(),
+                reader: &mut stdin.lock(),
+            };
+            with_bank_io(|io| bank_cmd::run(&mut db, command, io, input))?;
+        }
     }
     Ok(())
+}
+
+/// The invoice's number for a file name; `typed` may be its id, or have
+/// spaces around it.
+fn printed_number<'a>(invoice: &'a Invoice, typed: &'a str) -> &'a str {
+    invoice.number.as_deref().unwrap_or(typed)
 }
 
 /// Today's local date. Debug builds (tests) may override it with
@@ -280,155 +370,70 @@ fn today() -> Result<NaiveDate> {
         let date = value
             .parse()
             .with_context(|| format!("SPLATNO_TEST_TODAY={value:?} is not a YYYY-MM-DD date"))?;
-        eprintln!("warning: debug build, using SPLATNO_TEST_TODAY={date} instead of the clock");
+        err(format_args!(
+            "warning: debug build, using SPLATNO_TEST_TODAY={date} instead of the clock"
+        ));
         return Ok(date);
     }
     Ok(Local::now().date_naive())
 }
 
+/// Opens an existing database. A missing one is an error, not a reason to
+/// create it: after a typo in `--db` every command would answer from an empty
+/// database. Only `init`, `run-due`, `mcp` and a restore create one.
 pub(crate) fn open(path: &Path) -> Result<Database> {
+    if is_missing(path) {
+        bail!(
+            "no database at {}; check --db, or create one with `splatno init` or by starting \
+             the desktop app",
+            path.display()
+        );
+    }
+    open_or_create(path)
+}
+
+/// False if that cannot be found out; opening then says why.
+pub(crate) fn is_missing(path: &Path) -> bool {
+    matches!(path.try_exists(), Ok(false))
+}
+
+fn open_or_create(path: &Path) -> Result<Database> {
     Database::open(path).with_context(|| format!("cannot open {}", path.display()))
 }
 
-/// Every scheduled step, in order. Each step runs even if an earlier one
-/// failed; the command fails if any step did. The backup runs last so it
-/// includes the drafts created before it.
-fn run_due(db: &mut Database, today: NaiveDate) -> Result<()> {
-    let mut failed = false;
-
-    match recurring::run_due(db, ACTOR, today).context("recurring templates") {
-        Ok(report) => failed |= print_recurring_report(&report),
-        Err(error) => {
-            eprintln!("recurring: {error:#}");
-            failed = true;
-        }
-    }
-
-    if let Err(error) = backup_cmd::run_due_step(db) {
-        eprintln!("backup: {error:#}");
-        failed = true;
-    }
-
-    // Listing is information, not a failure: overdue invoices never fail
-    // the run, so a scheduler only reports real errors.
-    match service::overview::payment_alerts(db, today).context("payment alerts") {
-        Ok(alerts) => print_payment_alerts(&alerts),
-        Err(error) => {
-            eprintln!("payments: {error:#}");
-            failed = true;
-        }
-    }
-
-    match service::obligations::obligation_alerts(db, today).context("obligation alerts") {
-        Ok(alerts) => print_obligation_alerts(&alerts),
-        Err(error) => {
-            eprintln!("obligations: {error:#}");
-            failed = true;
-        }
-    }
-
-    if failed {
-        bail!("some scheduled work failed; see the messages above");
-    }
-    Ok(())
+/// Calls `f` with the real keychain, bank and clock. The clock is always the
+/// real one, also under `SPLATNO_TEST_TODAY`: the bank's 30 seconds are.
+fn with_bank_io<T>(f: impl FnOnce(&bank_cmd::Io<'_>) -> T) -> T {
+    f(&bank_cmd::Io {
+        secrets: &OsKeychain::new(),
+        transport: &HttpTransport::new(),
+        clock: &Utc::now,
+        out: &out,
+        err: &|line| err(format_args!("{line}")),
+    })
 }
 
-/// Lists overdue invoices and those due today or tomorrow.
-fn print_payment_alerts(alerts: &service::overview::PaymentAlerts) {
-    use splatno_core::domain::language::Language;
-    use splatno_core::output::format;
-    let line = |label: &str, inv: &splatno_core::db::overview::OverdueInvoice| {
-        out(format_args!(
-            "payments: {label} {} {} due {} {}",
-            inv.number,
-            inv.customer_name,
-            inv.due_date,
-            format::money(inv.total, inv.currency, Language::Czech).replace('\u{a0}', " ")
-        ));
-    };
-    for inv in &alerts.overdue {
-        line("overdue", inv);
-    }
-    for inv in &alerts.due_soon {
-        line("due soon", inv);
-    }
-    for deadline in &alerts.send_deadlines {
-        out(format_args!(
-            "invoicing: {} {:02}/{} send by {}{} ({})",
-            deadline.contact_name,
-            deadline.month,
-            deadline.year,
-            deadline.deadline,
-            if deadline.late { ", late" } else { "" },
-            deadline.state.as_str()
-        ));
-    }
-    if alerts.is_empty() {
-        out(format_args!(
-            "payments: nothing overdue or due soon, no invoice waiting to be sent"
-        ));
+/// The scheduled work. It says itself what failed, so the error only carries
+/// the exit status.
+fn run_due(db: &mut Database, today: NaiveDate, io: &bank_cmd::Io<'_>) -> Result<()> {
+    if scheduled::run_worded(db, ACTOR, today, io) {
+        Ok(())
+    } else {
+        Err(AlreadyReported.into())
     }
 }
 
-/// Lists tax and insurance deadlines of the next days. Kinds are the stable
-/// codes of `DeadlineKind` (e.g. `health_advance`); amounts are CZK.
-fn print_obligation_alerts(alerts: &[splatno_core::domain::obligations::deadlines::Deadline]) {
-    use splatno_core::domain::language::Language;
-    use splatno_core::money::Currency;
-    use splatno_core::output::format;
-    for deadline in alerts {
-        let period = match deadline.period.month {
-            Some(month) => format!("{}-{month:02}", deadline.period.year),
-            None => deadline.period.year.to_string(),
-        };
-        let amount = deadline
-            .amount
-            .map(|amount| {
-                format!(
-                    " {}",
-                    format::money(amount, Currency::Czk, Language::Czech).replace('\u{a0}', " ")
-                )
-            })
-            .unwrap_or_default();
-        out(format_args!(
-            "obligations: {} for {period} due {}{amount}",
-            deadline.kind, deadline.date
-        ));
-    }
-    if alerts.is_empty() {
-        out(format_args!(
-            "obligations: nothing due in the next {} days",
-            service::obligations::ALERT_HORIZON_DAYS
-        ));
+/// An error whose message is on stderr already.
+#[derive(Debug)]
+struct AlreadyReported;
+
+impl std::fmt::Display for AlreadyReported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("some scheduled work failed")
     }
 }
 
-/// Prints what `recurring::run_due` did; returns true if any template failed.
-fn print_recurring_report(report: &recurring::RunReport) -> bool {
-    let mut failed = false;
-    for created in &report.created {
-        out(format_args!(
-            "recurring: draft {} created from \"{}\" for {}",
-            created.invoice_id, created.template_name, created.occurrence_on
-        ));
-    }
-    for failure in &report.failed {
-        failed = true;
-        let issues: Vec<String> = failure.issues.iter().map(ToString::to_string).collect();
-        eprintln!(
-            "recurring: template {} \"{}\" failed ({}){}{}",
-            failure.template_id,
-            failure.template_name,
-            failure.code,
-            if issues.is_empty() { "" } else { ": " },
-            issues.join(", ")
-        );
-    }
-    if report.created.is_empty() && report.failed.is_empty() {
-        out(format_args!("recurring: nothing due"));
-    }
-    failed
-}
+impl std::error::Error for AlreadyReported {}
 
 fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
     use service::designs;
@@ -461,9 +466,12 @@ fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
             let imported = designs::import_design(db, ACTOR, &bytes)
                 .with_context(|| format!("{} is not a valid design", file.display()))?;
             if imported.created {
-                eprintln!("imported design {}", imported.id);
+                err(format_args!("imported design {}", imported.id));
             } else {
-                eprintln!("design {} is identical; nothing imported", imported.id);
+                err(format_args!(
+                    "design {} is identical; nothing imported",
+                    imported.id
+                ));
             }
             out(format_args!("{}", imported.id));
         }
@@ -477,11 +485,14 @@ fn run_design(db: &mut Database, command: DesignCommand) -> Result<()> {
                 ),
             };
             designs::set_contact_design(db, ACTOR, contact, design)?;
-            eprintln!("contact {contact} now uses design {design:?}");
+            match design {
+                Some(id) => err(format_args!("contact {contact} now uses design {id}")),
+                None => err(format_args!("contact {contact} now uses the built-in look")),
+            }
         }
         DesignCommand::Delete { id } => {
             designs::delete_design(db, ACTOR, id)?;
-            eprintln!("deleted design {id}");
+            err(format_args!("deleted design {id}"));
         }
     }
     Ok(())
@@ -514,9 +525,15 @@ fn run_recurring(db: &mut Database, command: RecurringCommand, today: NaiveDate)
             print_template(&template);
         }
         RecurringCommand::Create { file } => {
-            let text = std::fs::read_to_string(&file)
-                .with_context(|| format!("cannot read {}", file.display()))?;
-            let data: TemplateData = serde_json::from_str(&text)
+            let bytes =
+                std::fs::read(&file).with_context(|| format!("cannot read {}", file.display()))?;
+            let Ok(text) = splatno_core::domain::text::from_file(&bytes) else {
+                bail!(
+                    "{} is not UTF-8 text (it may be UTF-16); save it as UTF-8",
+                    file.display()
+                );
+            };
+            let data: TemplateData = serde_json::from_str(text)
                 .with_context(|| format!("{} is not a valid template", file.display()))?;
             print_template(&recurring::create_template(db, ACTOR, data, today)?);
         }
@@ -556,10 +573,92 @@ fn print_email(email: &EmailText) {
     out(format_args!("Subject: {}\n\n{}", email.subject, email.body));
 }
 
-/// The only place this tool writes to stdout. Keeping it in one function
-/// leaves clippy's `print_stdout` guard on everywhere else, which the `mcp`
-/// subcommand relies on (stdout carries only the protocol there).
-#[allow(clippy::print_stdout)]
-fn out(line: std::fmt::Arguments<'_>) {
-    println!("{line}");
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use splatno_core::backup;
+    use splatno_core::bank::fio::FioRequest;
+    use splatno_core::bank::{
+        BankToken, MemorySecretStore, Reply, SecretError, SecretStore, Transport, TransportFailure,
+    };
+    use splatno_core::domain::bank_movement::BankProvider;
+    use splatno_core::domain::profile::NewBankAccount;
+    use splatno_core::money::Currency;
+
+    use super::*;
+
+    /// A keychain that notes how many backups exist when it is asked, and
+    /// then refuses.
+    struct Watching<'a> {
+        backups: &'a Path,
+        seen: RefCell<Vec<usize>>,
+    }
+
+    impl SecretStore for Watching<'_> {
+        fn get(&self, _key: &str) -> Result<Option<BankToken>, SecretError> {
+            let count = backup::list_snapshots(self.backups).expect("list").len();
+            self.seen.borrow_mut().push(count);
+            Err(SecretError::Locked)
+        }
+        fn set(&self, _key: &str, _token: &BankToken) -> Result<(), SecretError> {
+            Err(SecretError::Locked)
+        }
+        fn delete(&self, _key: &str) -> Result<(), SecretError> {
+            Err(SecretError::Locked)
+        }
+    }
+
+    struct NoBank;
+
+    impl Transport for NoBank {
+        fn get(&self, _request: &FioRequest) -> Result<Reply, TransportFailure> {
+            panic!("nothing may be sent without a token");
+        }
+    }
+
+    /// The same as `run_due_asks_the_bank_last` in `tests/bank.rs`, on every
+    /// system.
+    #[test]
+    fn the_backup_exists_before_the_keychain_is_asked() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let backups = dir.path().join("backups");
+        std::fs::create_dir(&backups).expect("backup folder");
+        let mut db = Database::open(&dir.path().join("data").join("splatno.db")).expect("open");
+        let account = NewBankAccount {
+            label: "Main".into(),
+            account_number: "1000000005".into(),
+            bank_code: "2010".into(),
+            iban: None,
+            currency: Currency::Czk,
+            is_default: true,
+        };
+        let id = service::profile::add_bank_account(&mut db, Actor::Gui, account).expect("account");
+        let memory = MemorySecretStore::new();
+        let token = "FakeToken".repeat(8);
+        service::bank::set_provider(&mut db, ACTOR, id, BankProvider::Fio, &memory).expect("Fio");
+        service::bank::save_token(&mut db, ACTOR, id, &token[..64], &memory).expect("token");
+        let mut settings = service::settings::backup_settings(&db).expect("settings");
+        settings.target_dir = Some(backups.clone());
+        service::settings::save_backup_settings(&mut db, ACTOR, settings).expect("save");
+
+        let watching = Watching {
+            backups: &backups,
+            seen: RefCell::default(),
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 11, 30).expect("date");
+        let result = run_due(
+            &mut db,
+            today,
+            &bank_cmd::Io {
+                secrets: &watching,
+                transport: &NoBank,
+                clock: &Utc::now,
+                out: &|_| {},
+                err: &|_| {},
+            },
+        );
+        assert!(result.is_err(), "a locked keychain fails the run");
+        assert_eq!(watching.seen.into_inner(), [1]);
+    }
 }

@@ -3,7 +3,7 @@
 //! with their checksums.
 //!
 //! - Czech account: `[prefix-]number`, prefix up to 6 digits, number 2 to 10
-//!   digits, each with a weighted modulo-11 checksum (ČNB vyhláška
+//!   digits of which at least two are not zero (§ 5 odst. 1 písm. b), each with a weighted modulo-11 checksum (ČNB vyhláška
 //!   č. 169/2011 Sb., <https://www.cnb.cz/cs/platebni-styk/pravni-predpisy/vyhlaska-c-169-2011-sb/>).
 //! - IBAN: ISO 13616, remainder 1 modulo 97 after moving the first four
 //!   characters to the end and replacing letters with 10–35
@@ -70,7 +70,9 @@ pub fn czech_iban(account: &str, bank_code: &str) -> Option<String> {
     Some(format!("CZ{check:02}{bban}"))
 }
 
-/// Splits `[prefix-]number` and checks digit counts.
+/// Splits `[prefix-]number` and checks digit counts. The number needs at
+/// least two non-zero digits (ČNB 169/2011, § 5 odst. 1 písm. b); without
+/// that rule `00` would pass the checksum.
 fn split_account(value: &str) -> Option<(Option<&str>, &str)> {
     let all_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
     let (prefix, number) = match value.split_once('-') {
@@ -78,8 +80,10 @@ fn split_account(value: &str) -> Option<(Option<&str>, &str)> {
         None => (None, value),
     };
     let prefix_ok = prefix.is_none_or(|p| all_digits(p) && p.len() <= 6);
-    (prefix_ok && all_digits(number) && (2..=10).contains(&number.len()))
-        .then_some((prefix, number))
+    let number_ok = all_digits(number)
+        && (2..=10).contains(&number.len())
+        && number.chars().filter(|&c| c != '0').count() >= 2;
+    (prefix_ok && number_ok).then_some((prefix, number))
 }
 
 /// Right-aligns `digits` to the weights and checks `sum % 11 == 0`.
@@ -164,5 +168,18 @@ mod tests {
             Some(EXAMPLE_IBAN)
         );
         assert_eq!(czech_iban("2000145399", "08x0"), None);
+    }
+
+    #[test]
+    fn account_number_needs_two_non_zero_digits() {
+        for number in ["00", "0000000000", "19-0000000000", "10"] {
+            assert_eq!(
+                check_czech_account(number),
+                AccountCheck::BadFormat,
+                "{number}"
+            );
+            assert_eq!(czech_iban(number, "0800"), None, "{number}");
+        }
+        assert_eq!(check_czech_account("1000000005"), AccountCheck::Valid);
     }
 }

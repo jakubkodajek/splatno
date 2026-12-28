@@ -1,7 +1,8 @@
 //! Recurring templates, their lines and the record of created drafts.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::sql;
@@ -172,6 +173,33 @@ pub fn runs(conn: &Connection, template_id: i64) -> Result<Vec<Run>> {
         Ok(Run {
             occurrence_on: row.get("occurrence_on")?,
             invoice_id: sql::parse_opt(row, "invoice_id")?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// One row of `recurring_runs`, for the export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunRecord {
+    pub template_id: i64,
+    pub occurrence_on: NaiveDate,
+    /// `None` if the user deleted the draft since.
+    pub invoice_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Every occurrence of every template that got a draft.
+pub fn all_runs(conn: &Connection) -> Result<Vec<RunRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT template_id, occurrence_on, invoice_id, created_at FROM recurring_runs
+          ORDER BY template_id, occurrence_on",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(RunRecord {
+            template_id: row.get("template_id")?,
+            occurrence_on: row.get("occurrence_on")?,
+            invoice_id: sql::parse_opt(row, "invoice_id")?,
+            created_at: row.get("created_at")?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

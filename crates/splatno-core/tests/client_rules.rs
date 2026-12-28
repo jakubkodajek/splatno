@@ -90,6 +90,61 @@ fn picking_a_customer_later_brings_its_delivery_rule() {
     assert!(patched.due_from_delivery);
 }
 
+/// A draft made without a customer (the profile's 14 days), then `patch`
+/// with a customer who has 30.
+fn pick_customer_with_30_days(patch: DraftPatch) -> u32 {
+    let (mut db, _) = ready_db();
+    let data = ContactData {
+        default_due_days: Some(30),
+        ..demo_customer()
+    };
+    let contact = service::contacts::create_contact(&mut db, Actor::Gui, data).expect("contact");
+    let draft =
+        service::invoices::create_draft(&mut db, Actor::Gui, DraftInput::default(), today())
+            .expect("draft");
+    assert_eq!(draft.due_days, 14);
+    let patch = DraftPatch {
+        contact_id: Some(contact.id),
+        ..patch
+    };
+    service::invoices::update_draft(&mut db, Actor::Gui, draft.id, patch, today())
+        .expect("patch")
+        .due_days
+}
+
+#[test]
+fn picking_a_customer_later_brings_its_due_days() {
+    assert_eq!(pick_customer_with_30_days(DraftPatch::default()), 30);
+}
+
+#[test]
+fn due_days_in_the_same_patch_win_over_the_customers() {
+    let patch = DraftPatch {
+        due_days: Some(7),
+        ..DraftPatch::default()
+    };
+    assert_eq!(pick_customer_with_30_days(patch), 7);
+}
+
+/// Naming the customer the draft already has is no change.
+#[test]
+fn the_same_customer_again_keeps_the_drafts_due_days() {
+    let (mut db, _) = ready_db();
+    let contact = client_rules_customer(&mut db);
+    let draft = draft_for(&mut db, &contact);
+    for (contact_id, due_days) in [(None, Some(60)), (Some(contact.id), None)] {
+        let patch = DraftPatch {
+            contact_id,
+            due_days,
+            ..DraftPatch::default()
+        };
+        let patched =
+            service::invoices::update_draft(&mut db, Actor::Gui, draft.id, patch, today())
+                .expect("patch");
+        assert_eq!(patched.due_days, 60);
+    }
+}
+
 #[test]
 fn email_note_refuses_bidi_controls() {
     let (mut db, customer) = ready_db();

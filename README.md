@@ -21,6 +21,7 @@ crates/splatno-core/      domain model, validation, numbering, money, SQLite sto
   assets/fonts/           Inter, Source Serif 4, IBM Plex Mono (SIL OFL 1.1), embedded in the PDF
   examples/               sample_invoice: writes a demo PDF
   tests/                  integration tests against real SQLite
+crates/splatno-keychain/  the bank token in the OS keychain
 crates/splatno-cli/       the `splatno` binary
 apps/splatno-desktop/     Tauri 2 + Svelte 5 desktop app
 docs/                     architecture, agent workflow, ADRs, backups and scheduling guides
@@ -33,18 +34,22 @@ call `service` only (writes and reads), never `db`.
 ## Build and test
 
 Requires Rust 1.92 or newer (Typst 0.15 needs it). SQLite is compiled in (`rusqlite` with the
-`bundled` feature), so there is nothing else to install.
+`bundled` feature), so core, the CLI and the MCP server need nothing else:
 
 ```sh
-cargo build
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo build -p splatno-cli
+make test-core               # or: cargo test -p splatno-core -p splatno-mcp -p splatno-cli
 cargo fmt --all
 ```
 
+A plain `cargo build`, `cargo test` or `cargo clippy` also builds the desktop
+app, which needs Node.js, a built frontend and on Linux the WebKitGTK
+libraries: see [its README](apps/splatno-desktop/README.md).
+
 ```sh
 cargo run -p splatno-cli -- init            # create the database in the data dir
-cargo run -p splatno-cli -- --db ./x.db info
+cargo run -p splatno-cli -- info            # where it is, and its schema version
+cargo run -p splatno-cli -- --db ./x.db init             # the same with another file
 cargo run -p splatno-cli -- export-pdf 20260001          # issued PDF to a file
 cargo run -p splatno-cli -- email-text 20260001          # text for the e-mail
 ```
@@ -93,18 +98,29 @@ splatno recurring list
 splatno run-due        # creates whatever is due; safe to run any number of times
 ```
 
-`run-due` is meant for the OS scheduler, for example once a day:
-
-- Linux (cron): `15 8 * * * /path/to/splatno run-due`
-- macOS: a launchd agent with `ProgramArguments` = `splatno`, `run-due` and a
-  `StartCalendarInterval`
-- Windows: `schtasks /Create /SC DAILY /ST 08:15 /TN Splatno /TR "C:\path\to\splatno.exe run-due"`
+`run-due` is meant for the OS scheduler, for example once a day (systemd,
+cron, launchd or Task Scheduler: [docs/scheduling.md](docs/scheduling.md)). The
+installers contain only the desktop app; there the same command is
+`splatno-desktop run-due`, which opens no window. The app also does this work
+each time it starts.
 
 A computer that was off catches up on the next run (at most 12 drafts per
 template per run). An occurrence never gets a second draft, even if you
 deleted the first one.
 
+## Bank sync (Fio, in progress)
+
+With a read-only Fio token Splatno downloads the movements of your account
+and suggests which invoice each payment belongs to; you confirm it in the
+desktop app (**Platby**). The CLI can connect and download too (`splatno bank
+--help`), but not confirm. The token stays in the operating system's keychain.
+Setup, limits and error codes: [docs/bank-sync.md](docs/bank-sync.md). Moneta
+and statement files are not supported yet.
+
 ## Backups
+
+In the desktop app, choose the folder in **Nastavení → Zálohy**; until then
+nothing is backed up. With the CLI:
 
 ```sh
 splatno backup --set-dir /media/backup-disk/splatno   # once

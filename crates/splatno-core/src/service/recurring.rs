@@ -7,7 +7,7 @@
 //! it first. Templates are settings-like, so the MCP server cannot manage
 //! them or trigger a run.
 
-use chrono::{Days, NaiveDate};
+use chrono::{Datelike, Days, NaiveDate};
 use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -86,7 +86,10 @@ pub fn create_template_from_invoice(
 }
 
 /// Replaces a template's data. Occurrences that already have a draft are
-/// never repeated; the next run is recomputed from the new schedule.
+/// never repeated; the next run is recomputed from the new schedule. It is
+/// not moved back before the current one: the dates before that have their
+/// draft, or were skipped while the template was paused. Only a changed start
+/// date asks for earlier dates again.
 pub fn update_template(
     db: &mut Database,
     actor: Actor,
@@ -100,7 +103,16 @@ pub fn update_template(
         let current = db::recurring::get(tx, id)?.ok_or_else(|| Error::not_found(ENTITY, id))?;
         validate(tx, &data, today)?;
         let starts_on = data.starts_on.or(current.data.starts_on).unwrap_or(today);
-        let earliest = after_last_run(starts_on, current.last_run_on);
+        let mut earliest = after_last_run(starts_on, current.last_run_on);
+        if current.data.starts_on == Some(starts_on)
+            && let Some(first_open) = first_open_day(&current)
+        {
+            earliest = earliest.max(first_open);
+        }
+        if data.active && !current.data.active {
+            // The same as `set_active`: dates missed while paused are skipped.
+            earliest = earliest.max(today);
+        }
         let state = RunState {
             starts_on,
             next_run_on: first_run(&data, starts_on, current.last_run_on, earliest),
@@ -207,7 +219,9 @@ pub fn run_due(db: &mut Database, actor: Actor, today: NaiveDate) -> Result<RunR
                 Ok(Step::Skipped) => {}
                 Ok(Step::NotDue) => break,
                 Err(error) => {
-                    let template = db::recurring::get(db.conn(), id)?;
+                    // The template itself may be what cannot be read; the
+                    // others still get their drafts.
+                    let template = db::recurring::get(db.conn(), id).ok().flatten();
                     report.failed.push(FailedRun {
                         template_id: id,
                         template_name: template
@@ -356,6 +370,13 @@ fn within_end(data: &TemplateData, date: NaiveDate) -> Option<NaiveDate> {
         Some(ends) if date > ends => None,
         _ => Some(date),
     }
+}
+
+/// The first day whose drafts the template still owes. With a moved day of
+/// month the next occurrence may fall earlier in the same month, so this is
+/// the first of the month of the next run. `None` for a finished template.
+fn first_open_day(template: &RecurringTemplate) -> Option<NaiveDate> {
+    template.next_run_on?.with_day(1)
 }
 
 /// The day after the last run, but never before the start.

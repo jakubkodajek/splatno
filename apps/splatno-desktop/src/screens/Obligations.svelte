@@ -155,6 +155,9 @@
             <p class="value">{money(e.tax_base, CZK)}</p>
           </div>
         </div>
+        {#if !e.year_finished}
+          <p class="hint">{m.soFar}</p>
+        {/if}
         {#if e.income === 0}
           <p class="hint">{m.noIncome(report.year)}</p>
         {/if}
@@ -288,15 +291,17 @@
           <p class="hint">{m.nextParamsEstimated(report.year + 1)}</p>
         {/if}
 
-        <div class="total">
-          <p>
-            <span class="label">{m.total}</span>
-            <span class="value">{money(e.total, CZK)}</span>
-          </p>
-          {#if e.income > 0}
-            <p class="set-aside">{m.setAside(decimalToInput(e.set_aside_share))}</p>
-          {/if}
-        </div>
+        {#if e.total !== null}
+          <div class="total">
+            <p>
+              <span class="label">{m.total}</span>
+              <span class="value">{money(e.total, CZK)}</span>
+            </p>
+            {#if e.income > 0 && e.set_aside_share !== null}
+              <p class="set-aside">{m.setAside(decimalToInput(e.set_aside_share))}</p>
+            {/if}
+          </div>
+        {/if}
       </section>
 
       {#if e.flat_tax_comparison && hasFlatTaxAmounts}
@@ -412,6 +417,8 @@
           </tbody>
         </table>
         <p class="hint">{m.deadlinesNote(report.horizon_days, report.alert_days)}</p>
+        {#if s.tax_regime === "standard"}<p class="hint">{m.alternativesNote}</p>{/if}
+        <p class="hint">{m.creditedNote}</p>
       {/if}
     </section>
   {/if}
@@ -473,14 +480,17 @@
   .cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: var(--space-4);
+    gap: var(--space-4) var(--space-8);
     align-items: stretch;
   }
+  /* Columns of the estimate, opened by a rule like the sections around
+     them; nothing here is confirmed, so no frame. */
   .card {
-    background: var(--surface-subtle);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: var(--space-4);
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    padding: var(--space-3) 0 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);

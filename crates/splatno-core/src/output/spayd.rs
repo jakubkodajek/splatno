@@ -18,7 +18,8 @@
 //! uses for its CRC32), so the same invoice always gives the same string.
 //!
 //! Free text is reduced to printable ASCII: Czech diacritics are
-//! transliterated, `*` and `%` become spaces, anything else is dropped. The
+//! transliterated (as are letters such as `ß` and typographic quotes, so
+//! names stay readable), `*` and `%` become spaces, anything else is dropped. The
 //! standard allows other characters only percent-encoded; plain ASCII avoids
 //! relying on every banking app decoding that correctly [design choice].
 //!
@@ -123,15 +124,24 @@ pub fn clean_text(text: &str, max_chars: usize) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let mapped = match c {
-            '*' | '%' => Some(' '),
-            c if c.is_whitespace() => Some(' '),
-            ' '..='~' => Some(c),
-            c => transliterate(c),
+            '*' | '%' => ' ',
+            c if c.is_whitespace() => ' ',
+            ' '..='~' => c,
+            'ß' => {
+                out.push_str("ss");
+                continue;
+            }
+            'ẞ' => {
+                out.push_str("SS");
+                continue;
+            }
+            c => match transliterate(c) {
+                Some(plain) => plain,
+                None => continue,
+            },
         };
-        if let Some(c) = mapped
-            && !(c == ' ' && (out.is_empty() || out.ends_with(' ')))
-        {
-            out.push(c);
+        if !(mapped == ' ' && (out.is_empty() || out.ends_with(' '))) {
+            out.push(mapped);
         }
     }
     out.truncate(max_chars.min(out.len()));
@@ -139,15 +149,16 @@ pub fn clean_text(text: &str, max_chars: usize) -> String {
 }
 
 /// ASCII replacement for letters with diacritics used in Czech and Slovak,
-/// plus a few common in names from neighbouring countries.
+/// plus a few common in names from other European countries, and for
+/// typographic quotes and dashes.
 fn transliterate(c: char) -> Option<char> {
     let plain = match c {
         'á' | 'ä' | 'à' | 'â' | 'ą' => 'a',
         'Á' | 'Ä' | 'À' | 'Â' | 'Ą' => 'A',
         'č' | 'ć' | 'ç' => 'c',
         'Č' | 'Ć' | 'Ç' => 'C',
-        'ď' => 'd',
-        'Ď' => 'D',
+        'ď' | 'đ' => 'd',
+        'Ď' | 'Đ' => 'D',
         'é' | 'ě' | 'ë' | 'è' | 'ê' | 'ę' => 'e',
         'É' | 'Ě' | 'Ë' | 'È' | 'Ê' | 'Ę' => 'E',
         'í' | 'ï' | 'î' => 'i',
@@ -156,8 +167,8 @@ fn transliterate(c: char) -> Option<char> {
         'Ĺ' | 'Ľ' | 'Ł' => 'L',
         'ň' | 'ń' => 'n',
         'Ň' | 'Ń' => 'N',
-        'ó' | 'ö' | 'ô' | 'ő' => 'o',
-        'Ó' | 'Ö' | 'Ô' | 'Ő' => 'O',
+        'ó' | 'ö' | 'ô' | 'ő' | 'ø' => 'o',
+        'Ó' | 'Ö' | 'Ô' | 'Ő' | 'Ø' => 'O',
         'ř' | 'ŕ' => 'r',
         'Ř' | 'Ŕ' => 'R',
         'š' | 'ś' => 's',
@@ -172,6 +183,8 @@ fn transliterate(c: char) -> Option<char> {
         'Ž' | 'Ź' | 'Ż' => 'Z',
         '\u{a0}' => ' ',
         '–' | '—' => '-',
+        '’' | '‘' | '‚' | '‛' => '\'',
+        '“' | '”' | '„' | '‟' => '"',
         _ => return None,
     };
     Some(plain)
@@ -267,5 +280,19 @@ mod tests {
             MAX_MESSAGE_CHARS
         );
         assert_eq!(clean_text("abc def", 4), "abc");
+    }
+
+    #[test]
+    fn letters_and_quotes_without_an_ascii_base_are_transliterated() {
+        assert_eq!(
+            clean_text("ACME 100% + A:B/ß Øre đ ’ €", 60),
+            "ACME 100 + A:B/ss Ore d '"
+        );
+        assert_eq!(
+            clean_text("„Đuro“ ”ø” ‘x’ ‚y‛ STRAẞE", 60),
+            "\"Duro\" \"o\" 'x' 'y' STRASSE"
+        );
+        // A two-letter replacement still respects the limit.
+        assert_eq!(clean_text("abcß", 4), "abcs");
     }
 }

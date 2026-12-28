@@ -6,13 +6,16 @@
 //!
 //! Text that starts with `=`, `+`, `-`, `@`, tab or carriage return gets a
 //! leading `'`, so a spreadsheet shows it as text instead of running it as a
-//! formula. Contact names and notes can come from ARES or an AI client, so
-//! they are untrusted (OWASP, CSV Injection:
+//! formula. Contact names and notes can come from ARES or an AI client, and
+//! payment details from whoever sent the payment, so they are untrusted (OWASP, CSV Injection:
 //! <https://owasp.org/www-community/attacks/CSV_Injection>). Numeric columns
 //! are written as numbers and never escaped, so negative amounts stay
 //! numbers.
 
+use std::collections::HashMap;
 use std::path::Path;
+
+use uuid::Uuid;
 
 use super::ExportData;
 use crate::backup::files;
@@ -22,6 +25,7 @@ pub(super) fn write_all(dir: &Path, data: &ExportData) -> Result<()> {
     write(dir, "contacts.csv", contacts(data)?)?;
     write(dir, "invoices.csv", invoices(data)?)?;
     write(dir, "invoice_lines.csv", invoice_lines(data)?)?;
+    write(dir, "bank_movements.csv", bank_movements(data)?)?;
     write(dir, "audit_log.csv", audit_log(data)?)?;
     Ok(())
 }
@@ -206,6 +210,68 @@ fn invoice_lines(data: &ExportData) -> Result<Vec<u8>> {
             ])
             .map_err(csv_error)?;
         }
+    }
+    finish(w)
+}
+
+fn bank_movements(data: &ExportData) -> Result<Vec<u8>> {
+    let paid_invoices: HashMap<i64, Uuid> = data
+        .bank_payment_links
+        .iter()
+        .map(|link| (link.movement_id, link.invoice_id))
+        .collect();
+    let mut w = csv::Writer::from_writer(Vec::new());
+    w.write_record([
+        "id",
+        "bank_account_id",
+        "provider",
+        "bank_ref",
+        "order_ref",
+        "booked_on",
+        "amount",
+        "currency",
+        "variable_symbol",
+        "constant_symbol",
+        "specific_symbol",
+        "counter_account",
+        "counter_bank_code",
+        "counter_name",
+        "message",
+        "user_note",
+        "payer_reference",
+        "kind_text",
+        "downloaded_at",
+        "dismissed_at",
+        "invoice_id",
+    ])
+    .map_err(csv_error)?;
+    for record in &data.bank_movements {
+        let movement = &record.movement;
+        let d = &movement.data;
+        w.write_record([
+            movement.id.to_string(),
+            movement.bank_account_id.to_string(),
+            d.provider.to_string(),
+            text(&d.bank_ref),
+            opt_text(d.order_ref.as_deref()),
+            d.booked_on.to_string(),
+            d.amount.to_string(),
+            text(&d.currency),
+            opt_text(d.variable_symbol.as_deref()),
+            opt_text(d.constant_symbol.as_deref()),
+            opt_text(d.specific_symbol.as_deref()),
+            opt_text(d.counter_account.as_deref()),
+            opt_text(d.counter_bank_code.as_deref()),
+            opt_text(d.counter_name.as_deref()),
+            opt_text(d.message.as_deref()),
+            opt_text(d.user_note.as_deref()),
+            opt_text(d.payer_reference.as_deref()),
+            text(&d.kind_text),
+            record.downloaded_at.to_rfc3339(),
+            opt(record.dismissed_at.map(|t| t.to_rfc3339())),
+            opt(paid_invoices.get(&movement.id)),
+        ])
+        .map_err(csv_error)?;
     }
     finish(w)
 }

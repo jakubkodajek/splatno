@@ -1,0 +1,21 @@
+{
+  "accountStatement": {
+    "info": {
+      "accountId": "1000000005",
+      "bankId": "2010",
+      "currency": "CZK",
+      "iban": "CZ8920100000001000000005",
+      "bic": "FIOBCZPPXXX",
+      "openingBalance": 195.00,
+      "closingBalance": 195.00,
+      "dateStart": 1796079600000,
+      "dateEnd": 1797289200000,
+      "yearList": null,
+      "idList": null,
+      "idFrom": null,
+      "idTo": null,
+      "idLastDownload": null
+    },
+    "transactionList": null
+  }
+}

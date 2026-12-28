@@ -18,13 +18,16 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use chrono::{Datelike, Days, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveTime, Utc};
 use rust_decimal::Decimal;
 use splatno_core::Database;
+use splatno_core::bank::fio::FioRequest;
+use splatno_core::bank::{MemorySecretStore, Reply, Transport, TransportFailure};
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::address::Address;
+use splatno_core::domain::bank_movement::BankProvider;
 use splatno_core::domain::contact::ContactData;
-use splatno_core::domain::invoice::{DraftInput, LineInput};
+use splatno_core::domain::invoice::{DraftInput, Invoice, LineInput};
 use splatno_core::domain::obligations::{Activity, ObligationSettings};
 use splatno_core::domain::profile::{NewBankAccount, Profile};
 use splatno_core::domain::tag::{TagColor, TagData, TagIcon};
@@ -64,7 +67,7 @@ fn main() -> AnyResult<()> {
             ..Profile::default()
         },
     )?;
-    service::profile::add_bank_account(
+    let account_id = service::profile::add_bank_account(
         &mut db,
         gui,
         NewBankAccount {
@@ -169,9 +172,10 @@ fn main() -> AnyResult<()> {
     )?;
     let invoice = service::issuing::issue_invoice(&mut db, gui, draft.id, issued_on)?;
     let paid_on = issued_on.checked_add_days(Days::new(10)).ok_or("date")?;
-    service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on)?;
+    service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on, today)?;
 
     // Three issued months for the main client: paid, paid, overdue.
+    let mut months = Vec::new();
     for (months_back, paid) in [(3u64, true), (2, true), (1, false)] {
         let issued_on = today
             .checked_sub_days(Days::new(30 * months_back))
@@ -201,9 +205,24 @@ fn main() -> AnyResult<()> {
         service::invoices::mark_delivered(&mut db, gui, invoice.id, delivered_on, today)?;
         if paid {
             let paid_on = issued_on.checked_add_days(Days::new(10)).ok_or("date")?;
-            service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on)?;
+            service::invoices::mark_paid(&mut db, gui, invoice.id, paid_on, today)?;
         }
+        months.push(invoice);
     }
+
+    // Not due yet; the demo bank account holds a payment of another amount.
+    let issued_on = today.checked_sub_days(Days::new(5)).ok_or("date")?;
+    let draft = service::invoices::create_draft(
+        &mut db,
+        gui,
+        DraftInput {
+            contact_id: Some(other.id),
+            lines: work("40", "1200")?,
+            ..DraftInput::default()
+        },
+        issued_on,
+    )?;
+    let part_paid = service::issuing::issue_invoice(&mut db, gui, draft.id, issued_on)?;
 
     // A draft prepared by an AI client, waiting for approval.
     let draft = service::invoices::create_draft(
@@ -220,6 +239,8 @@ fn main() -> AnyResult<()> {
     service::tags::set_invoice_tags(&mut db, gui, draft.id, &[consulting.id])?;
     service::approvals::request_issue(&mut db, Actor::Mcp, draft.id, today)?;
 
+    seed_bank(&mut db, account_id, today, &months, &part_paid)?;
+
     eprintln!("demo database written to {}", path.display());
     Ok(())
 }
@@ -231,4 +252,155 @@ fn address(street: &str, city: &str, postal_code: &str) -> Address {
         postal_code: postal_code.into(),
         country: "CZ".into(),
     }
+}
+
+/// Answers every request with one made-up statement.
+struct DemoBank(String);
+
+impl Transport for DemoBank {
+    fn get(&self, _request: &FioRequest) -> Result<Reply, TransportFailure> {
+        Ok(Reply {
+            status: 200,
+            body: self.0.clone().into_bytes(),
+        })
+    }
+}
+
+/// One movement of the made-up statement; `order` ties a reversal to its
+/// payment. The counterparty account fails the checksum on purpose.
+struct DemoMovement<'a> {
+    id: u32,
+    order: u32,
+    days_ago: u64,
+    amount: Amount,
+    vs: Option<&'a str>,
+    name: &'a str,
+    message: &'a str,
+}
+
+/// Connects the demo account to a fake bank and downloads one movement for
+/// each state the Platby screen can show. The token goes to memory, not to
+/// the real keychain, so the app itself will ask for one.
+fn seed_bank(
+    db: &mut Database,
+    account_id: i64,
+    today: NaiveDate,
+    months: &[Invoice],
+    part_paid: &Invoice,
+) -> AnyResult<()> {
+    let [linked, paid_by_hand, open] = months else {
+        return Err("three months expected".into());
+    };
+    let gui = Actor::Gui;
+    let amount = |minor: i64| Amount::from_minor(minor);
+    let from_customer = |id, days_ago, invoice: &'_ Invoice, amount| -> AnyResult<String> {
+        demo_movement(
+            today,
+            &DemoMovement {
+                id,
+                order: id,
+                days_ago,
+                amount,
+                vs: invoice.variable_symbol.as_deref(),
+                name: invoice.customer.as_ref().map_or("", |c| c.name.as_str()),
+                message: "Platba faktury",
+            },
+        )
+    };
+    let other = |id, order, days_ago, minor, name, message| {
+        demo_movement(
+            today,
+            &DemoMovement {
+                id,
+                order,
+                days_ago,
+                amount: amount(minor),
+                vs: None,
+                name,
+                message,
+            },
+        )
+    };
+    let movements = [
+        from_customer(1001, 80, linked, linked.totals.total)?,
+        from_customer(1002, 50, paid_by_hand, paid_by_hand.totals.total)?,
+        from_customer(1003, 1, open, open.totals.total)?,
+        from_customer(1004, 2, part_paid, amount(3_000_000))?,
+        other(1005, 1005, 7, 50_000, "Eva Ukázková", "Za vstupenky")?,
+        other(1006, 1006, 12, 100_000, "Petr Vzorový", "Omylem")?,
+        other(1007, 1006, 11, -100_000, "Petr Vzorový", "Omylem")?,
+        other(1008, 1008, 20, 125, "Demo banka", "Připsaný úrok")?,
+    ];
+    let bank = DemoBank(format!(
+        concat!(
+            r#"{{"accountStatement":{{"info":{{"accountId":"1000000005","bankId":"2010","#,
+            r#""currency":"CZK","iban":"CZ8920100000001000000005"}},"#,
+            r#""transactionList":{{"transaction":[{}]}}}}}}"#
+        ),
+        movements.join(",")
+    ));
+
+    let now: DateTime<Utc> = today
+        .and_time(NaiveTime::from_hms_opt(8, 0, 0).ok_or("time")?)
+        .and_utc();
+    let secrets = MemorySecretStore::new();
+    let token: String = "FakeToken".chars().cycle().take(64).collect();
+    service::bank::set_provider(db, gui, account_id, BankProvider::Fio, &secrets)?;
+    service::bank::save_token(db, gui, account_id, &token, &secrets)?;
+    service::bank::sync(db, gui, account_id, &secrets, &bank, &|| now)?;
+
+    let overview = service::bank::overview(db, gui)?;
+    for suggestion in &overview.suggestions {
+        for candidate in &suggestion.candidates {
+            if candidate.invoice_id == linked.id {
+                let movement_id = suggestion.movement.id;
+                service::bank::confirm_payment(
+                    db,
+                    gui,
+                    movement_id,
+                    linked.id,
+                    candidate.kind,
+                    &candidate.reasons,
+                    today,
+                )?;
+            }
+        }
+    }
+    let interest: Vec<i64> = overview
+        .unmatched
+        .iter()
+        .filter(|item| item.movement.amount == amount(125))
+        .map(|item| item.movement.id)
+        .collect();
+    service::bank::set_dismissed(db, gui, &interest, true)?;
+    Ok(())
+}
+
+/// The movement in the shape of the Fio document (docs/bank-sync.md).
+fn demo_movement(today: NaiveDate, m: &DemoMovement<'_>) -> AnyResult<String> {
+    let day = today
+        .checked_sub_days(Days::new(m.days_ago))
+        .ok_or("date")?;
+    let text = |value: &str| serde_json::json!({ "value": value });
+    let kind = if m.amount.minor() < 0 {
+        "Platba převodem uvnitř banky"
+    } else {
+        "Příjem převodem uvnitř banky"
+    };
+    // The amount goes in as a number written from the exact decimal text.
+    let amount: serde_json::Number = serde_json::from_str(&m.amount.to_string())?;
+    let movement = serde_json::json!({
+        "column22": { "value": m.id },
+        "column17": { "value": m.order },
+        "column0": text(&format!("{day}+0000")),
+        "column1": { "value": amount },
+        "column14": text("CZK"),
+        "column2": text("1234567890"),
+        "column3": text("9999"),
+        "column5": m.vs.map(text),
+        "column8": text(kind),
+        "column10": text(m.name),
+        "column16": text(m.message),
+    });
+    Ok(movement.to_string())
 }

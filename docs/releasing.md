@@ -40,7 +40,20 @@ auto-updater, see below).
    it starts from a fresh draft.
 
 To check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing` on
-macOS, `sha256sum -c SHA256SUMS --ignore-missing` on Linux.
+macOS, `sha256sum -c SHA256SUMS --ignore-missing` on Linux. On Windows, in
+PowerShell in the download folder, compare the printed hash with the file's
+line in `SHA256SUMS` (upper and lower case do not matter):
+
+```powershell
+Get-FileHash -Algorithm SHA256 *-setup.exe
+```
+
+The `.dmg` needs macOS 13 or later (`minimumSystemVersion` in
+`tauri.conf.json`; Tauri's default is 10.13): the frontend is built for Safari
+16 (`vite.config.ts`), and macOS 13 is the first version that came with it.
+macOS 11 and 12 got Safari 16 only as an update (Apple, [Safari 16
+release notes](https://developer.apple.com/documentation/safari-release-notes/safari-16-release-notes)
+and [16.1](https://developer.apple.com/documentation/safari-release-notes/safari-16_1-release-notes)).
 
 ## How the workflow keeps a compromised dependency out of reach
 
@@ -106,8 +119,8 @@ with a key that a GitHub environment guards behind a required reviewer.
 Splatno has neither:
 
 - It has no auto-updater, so there is no key whose theft would let anyone
-  push an update to an installed app. An updater would also be a second
-  network call, and the project allows only ARES.
+  push an update to an installed app. An updater would also be another
+  network call, and the project allows only ARES and the Fio API.
 - The workflow was written while the repository was private, where GitHub
   Free and Pro give environments no required reviewers ([GitHub docs:
   Deployments and

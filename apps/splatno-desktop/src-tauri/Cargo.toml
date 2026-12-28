@@ -18,7 +18,8 @@ crate-type = ["rlib"]
 tauri-build = { version = "2.6", features = [] }
 
 [dependencies]
-splatno-core = { workspace = true, features = ["ares-client"] }
+splatno-core = { workspace = true, features = ["ares-client", "fio-client"] }
+splatno-keychain.workspace = true
 splatno-mcp.workspace = true
 chrono.workspace = true
 rust_decimal.workspace = true

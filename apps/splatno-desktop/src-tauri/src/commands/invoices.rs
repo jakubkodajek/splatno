@@ -148,7 +148,15 @@ pub fn mark_paid(
     id: Uuid,
     paid_on: NaiveDate,
 ) -> CommandResult<Invoice> {
-    state.with_db(|db| Ok(service::invoices::mark_paid(db, Actor::Gui, id, paid_on)?))
+    state.with_db(|db| {
+        Ok(service::invoices::mark_paid(
+            db,
+            Actor::Gui,
+            id,
+            paid_on,
+            today(),
+        )?)
+    })
 }
 
 /// Records the day the invoice was delivered to the customer.

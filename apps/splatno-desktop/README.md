@@ -23,7 +23,7 @@ src/                  frontend
   lib/theme.svelte.ts system / light / dark choice (per machine, localStorage)
   lib/icons.ts        Phosphor icon paths (MIT)
   screens/            Dashboard, Invoices, InvoiceEditor, Contacts, Approvals,
-                      Obligations (Hlídač), Settings
+                      Obligations (Hlídač), Payments (Platby), Settings
 scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 ```
 
@@ -32,9 +32,10 @@ scripts/check-contrast.mjs   WCAG contrast check of the tokens (runs in CI)
 - No business logic in TypeScript. Totals, validation, VAT and flat-tax
   figures, overdue status: all come from `splatno-core` through commands.
 - Commands always act as `Actor::Gui`; this crate is the only one that does.
+  Started as `mcp` or `run-due` it has no window and acts as `Mcp` or `Cli`.
 - Adding a command takes three edits: `build.rs`, `generate_handler!` in
   `src/lib.rs`, and `permissions/app.toml`. Without the permission the window
-  cannot call it.
+  cannot call it. A test in `src/lib.rs` compares the lists.
 - No `{@html}`, no inline `style="…"` attributes (the CSP blocks them); use
   `style:` directives, which go through CSSOM.
 - Colours, spacing and radius only from `tokens.css`; both themes must pass
@@ -54,8 +55,20 @@ cargo run -p splatno-desktop --example demo_db -- /tmp/splatno-demo.db
 SPLATNO_DB=/tmp/splatno-demo.db npm run tauri dev
 ```
 
-The database lives in the platform data directory (see `splatno info`);
+The demo data in PowerShell on Windows:
+
+```powershell
+cargo run -p splatno-desktop --example demo_db -- "$env:TEMP\splatno-demo.db"
+$env:SPLATNO_DB = "$env:TEMP\splatno-demo.db"; npm run tauri dev
+Remove-Item Env:SPLATNO_DB    # back to the real database in this window
+```
+
+The database lives in the platform data directory
+([docs/backups.md](../../docs/backups.md#where-the-database-is));
 `SPLATNO_DB` points the app at another file.
+
+`splatno-desktop run-due` does the scheduled work without a window, for the OS
+scheduler ([docs/scheduling.md](../../docs/scheduling.md)).
 
 Checks: `npm run check` (svelte-check), `npm run check:contrast`,
 `npm run build`, then `cargo clippy --workspace --all-targets --all-features`.
@@ -79,6 +92,31 @@ inputs (main or secondary activity, health minimum, tax regime, advances)
 are in Settings, section "Odvody a daně". Deadlines in the next 7 days are
 highlighted and get a start-up notification next to the payment one.
 
+## Bank payments (Platby)
+
+Settings, section "Napojení na banku", connects an account to Fio; Platby,
+the dashboard and the invoice detail show which invoice a payment may belong
+to ([docs/bank-sync.md](../../docs/bank-sync.md)). The commands in
+`src/commands/bank.rs` that wait for the bank or the keychain run on a second
+database connection (`AppState::with_own_db`), so the window stays usable. The
+app also downloads once at start, last of the start-up work. The dashboard says
+when downloads fail, days are missing or the bank reversed a payment
+(`BankNotices.svelte`). It reads the local data again every 30 seconds, but not
+while the pointer or the focus is on the bank cards: rows must not move just
+before a click that cannot be taken back.
+
+An error that names a movement carries its booking day in `CommandError.day`
+(`src/error.rs`); every other error is only a code.
+
+The token goes from the window to the keychain and never back. Text from the
+bank is untrusted: `MovementInfo.svelte` shows it as plain text.
+
+`demo_db` fills the demo account from a fake bank. Its token is not in your
+keychain, so on demo data the app does not contact Fio: an hour after 8:00 UTC
+of the demo day its start-up download ends with "token missing", or "keychain
+not available" without a Secret Service, and Settings shows that error. Do not
+save a token on demo data; the next download would go to the real bank.
+
 ## Security settings
 
 - CSP (`tauri.conf.json`): `default-src 'self'`, scripts and styles only from
@@ -89,7 +127,8 @@ highlighted and get a start-up notification next to the payment one.
   from Rust only (to open an issued PDF in the system viewer).
 - `withGlobalTauri` is off and `freezePrototype` is on.
 - The ARES lookup runs in Rust; the IČO is checksum-validated before it is
-  put into the URL.
+  put into the URL. The requests to Fio run in Rust too, so the CSP needs
+  no exception.
 
 ## Not done yet
 

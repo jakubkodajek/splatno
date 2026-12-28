@@ -10,6 +10,11 @@ use crate::error::Result;
 
 /// The stored settings, or the defaults (no target folder) if never saved.
 pub fn get(conn: &Connection) -> Result<BackupSettings> {
+    Ok(stored(conn)?.unwrap_or_default())
+}
+
+/// The stored settings, or `None` if they were never saved.
+pub fn stored(conn: &Connection) -> Result<Option<BackupSettings>> {
     let stored = conn
         .query_row(
             "SELECT target_dir, keep_daily, keep_monthly FROM backup_settings WHERE id = 1",
@@ -25,7 +30,7 @@ pub fn get(conn: &Connection) -> Result<BackupSettings> {
             },
         )
         .optional()?;
-    Ok(stored.unwrap_or_default())
+    Ok(stored)
 }
 
 /// Inserts or replaces the settings row. `settings` must be validated first

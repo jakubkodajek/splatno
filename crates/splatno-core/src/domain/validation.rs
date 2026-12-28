@@ -12,11 +12,14 @@
 //!   and § 29 of the VAT act 235/2004 Sb.
 //!   (<https://portal.pohoda.cz/dane-ucetnictvi-mzdy/dph/danovy-doklad/danovy-doklad-a-jeho-nalezitosti/>).
 
-use chrono::Days;
+use chrono::{Datelike, Days, NaiveDate};
 use rust_decimal::Decimal;
 
 use crate::domain::contact::ContactData;
-use crate::domain::invoice::{DraftPatch, Invoice, InvoiceLine, IssueDates, LineInput, MAX_LINES};
+use crate::domain::glyphs;
+use crate::domain::invoice::{
+    DraftPatch, Invoice, InvoiceKind, InvoiceLine, IssueDates, LineInput, MAX_LINES,
+};
 use crate::domain::profile::{BankAccount, MAX_DUE_DAYS, Profile};
 use crate::domain::tax_ids::{self, IcoCheck};
 use crate::domain::text;
@@ -39,7 +42,7 @@ pub fn check_draft(
     if due_days.is_some_and(|d| d > MAX_DUE_DAYS) {
         issues.push(Issue::new(IssueCode::OutOfRange, "due_days"));
     }
-    if let Some(code) = note.and_then(|n| text::check(n, text::MAX_LONG_CHARS, true)) {
+    if let Some(code) = note.and_then(|n| text::check_printed(n, text::MAX_LONG_CHARS, true)) {
         issues.push(Issue::new(code, "note"));
     }
     if let Some(lines) = lines {
@@ -74,10 +77,10 @@ fn check_draft_lines(lines: &[LineInput], mode: VatMode, issues: &mut Vec<Issue>
         return;
     }
     for (i, line) in lines.iter().enumerate() {
-        if let Some(code) = text::check(&line.description, text::MAX_LONG_CHARS, true) {
+        if let Some(code) = text::check_printed(&line.description, text::MAX_LONG_CHARS, true) {
             issues.push(Issue::on_line(code, "lines.description", i));
         }
-        if let Some(code) = text::check(&line.unit, text::MAX_SHORT_CHARS, false) {
+        if let Some(code) = text::check_printed(&line.unit, text::MAX_SHORT_CHARS, false) {
             issues.push(Issue::on_line(code, "lines.unit", i));
         }
         if !line.unit_price.is_within_limit() {
@@ -119,6 +122,7 @@ pub fn check_issue(ctx: &IssueContext<'_>) -> Vec<Issue> {
     check_supplier(ctx, &mut issues);
     check_customer(ctx, &mut issues);
     check_lines(&ctx.invoice.lines, ctx.mode, &mut issues);
+    check_total(ctx.invoice, &mut issues);
     check_dates(ctx, &mut issues);
     check_payment(ctx, &mut issues);
     issues
@@ -130,7 +134,7 @@ fn check_supplier(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
         return;
     };
     // Row "Supplier name and registered address": mandatory in every mode.
-    if profile.name.trim().is_empty() {
+    if !text::has_visible(&profile.name) {
         issues.push(Issue::new(IssueCode::Required, "supplier.name"));
     }
     if !profile.address.is_complete() {
@@ -185,7 +189,7 @@ fn check_customer(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
         issues.push(Issue::new(IssueCode::Required, "customer"));
         return;
     };
-    if customer.name.trim().is_empty() {
+    if !text::has_visible(&customer.name) {
         issues.push(Issue::new(IssueCode::Required, "customer.name"));
     }
     if !customer.address.is_complete() {
@@ -208,7 +212,7 @@ fn check_lines(lines: &[InvoiceLine], mode: VatMode, issues: &mut Vec<Issue>) {
         issues.push(Issue::new(IssueCode::Required, "lines"));
     }
     for (i, line) in lines.iter().enumerate() {
-        if line.description.trim().is_empty() {
+        if !text::has_visible(&line.description) {
             issues.push(Issue::on_line(IssueCode::Required, "lines.description", i));
         }
         if line.quantity == Decimal::ZERO {
@@ -224,6 +228,15 @@ fn check_lines(lines: &[InvoiceLine], mode: VatMode, issues: &mut Vec<Issue>) {
             )),
             _ => {}
         }
+    }
+}
+
+/// Not in the legal table: an ordinary invoice asks for a payment, so its
+/// total cannot be negative. Money goes back through a credit note (F6).
+/// Negative lines (discounts) and a zero total are fine.
+fn check_total(invoice: &Invoice, issues: &mut Vec<Issue>) {
+    if invoice.kind == InvoiceKind::Invoice && invoice.totals.total < Amount::ZERO {
+        issues.push(Issue::new(IssueCode::NegativeTotal, "total"));
     }
 }
 
@@ -258,8 +271,81 @@ fn check_payment(ctx: &IssueContext<'_>, issues: &mut Vec<Issue>) {
     {
         issues.push(Issue::new(IssueCode::Required, "supplier.bank_account"));
     }
+    // A Czech account number and bank code give exactly one IBAN (§ 4 of
+    // ČNB decree 169/2011 Sb.). QR Platba pays the stored IBAN while the
+    // invoice prints the domestic number, so the two must be the same
+    // account. Saving an account checks this too; this catches rows stored
+    // before that check covered foreign IBANs.
+    if let Some(account) = ctx.bank_account
+        && let Some(iban) = &account.iban
+        && crate::domain::bank::czech_iban(&account.account_number, &account.bank_code)
+            .is_some_and(|derived| &derived != iban)
+    {
+        issues.push(Issue::new(
+            IssueCode::InvalidFormat,
+            "supplier.bank_account.iban",
+        ));
+    }
     // Foreign-currency invoices store the ČNB rate of the issue date (F7).
     if ctx.invoice.currency != Currency::Czk && ctx.invoice.exchange_rate.is_none() {
         issues.push(Issue::new(IssueCode::Required, "exchange_rate"));
     }
+}
+
+/// Years an issue date or a supply date may have. A technical sanity bound
+/// with no legal source: it catches a mistyped year (such as 0026) before it
+/// is frozen into an invoice that can never be deleted.
+const PLAUSIBLE_YEARS: std::ops::RangeInclusive<i32> = 2000..=2100;
+
+/// Dates with a year outside [`PLAUSIBLE_YEARS`]. Runs on every draft save,
+/// on an issue request and again when issuing; an open date (`None`) passes.
+pub fn check_plausible_dates(issue: Option<NaiveDate>, supply: Option<NaiveDate>) -> Vec<Issue> {
+    [(issue, "issue_date"), (supply, "taxable_supply_date")]
+        .into_iter()
+        .filter(|(date, _)| date.is_some_and(|d| !PLAUSIBLE_YEARS.contains(&d.year())))
+        .map(|(_, field)| Issue::new(IssueCode::OutOfRange, field))
+        .collect()
+}
+
+/// Printed text that no invoice font can show. Saving refuses such text, so
+/// this finds only data stored before that check existed. The preview, an
+/// issue request and issuing all run it, so they agree with each other and
+/// name the field instead of failing while rendering.
+pub fn check_printed_text(
+    profile: Option<&Profile>,
+    customer: Option<&ContactData>,
+    invoice: &Invoice,
+) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut check = |field: &'static str, texts: &[&str]| {
+        if !texts.iter().all(|text| glyphs::is_printable(text)) {
+            issues.push(Issue::new(IssueCode::UnsupportedCharacter, field));
+        }
+    };
+    if let Some(p) = profile {
+        let a = &p.address;
+        check("supplier.name", &[&p.name]);
+        check("supplier.address", &[&a.street, &a.city, &a.postal_code]);
+        check("supplier.registration_note", &[&p.registration_note]);
+        check("supplier.email", &[p.email.as_deref().unwrap_or("")]);
+        check("supplier.phone", &[p.phone.as_deref().unwrap_or("")]);
+    }
+    if let Some(c) = customer {
+        let a = &c.address;
+        check("customer.name", &[&c.name]);
+        check("customer.address", &[&a.street, &a.city, &a.postal_code]);
+        check("customer.email", &[c.email.as_deref().unwrap_or("")]);
+    }
+    check("note", &[&invoice.note]);
+    for (i, line) in invoice.lines.iter().enumerate() {
+        for (field, text) in [
+            ("lines.description", &line.description),
+            ("lines.unit", &line.unit),
+        ] {
+            if !glyphs::is_printable(text) {
+                issues.push(Issue::on_line(IssueCode::UnsupportedCharacter, field, i));
+            }
+        }
+    }
+    issues
 }

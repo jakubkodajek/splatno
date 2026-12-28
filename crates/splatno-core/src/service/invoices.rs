@@ -16,6 +16,7 @@ use crate::domain::totals;
 use crate::domain::validation;
 use crate::error::{Error, Issue, IssueCode, Result, check};
 use crate::money::Currency;
+use crate::service::issuing::drop_stale_vat;
 use crate::service::{require_gui, require_not_mcp};
 
 /// Creates a draft. `today` decides which VAT mode applies when the draft
@@ -52,6 +53,10 @@ pub(crate) fn create_draft_in(
     let mut issues =
         validation::check_draft(input.due_days, Some(&input.note), Some(&input.lines), mode);
     validation::check_email_note(Some(&input.email_note), &mut issues);
+    issues.extend(validation::check_plausible_dates(
+        input.issue_date,
+        input.taxable_supply_date,
+    ));
     check(issues)?;
 
     let profile = db::profile::get(tx)?.unwrap_or_default();
@@ -112,32 +117,40 @@ pub fn update_draft(
     db: &mut Database,
     actor: Actor,
     id: Uuid,
-    patch: DraftPatch,
+    mut patch: DraftPatch,
     today: NaiveDate,
 ) -> Result<Invoice> {
     db.write(|tx| {
         let mut invoice = load_draft(tx, id)?;
-        let issue_date = patch.issue_date.or(invoice.issue_date).unwrap_or(today);
-        let mode = db::profile::vat_mode_on(tx, issue_date)?;
-        check(validation::check_patch(&patch, mode))?;
-        if let Some(contact_id) = patch.contact_id {
-            let contact = load_contact(tx, Some(contact_id))?;
-            // A newly picked customer brings its own rule unless the patch
-            // sets one, as `create_draft` does for a draft made with one.
-            if patch.due_from_delivery.is_none() && invoice.contact_id != Some(contact_id) {
-                invoice.due_from_delivery = contact.is_some_and(|c| c.data.due_from_delivery);
+        invoice.issue_date = patch.new_issue_date(invoice.issue_date);
+        let mode = db::profile::vat_mode_on(tx, invoice.issue_date.unwrap_or(today))?;
+        // Rates left from a time as a VAT payer go away here instead of
+        // blocking the save; the form may still send them back.
+        let stale_vat = drop_stale_vat(&mut invoice, mode)?;
+        if stale_vat {
+            for line in patch.lines.iter_mut().flatten() {
+                line.vat_rate = None;
             }
-            invoice.contact_id = Some(contact_id);
+        }
+        check(validation::check_patch(&patch, mode))?;
+        let contact_id = patch.new_contact_id(invoice.contact_id);
+        if contact_id != invoice.contact_id {
+            // A newly picked customer brings its own rules unless the patch
+            // sets them, as `create_draft` does for a draft made with one. A
+            // customer without due days leaves the draft's as they are.
+            let contact = load_contact(tx, contact_id)?.map(|c| c.data);
+            if let Some(days) = contact.as_ref().and_then(|c| c.default_due_days) {
+                invoice.due_days = days;
+            }
+            invoice.due_from_delivery = contact.is_some_and(|c| c.due_from_delivery);
+            invoice.contact_id = contact_id;
         }
 
-        if let Some(date) = patch.issue_date {
-            invoice.issue_date = Some(date);
-        }
-        if let Some(date) = patch.taxable_supply_date {
-            invoice.taxable_supply_date = Some(date);
-        }
+        invoice.taxable_supply_date = patch.new_taxable_supply_date(invoice.taxable_supply_date);
         if let Some(days) = patch.due_days {
             invoice.due_days = days;
+        } else if patch.resets_due_days() {
+            invoice.due_days = default_due_days(tx, contact_id)?;
         }
         if let Some(currency) = patch.currency {
             invoice.currency = currency;
@@ -158,7 +171,13 @@ pub fn update_draft(
             invoice.lines = build_lines(lines)?;
             invoice.totals = compute_totals(&invoice.lines)?;
             db::invoices::replace_lines(tx, id, &invoice.lines)?;
+        } else if stale_vat {
+            db::invoices::replace_lines(tx, id, &invoice.lines)?;
         }
+        check(validation::check_plausible_dates(
+            invoice.issue_date,
+            invoice.taxable_supply_date,
+        ))?;
         invoice.revision += 1;
         invoice.updated_at = db::sql_now();
 
@@ -183,6 +202,9 @@ pub fn update_draft(
 pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) -> Result<Invoice> {
     db.write(|tx| {
         let source = db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
+        // A payer's invoice copied after a switch to non-payer: the copy is
+        // a new invoice under today's mode, which may not hold VAT.
+        let charges_vat = db::profile::vat_mode_on(tx, today)?.charges_vat();
         let input = DraftInput {
             contact_id: source.contact_id,
             issue_date: None,
@@ -194,7 +216,14 @@ pub fn duplicate(db: &mut Database, actor: Actor, id: Uuid, today: NaiveDate) ->
             due_from_delivery: Some(source.due_from_delivery),
             // Travel details and the like belong to one invoice only.
             email_note: String::new(),
-            lines: source.lines.iter().map(line_input).collect(),
+            lines: source
+                .lines
+                .iter()
+                .map(|line| LineInput {
+                    vat_rate: line.vat_rate.filter(|_| charges_vat),
+                    ..line_input(line)
+                })
+                .collect(),
         };
         let copy = create_draft_in(tx, actor, &input, today)?;
         // Tags describe what the work is for, which a copy shares.
@@ -240,26 +269,57 @@ pub fn delete_draft(db: &mut Database, actor: Actor, id: Uuid) -> Result<()> {
     })
 }
 
-/// Marks an issued invoice as paid on `paid_on` (F14, by hand).
-pub fn mark_paid(db: &mut Database, actor: Actor, id: Uuid, paid_on: NaiveDate) -> Result<Invoice> {
+/// Marks an issued invoice as paid on `paid_on` (F14, by hand): the day the
+/// money was credited to the account. It may precede the issue date (an
+/// advance payment) but not lie after `today`.
+pub fn mark_paid(
+    db: &mut Database,
+    actor: Actor,
+    id: Uuid,
+    paid_on: NaiveDate,
+    today: NaiveDate,
+) -> Result<Invoice> {
     require_gui(actor, "mark_paid")?;
     db.write(|tx| {
-        if !db::invoices::mark_paid(tx, id, paid_on)? {
-            return match db::invoices::get(tx, id)? {
-                None => Err(Error::not_found("invoice", id)),
-                Some(_) => Err(Error::Conflict("invoice_not_payable")),
-            };
-        }
-        db::audit::record(
+        mark_paid_in(
             tx,
             actor,
-            "invoice",
-            &id.to_string(),
-            "mark_paid",
+            id,
+            paid_on,
+            today,
             &json!({ "paid_on": paid_on }),
         )?;
         db::invoices::get(tx, id)?.ok_or_else(|| Error::not_found("invoice", id))
     })
+}
+
+/// The payment step inside an open write transaction, with its audit entry
+/// (`diff` says where the payment came from). The caller has checked that the
+/// actor is the desktop app.
+pub(crate) fn mark_paid_in(
+    tx: &Connection,
+    actor: Actor,
+    id: Uuid,
+    paid_on: NaiveDate,
+    today: NaiveDate,
+    diff: &serde_json::Value,
+) -> Result<()> {
+    // A payment cannot be in the future. Being paid cannot be undone, and
+    // such an invoice would be missing from the unpaid ones and from the
+    // income of the year it was really paid in.
+    if paid_on > today {
+        return Err(Error::Validation(vec![Issue::new(
+            IssueCode::DateOrder,
+            "paid_on",
+        )]));
+    }
+    if !db::invoices::mark_paid(tx, id, paid_on)? {
+        return match db::invoices::get(tx, id)? {
+            None => Err(Error::not_found("invoice", id)),
+            Some(_) => Err(Error::Conflict("invoice_not_payable")),
+        };
+    }
+    db::audit::record(tx, actor, "invoice", &id.to_string(), "mark_paid", diff)
 }
 
 /// Records the day an issued invoice was delivered to the customer (sent to
@@ -346,6 +406,14 @@ fn load_contact(
             .map(Some)
             .ok_or_else(|| Error::not_found("contact", id)),
     }
+}
+
+/// The due days of a draft that sets none: the contact's, then the profile's.
+fn default_due_days(conn: &Connection, contact_id: Option<i64>) -> Result<u32> {
+    if let Some(days) = load_contact(conn, contact_id)?.and_then(|c| c.data.default_due_days) {
+        return Ok(days);
+    }
+    Ok(db::profile::get(conn)?.unwrap_or_default().default_due_days)
 }
 
 fn build_lines(inputs: &[LineInput]) -> Result<Vec<InvoiceLine>> {

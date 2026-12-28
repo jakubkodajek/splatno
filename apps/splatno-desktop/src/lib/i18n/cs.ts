@@ -15,6 +15,7 @@ export const cs = {
     contacts: "Kontakty",
     approvals: "Ke schválení",
     obligations: "Hlídač",
+    payments: "Platby",
     settings: "Nastavení",
   },
   palette: {
@@ -82,7 +83,17 @@ export const cs = {
     vatAnnual: "Limit pro registraci od 1. ledna",
     vatImmediate: "Limit pro registraci ihned",
     vatPayerNote: "Jste plátce DPH; limity slouží jen pro informaci.",
-    statsNote: (year: number) => `Vyfakturováno a přijato za rok ${year}, pod tím aktuální měsíc. Neuhrazeno a po splatnosti ke dnešku.`,
+    invoices: (n: number) => (n === 1 ? "1 faktura" : n > 1 && n < 5 ? `${n} faktury` : `${n} faktur`),
+    unpaidNone: "Všechny vystavené faktury jsou uhrazené.",
+    overdueOf: (amount: string, invoices: string) => `Z toho po splatnosti ${amount} (${invoices}).`,
+    noneOverdue: "Nic není po splatnosti.",
+    invoicedIn: (year: number) => `Vyfakturováno v roce ${year}`,
+    paidIn: (year: number) => `Přijato v roce ${year}`,
+    thisMonth: (amount: string) => `tento měsíc ${amount}`,
+    approvalsWaiting: (n: number) =>
+      n === 1 ? "1 žádost čeká na schválení" : n < 5 ? `${n} žádosti čekají na schválení` : `${n} žádostí čeká na schválení`,
+    draftsWaiting: (n: number) => (n === 1 ? "1 rozepsaný koncept" : n < 5 ? `${n} rozepsané koncepty` : `${n} rozepsaných konceptů`),
+    limitsTitle: "Limity za rok",
     dueSoonTitle: "Splatné dnes a zítra",
     dueToday: "dnes",
     dueTomorrow: "zítra",
@@ -129,6 +140,7 @@ export const cs = {
     noIncome: (year: number) =>
       `V roce ${year} zatím nepřišla žádná platba. Odhad ukazuje jen minimální odvody, pokud se na vás vztahují.`,
     estimateTitle: (year: number) => `Odhad za rok ${year}`,
+    soFar: "Rok ještě neskončil: čísla jsou spočítaná z dosud přijatých plateb, není to předpověď za celý rok.",
     income: "Přijaté platby",
     expenses: (rate: string) => `Výdaje paušálem ${rate} %`,
     expensesCapped: "omezeno stropem",
@@ -192,6 +204,9 @@ export const cs = {
     deadlinesTitle: "Nejbližší termíny",
     deadlinesNote: (horizon: number, soon: number) =>
       `Termíny na ${horizon} ${horizon === 1 ? "den" : horizon < 5 ? "dny" : "dní"} dopředu. Zvýrazněné jsou ty do ${soon} ${soon === 1 ? "dne" : "dnů"}.`,
+    alternativesNote:
+      "U přiznání a přehledů platí vždy jen jeden z termínů podle toho, kdy a jak přiznání podáte. Podává-li ho po 1. 4. daňový poradce, je lhůta pro přiznání do 1. 7. a pro přehledy do 1. 8. (v roce 2027 do 2. 8.).",
+    creditedNote: "Termín platby je den, kdy musí být peníze připsané na účtu úřadu nebo pojišťovny, plaťte proto o pár dní dřív.",
     noDeadlines: (horizon: number) =>
       `V ${horizon === 1 ? "nejbližším 1 dni" : `nejbližších ${horizon} dnech`} není žádný termín.`,
     date: "Do kdy",
@@ -205,10 +220,12 @@ export const cs = {
     kind: {
       social_advance: "Záloha na sociální pojištění",
       health_advance: "Záloha na zdravotní pojištění",
-      tax_return: "Daňové přiznání a úhrada daně",
-      tax_return_electronic: "Elektronické daňové přiznání a úhrada daně",
-      social_overview: "Přehled pro ČSSZ",
-      health_overview: "Přehled pro zdravotní pojišťovnu",
+      tax_return: "Daňové přiznání a úhrada daně (základní lhůta)",
+      tax_return_electronic: "Daňové přiznání a úhrada daně (elektronicky)",
+      social_overview_basic: "Přehled pro ČSSZ (přiznání podáno do 1. 4.)",
+      health_overview_basic: "Přehled pro zdravotní pojišťovnu (přiznání podáno do 1. 4.)",
+      social_overview: "Přehled pro ČSSZ (přiznání podáno elektronicky po 1. 4.)",
+      health_overview: "Přehled pro zdravotní pojišťovnu (přiznání podáno elektronicky po 1. 4.)",
       income_tax_advance: "Záloha na daň z příjmů",
       flat_tax_advance: "Paušální daň",
       flat_tax_registration: "Vstup do paušální daně nebo změna pásma",
@@ -324,9 +341,13 @@ export const cs = {
     duplicate: "Duplikovat",
     delete: "Smazat koncept",
     deleteConfirm: "Smazat tento koncept? Nelze vrátit.",
+    leaveConfirm: "Koncept má neuložené změny. Co s nimi?",
+    leaveSave: "Uložit a pokračovat",
+    leaveDiscard: "Zahodit změny",
     openPdf: "Otevřít PDF",
     markPaid: "Označit jako uhrazenou",
     paidOn: "Uhrazeno dne",
+    paidOnHint: "Den připsání na účet. Příjem se daní v roce, kdy peníze přišly.",
     preview: "Náhled",
     previewNote: "Náhled uloženého konceptu, jak by vypadal vystavený dnes.",
     previewStale: "Náhled ukazuje poslední uloženou verzi. Uložte koncept pro aktualizaci.",
@@ -405,6 +426,211 @@ export const cs = {
     designAfterSave: "Vzhled faktur vyberete po uložení kontaktu.",
     designSaved: "Vzhled faktur uložen.",
   },
+  bank: {
+    title: "Napojení na banku",
+    intro:
+      "Splatno umí z banky stahovat pohyby a navrhnout, které faktuře platba patří. Jen čte, platby zadávat neumí.",
+    noAccounts: "Nejprve přidejte bankovní účet.",
+    source: "Odkud brát pohyby",
+    provider: {
+      none: "Bez napojení",
+      fio: "Fio",
+      moneta: "Moneta (připravujeme)",
+      other: "Jiná banka (zatím ručně)",
+    },
+    fioWrongBank: (code: string) =>
+      `Fio lze vybrat jen u účtu s kódem banky 2010, tento má kód ${code}.`,
+    otherHint: "K jiným bankám se Splatno zatím připojit neumí. Úhrady označujte ručně u faktury.",
+    saveProvider: "Uložit napojení",
+    saveProviderDeletes: "Uložit a smazat token",
+    deletesToken: "Uložením se token smaže z úložiště hesel. Stažené pohyby zůstanou.",
+    tokenSaved: "Token uložen",
+    tokenMissing: "Token není uložený",
+    tokenUnreadable: "Token teď nejde přečíst",
+    token: "Token z Fio",
+    newToken: "Nový token z Fio",
+    tokenIntro: "Token je přístupový klíč, kterým Splatno čte pohyby na účtu.",
+    tokenSteps: [
+      "V internetbankingu Fio otevřete Nastavení → API a vytvořte nový token.",
+      "Zvolte právo „Sledování účtu“. Splatnu stačí čtení, právo zadávat platby mu nedávejte.",
+      "Nastavte platnost, nejvýš 180 dní. Zapněte i automatické prodlužování: platnost se obnoví při každém přihlášení do banky. Bez přihlášení token vyprší.",
+      "Token potvrďte a vložte sem. Fungovat začne 5 minut po potvrzení.",
+    ],
+    tokenOnlyHere:
+      "Token používejte jen ve Splatnu. Banka dovoluje jeden dotaz za 30 sekund a jiný program by ho blokoval.",
+    tokenStorage:
+      "Token se uloží jen do úložiště hesel systému, ne do databáze ani do zálohy. Splatno ho znovu nezobrazí.",
+    saveToken: "Uložit token",
+    savingToken: "Ukládám…",
+    tokenSavedNotice: 
+      "Token je uložený. Pokud jste ho právě vytvořili, počkejte 5 minut a pak ověřte připojení.",
+    replaceToken: "Nahradit token",
+    removeToken: "Odebrat token",
+    removeConfirm:
+      "Token se smaže z tohoto počítače a Splatno přestane pohyby stahovat. Stažené pohyby zůstanou. V bance platí dál, zrušte ho přímo u banky.",
+    removeYes: "Ano, odebrat",
+    removed:
+      "Token je odebraný. Pokud už platby stahovat nechcete, zvolte Bez napojení, jinak na to bude Přehled upozorňovat.",
+    removeFailed:
+      "Token se nepodařilo smazat, proto napojení zůstalo beze změny. Jak token zrušit přímo v bance, vám řekne Fio.",
+    tokenMayRemain:
+      "Splatno token zapomnělo a nepoužije ho, dokud účet znovu nepřipojíte nebo neobnovíte starší zálohu. K úložišti hesel v počítači se ale nedostalo, takže v něm token mohl zůstat. Jistotu máte, když ho zrušíte přímo u banky.",
+    verify: "Ověřit připojení",
+    verifying: "Ověřuji připojení…",
+    verified: "Připojení funguje a token patří k tomuto účtu.",
+    sync: "Stáhnout nové platby",
+    syncing: "Stahuji pohyby z banky…",
+    wait: (seconds: number) => `Banka dovoluje jeden dotaz za 30 sekund. Další za ${seconds} s.`,
+    synced: (from: string, to: string, received: number, inserted: number) =>
+      `Hotovo za ${from} – ${to}. Pohybů z banky: ${received}, z toho nových: ${inserted}.`,
+    syncedMatches: (exact: number, check: number) =>
+      `Návrhy k potvrzení: ${exact}, ke kontrole: ${check}.`,
+    gap: (from: string, to: string) =>
+      `Splatno nemá pohyby od ${from} do ${to}: dlouho se nestahovaly a takhle staré už stáhnout neumí. Projděte tyto dny v internetbankingu a přišlé úhrady označte ručně u faktury.`,
+    /** In front of `gap`, when it is not clear which account is meant. */
+    gapAccount: (label: string) => `Účet ${label}.`,
+    gapDone: "Mám zkontrolováno",
+    gapConfirm: (from: string, to: string) =>
+      `Prošli jste v internetbankingu příchozí platby od ${from} do ${to} a označili uhrazené faktury? Upozornění zmizí a Splatno už tyto dny nepřipomene.`,
+    gapYes: "Ano, zkontrolováno",
+    changedDay: (ref: string, stored: string, reported: string) =>
+      `Banka přesunula pohyb ${ref} z ${stored} na ${reported}. Splatno si nechává původní den.`,
+    openPayments: "Otevřít Platby",
+    lastSuccess: "Naposledy staženo",
+    never: "zatím nikdy",
+    syncedTo: "Staženo do",
+    verifiedAt: "Naposledy ověřeno",
+    failedAt: (at: string) => `Dotaz ${at} skončil chybou:`,
+  },
+  payments: {
+    title: "Platby",
+    notConnected: "Žádný účet není napojený na banku, nové pohyby se nestahují.",
+    connect: "Nastavit napojení",
+    openSettings: "Nastavení banky",
+    accountState: (label: string, at: string) => `${label}: naposledy staženo ${at}`,
+    accountNever: (label: string) => `${label}: zatím nic nestaženo`,
+    download: "Stáhnout nové platby",
+    downloaded: (inserted: number) =>
+      inserted === 0 ? "Hotovo, nic nového nepřišlo." : `Hotovo. Nových pohybů: ${inserted}.`,
+    /** `label` only when more than one account is connected. */
+    notDownloading: (label: string | null) =>
+      label ? `Platby z Fio (${label}) se nestahují.` : "Platby z Fio se nestahují.",
+    /** An outage or a locked keychain, not a lasting problem. */
+    lastDownloadFailed: (label: string | null) =>
+      label
+        ? `Poslední spojení s Fio (${label}) se nepovedlo.`
+        : "Poslední spojení s Fio se nepovedlo.",
+    noticesTitle: "Upozornění z banky",
+    lastDay: (to: string) => `Poslední stažený den: ${to}.`,
+    findOutWhy: "Zjistit proč",
+    suggestions: "Návrhy k potvrzení",
+    noSuggestions: "Žádná platba nečeká na potvrzení.",
+    dashboardTitle: (n: number) => (n > 1 ? "Přišly platby" : "Přišla platba"),
+    /** Every suggestion that is not `exact`, so not "ke kontrole": that is
+     *  the sync result's word for the ones one click does not confirm. */
+    more: (n: number) =>
+      n === 1 ? "1 platba k vyřízení" : n < 5 ? `${n} platby k vyřízení` : `${n} plateb k vyřízení`,
+    unmatched: "Nepřiřazené příchozí platby",
+    noUnmatched: "Všechny příchozí platby jsou vyřízené.",
+    dismissed: (n: number) => `Skryté platby (${n})`,
+    reversed: "Vrácené platby",
+    reversedNote:
+      "Banka tyto potvrzené platby později vrátila. Faktura zůstává uhrazená, protože stav nejde vzít zpět. Zkontrolujte je u odběratele.",
+    reversedSeen: "Beru na vědomí",
+    reversedSeenNotice: (number: string) =>
+      `Upozornění je zavřené. U faktury ${number} zůstává poznámka, že banka platbu vrátila.`,
+    reversedHere:
+      "Banka tuto platbu později vrátila. Faktura je dál vedená jako uhrazená, ověřte to u odběratele.",
+    reversedFor: (number: string) => `Banka vrátila platbu k faktuře ${number}.`,
+    showPayments: "Zobrazit v Platbách",
+    limited: (max: number) => `Zobrazuje se posledních ${max}.`,
+    unknownPayer: "Neznámý plátce",
+    vs: "VS",
+    account: "Účet",
+    message: "Zpráva",
+    note: "Poznámka",
+    reference: "Reference",
+    kindText: "Typ",
+    bookedOn: "Připsáno",
+    invoice: (number: string) => `Faktura ${number}`,
+    due: (when: string) => `splatnost ${when}`,
+    kind: {
+      exact: "Sedí",
+      check: "Zkontrolujte",
+      vs_only: "Jiná částka nebo měna",
+      amount_only: "Sedí jen částka",
+      already_paid: "Už označená jako uhrazená",
+      manual: "Ruční výběr",
+    },
+    kindHint: {
+      exact: "Souhlasí variabilní symbol, částka i měna.",
+      check: "Souhlasí variabilní symbol, částka i měna, ale není to jednoznačné.",
+      vs_only: "Souhlasí variabilní symbol, částka nebo měna ne.",
+      amount_only: "Platba nemá použitelný variabilní symbol, souhlasí jen částka a měna.",
+      already_paid: "Souhlasí variabilní symbol, částka i měna.",
+      manual: "Splatno tuto dvojici samo nenavrhuje.",
+    },
+    reason: {
+      several_invoices: "Stejně sedí i jiná faktura.",
+      several_movements: "Stejně sedí i jiná platba.",
+      before_issue: "Platba přišla před vystavením faktury.",
+    },
+    /** Beside the button of a match that one click confirms. */
+    finalPaid: (when: string) =>
+      `Potvrzením se faktura označí jako uhrazená dne ${when}. Nejde to vzít zpět.`,
+    finalLinked:
+      "Fakturu jste označili ručně. Platba se k ní jen připojí, datum úhrady se nezmění. Nejde to vzít zpět.",
+    confirm: "Potvrdit úhradu",
+    link: "Připojit platbu",
+    review: "Potvrdit…",
+    confirmTitle: (number: string) => `Potvrdit platbu k faktuře ${number}?`,
+    amounts: (paid: string, total: string) => `Platba ${paid}, faktura na ${total}.`,
+    willBePaid: (when: string) =>
+      `Faktura bude označená jako uhrazená dne ${when}. Nejde to vzít zpět.`,
+    willBeLinked:
+      "Faktura už je uhrazená, platba se k ní jen připojí a datum úhrady se nezmění. Nejde to vzít zpět.",
+    /** The whole invoice becomes paid although the amounts differ. */
+    mismatch: {
+      currency:
+        "Měna se neshoduje. Faktura se přesto označí jako celá uhrazená a Splatno rozdíl nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
+      less:
+        "Částky se neshodují. Faktura se přesto označí jako celá uhrazená a zbytek už Splatno nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
+      more:
+        "Částky se neshodují, přišlo víc. Faktura se označí jako uhrazená a přeplatek Splatno nebude hlídat.",
+      /** The invoice is paid already; the payment is only linked. */
+      linked: "Částka nebo měna se neshoduje. Zkontrolujte, že platba k této faktuře patří.",
+    },
+    confirmYes: "Ano, potvrdit",
+    confirmAnyway: "Přesto označit jako uhrazenou",
+    paid: (number: string, when: string) =>
+      `Faktura ${number} je označená jako uhrazená dne ${when}.`,
+    linkedTo: (number: string) => `Platba je připojená k faktuře ${number}.`,
+    reject: "Nepatří k této faktuře",
+    rejected: (number: string) =>
+      `Platba se už k faktuře ${number} nebude nabízet. Ručně ji přiřadíte v Platbách.`,
+    dismiss: "Skrýt",
+    dismissAll: "Skrýt všechny",
+    dismissAllConfirm: (n: number) =>
+      n < 5 ? `Skrýt všechny ${n} platby?` : `Skrýt všech ${n} plateb?`,
+    dismissAllHint: "Vrátit je pak můžete jen po jedné.",
+    dismissAllYes: "Ano, skrýt",
+    dismissHint: "Skryjte platby, které nejsou za faktury. Vrátit je můžete kdykoli.",
+    dismissedNotice: (n: number) => (n === 1 ? "Platba je skrytá." : `Skryto plateb: ${n}.`),
+    restore: "Vrátit",
+    restored: "Platba je zpátky mezi platbami.",
+    isReversed: "Banka tuto platbu vrátila (storno).",
+    vsInvoice: (number: string, status: string) =>
+      `Variabilní symbol patří faktuře ${number} (${status.toLocaleLowerCase("cs")}).`,
+    assign: "Přiřadit k faktuře",
+    assignOther: "Přiřadit k jiné faktuře",
+    assignTitle: "Vyberte fakturu",
+    assignSearch: "Číslo nebo odběratel",
+    noInvoices: "Není tu žádná vystavená faktura, ke které by platba šla přiřadit.",
+    pick: "Vybrat",
+    linked: "Platby z banky",
+    suggestedHere: "Možná platba z banky",
+    actionFor: (action: string, what: string) => `${action}: ${what}`,
+  },
   approvals: {
     title: "Ke schválení",
     empty: "Nic nečeká na schválení.",
@@ -436,7 +662,7 @@ export const cs = {
     phone: "Telefon",
     numbering: "Číslování faktur",
     numberPattern: "Vzor čísla",
-    numberPatternHint: "{YYYY} rok, {YY} rok dvěma číslicemi, {NNNN} pořadí. Např. {YYYY}{NNNN} → 20260001",
+    numberPatternHint: "{YYYY} rok, {YY} rok dvěma číslicemi, {NNNN} pořadí. Např. {YYYY}{NNNN} → 20260001. Nový vzor platí až pro rok, ve kterém ještě není vystavená žádná faktura.",
     defaultDueDays: "Výchozí splatnost (dní)",
     taxes: "Daň z příjmů",
     expenseRate: "Výdajový paušál",
@@ -480,9 +706,9 @@ export const cs = {
     healthMinimum: "Platím alespoň minimum na zdravotním pojištění",
     healthMinimumHint:
       "Minimum neplatí ten, za koho platí pojistné stát (např. student, důchodce, rodič na rodičovské), nebo zaměstnanec, za kterého zaměstnavatel odvádí alespoň z minimální mzdy. Takový podnikatel neplatí ani zálohy a pojistné doplácí až po přehledu. U vedlejší činnosti to bývá právě tento případ.",
-    student: "Jsem student (sleva na dani)",
+    student: "Jsem student (mění jen slevu na dani; vedlejší činnost a minimum na zdravotním nastavte zvlášť)",
     reducedStart: "Snížené minimum na sociálním pojištění na začátku podnikání",
-    reducedStartHint: "Jen pro hlavní činnost v roce zahájení a dvou dalších; vyžaduje datum zahájení.",
+    reducedStartHint: "Jen pro hlavní činnost v roce zahájení a dvou dalších, pokud jste v předchozích 20 letech nepodnikali; vyžaduje datum zahájení.",
     startedOn: "Datum zahájení činnosti",
     startedOnHint: "Nechte prázdné, pokud podnikáte celý rok. První rok se počítá od měsíce zahájení.",
     socialAdvance: "Měsíční záloha na sociální pojištění",
@@ -513,6 +739,23 @@ export const cs = {
     data: "Data",
     dbPath: "Databáze",
     version: "Verze",
+  },
+  backups: {
+    title: "Zálohy",
+    intro:
+      "Splatno po spuštění uloží kopii všech dat do složky, kterou zvolíte, nejvýš jednou denně. Zvolte složku na jiném disku nebo složku, kterou synchronizuje cloud.",
+    off: "Zálohování je vypnuté. Když se počítač poškodí nebo ztratí, přijdete o všechny faktury. Zvolte složku pro zálohy.",
+    folder: "Složka pro zálohy",
+    folderHint: "Celá cesta ke složce, která už existuje.",
+    current: (folder: string) => `Zálohuje se do složky ${folder}`,
+    never: "Zatím tu žádná záloha není.",
+    last: (time: string) => `Poslední záloha: ${time}`,
+    sameVolume:
+      "Složka je na stejném disku jako databáze, takže poruchu disku nepřežije. Lepší je jiný disk nebo cloud.",
+    backUpNow: "Zálohovat teď",
+    open: "Nastavit zálohy",
+    running: "Zálohuji…",
+    done: "Záloha je hotová.",
   },
   ai: {
     title: "Připojit AI",
@@ -565,6 +808,7 @@ export const cs = {
     ares_unavailable: "ARES teď neodpovídá. Zkuste to později nebo vyplňte údaje ručně.",
     ares_bad_response: "ARES vrátil odpověď, které Splatno nerozumí.",
     render_failed: "PDF se nepodařilo vykreslit. Podrobnosti jsou ve výpisu aplikace.",
+    not_a_splatno_database: "Soubor je databáze jiného programu. Splatno ho nechalo beze změny.",
     document_corrupted:
       "Uložené PDF neodpovídá svému otisku (SHA-256). Soubor byl změněn; obnovte databázi ze zálohy.",
     invoice_not_issued: "Faktura ještě není vystavená.",
@@ -577,15 +821,87 @@ export const cs = {
     mileage_rate_missing: "Kontakt nemá nastavenou sazbu za km.",
     open_failed: "PDF se nepodařilo otevřít v prohlížeči PDF.",
     file_exists: "Soubor už existuje.",
+    export_exists: "Export z této chvíle už existuje. Zkuste to za pár sekund.",
+    export_folder_missing: "Složka pro export neexistuje.",
+    recurring_occurrence_taken:
+      "Pro tento termín už pravidelná faktura koncept vytvořila (nejspíš v jiném okně nebo na pozadí).",
+    backup_invalid: "Záloha je poškozená nebo neúplná, proto se nic neobnovilo. Zkuste jinou zálohu.",
+    restore_target_not_empty: "Databáze už obsahuje data. Obnova by je nahradila, proto se nic nezměnilo.",
+    restore_target_damaged:
+      "Současná databáze je poškozená nebo z novější verze Splatna. Než ji obnovou nahradíte, zavřete aplikaci Splatno i AI aplikace.",
+    restore_target_in_use: "Databázi používá jiný program. Zavřete aplikaci Splatno i AI aplikace a obnovu spusťte znovu.",
     ai_not_installed: "Tato AI aplikace tu není nainstalovaná. Nainstalujte ji a jednou spusťte.",
     ai_config_invalid: "Nastavení AI aplikace není platný soubor; Splatno ho nechalo beze změny. Opravte ho a zkuste to znovu.",
     ai_config_io: "Nastavení AI aplikace se nepodařilo zapsat. Podrobnosti jsou ve výpisu aplikace.",
+    bank_too_soon: "Banka dovoluje jeden dotaz za 30 sekund. Zkuste to za chvíli.",
+    bank_busy:
+      "Token právě použil jiný program nebo jste se ptali příliš brzy. Počkejte 30 sekund. Pro Splatno si vytvořte vlastní token.",
+    bank_too_many_movements: 
+      "Banka má za toto období víc než 50 000 pohybů a nevydá je najednou. Úhrady označte ručně u faktury.",
+    bank_history_locked:
+      "Banka chce pro pohyby starší 90 dní zvláštní povolení. V internetbankingu otevřete Nastavení → API a klikněte na ikonu zámku; povolení platí 10 minut. Pak stažení zopakujte.",
+    bank_token_rejected:
+      "Banka token nepřijala: vypršel, byl zrušený nebo ještě nezačal platit. Nový token začne fungovat 5 minut po potvrzení. Pokud vypršel, vytvořte v internetbankingu Fio nový a v Nastavení klikněte na Nahradit token. Pokud platí, může jít o výpadek banky.",
+    bank_request_refused: "Banka dotazu nerozuměla. Jde nejspíš o chybu Splatna; nahlaste ji.",
+    bank_unavailable: "Banka teď neodpovídá. Zkuste to později.",
+    bank_bad_response: "Banka vrátila odpověď, které Splatno nerozumí. Nic se neuložilo.",
+    bank_movement_changed:
+      "Banka teď u jednoho už staženého pohybu uvádí jinou částku nebo měnu, proto se nic neuložilo a nové platby se nestahují. Spusťte stažení znovu a Splatno ukáže den toho pohybu. Úhrady zatím označujte ručně u faktury.",
+    bank_account_mismatch:
+      "Token patří k jinému účtu. Vytvořte token pro účet, který máte v Nastavení. Nic se neuložilo.",
+    bank_currency_mismatch:
+      "Účet v bance má jinou měnu než v Nastavení. Přidejte účet se správnou měnou a napojte ho.",
+    bank_token_missing:
+      "V tomto počítači není uložený token. Vložte ho v Nastavení do pole „Token z Fio“.",
+    keychain_unavailable:
+      "Splatno se nedostane k úložišti hesel v počítači (Klíčenka na Macu, Správce přihlašovacích údajů ve Windows, GNOME Keyring nebo KWallet na Linuxu). Bez něj token nejde uložit ani přečíst. Zkontrolujte, že úložiště běží, a zkuste to znovu.",
+    keychain_locked:
+      "Úložiště hesel v počítači je zamčené nebo Splatnu nepovolilo přístup. Odemkněte ho, přístup povolte a zkuste to znovu.",
+    bank_not_connected: "Účet není napojený na banku. Napojení vyberete v Nastavení.",
+    bank_provider_unavailable: "Napojení na tuto banku Splatno zatím neumí.",
+    bank_provider_wrong_bank: "Fio lze vybrat jen u účtu s kódem banky 2010.",
+    bank_account_duplicate: "Stejný účet už je napojený.",
+    bank_connection_changed: "Napojení se mezitím změnilo. Nic se neuložilo.",
+    bank_gap_changed:
+      "Nestažené dny se mezitím změnily. Zkontrolujte nově uvedené období a potvrďte znovu.",
+    bank_match_changed:
+      "Návrh se mezitím změnil, takže se nic nepotvrdilo. Zkontrolujte ho a potvrďte znovu.",
+    bank_movement_assigned: "Tato platba už patří k faktuře.",
+    bank_movement_not_incoming: "Tohle není příchozí platba.",
+    bank_movement_reversed: "Banka tuto platbu vrátila, proto ji nelze přiřadit.",
+    bank_movement_dismissed: "Tato platba je skrytá. Nejprve ji vraťte.",
+    backup_not_configured: "Není zvolená složka pro zálohy.",
+    backup_folder_missing:
+      "Složka pro zálohy neexistuje nebo není dostupná. Pokud je na externím disku, připojte ho a spusťte zálohu znovu.",
+    backup_inside_data_dir: "Složka pro zálohy nesmí být uvnitř složky s databází. Zvolte jinou.",
+    backup_exists: "Záloha z této chvíle už existuje. Zkuste to za pár sekund.",
+    backup_document_name_taken:
+      "Ve složce pro zálohy někdo změnil uložené doklady (podsložka documents). Zvolte jinou, prázdnou složku.",
+    backup_data_damaged:
+      "Některá data v databázi neprošla kontrolou, takže je obsahuje i nejnovější záloha. Starší zálohy nemažte; ze zdravé zálohy lze data obnovit.",
     internal: "Neočekávaná chyba aplikace.",
     unknown: (code: string) => `Neznámá chyba (${code}).`,
   },
+  /** Used instead of `errors` when the error names a booking day. */
+  errorsWithDay: {
+    bank_movement_changed: (day: string) =>
+      `Banka teď u pohybu z ${day} uvádí jinou částku nebo měnu než dřív, proto se nic neuložilo a nové platby se nestahují. Zkontrolujte ho v internetbankingu, případně se zeptejte banky. Stahování se obnoví, až banka uvede původní údaj nebo pohyb zestárne, nejpozději asi za 3 měsíce. Do té doby označujte úhrady ručně u faktury.`,
+  } as Record<string, (day: string) => string>,
   /** Whole sentences for one field and issue code, where the generic
    *  "field: problem" wording would not say what to do. */
   issueText: {
+    "total.qr_amount_too_large":
+      "Celková částka je 10 000 000 Kč nebo víc. Tolik QR Platba neumí zapsat a bez ní Splatno fakturu nevystaví. Rozdělte ji na víc faktur.",
+    "bank.token.required": "Vložte token z internetbankingu.",
+    "bank.token.invalid_format":
+      "Token má mít přesně 64 písmen a číslic. Zkopírujte ho celý a vložte znovu.",
+    "supplier.bank_account.iban.invalid_format":
+      "IBAN uložený u bankovního účtu nepatří k jeho číslu účtu, QR kód by platil jinam. V Nastavení přidejte účet znovu se správným IBANem (nebo bez něj) a označte ho jako výchozí.",
+    "bank_account.iban.invalid_format":
+      "IBAN nemá správný formát nebo nepatří k zadanému číslu účtu a kódu banky. Opravte ho, nebo pole nechte prázdné.",
+    "total.negative_total":
+      "Celkem k úhradě nesmí být záporné. Slevu zapište jako zápornou položku, ale součet musí být aspoň nula.",
+    "paid_on.date_order": "Datum úhrady nemůže být v budoucnosti.",
     "started_on.required":
       "Datum zahájení činnosti: vyplňte ho, pokud chcete snížené minimum na sociálním pojištění.",
   } as Record<string, string>,
@@ -595,9 +911,15 @@ export const cs = {
     invalid_checksum: "nemá platný kontrolní součet",
     out_of_range: "je mimo povolený rozsah",
     not_allowed_for_vat_mode: "nesmí být vyplněno v tomto režimu DPH",
+    negative_total: "nesmí být záporná",
     date_order: "má datum ve špatném pořadí",
     sequence_exhausted: "došla čísla v řadě pro tento rok",
+    not_utf8: "není uložený jako UTF-8 (uložte ho znovu v kódování UTF-8, ne UTF-16)",
+    svg_doctype: "je SVG s řádkem <!DOCTYPE>, který Splatno nepřijímá (řádek smažte nebo SVG uložte bez něj)",
+    cmyk_image: "je JPEG v barvách CMYK pro tisk (uložte ho v RGB)",
     not_allowed_in_design: "nesmí obsahovat platební údaje (číslo účtu, IBAN); ty bere Splatno jen z profilu",
+    qr_amount_too_large: "je 10 000 000 Kč nebo víc a tolik QR Platba neumí zapsat",
+    unsupported_character: "obsahuje znak, který nejde vytisknout (například emoji nebo neviditelný znak)",
     onLine: (n: number) => `řádek ${n}`,
   },
   fields: {
@@ -620,20 +942,27 @@ export const cs = {
     "design.texts.en.tagline": "Podtitulek (anglicky, jeden řádek, nejvýš 120 znaků)",
     "design.texts.cs.footer": "Patička (česky, nejvýš 500 znaků a 6 řádků)",
     "design.texts.en.footer": "Patička (anglicky, nejvýš 500 znaků a 6 řádků)",
+    "design.texts": "Texty návrhu (použijte jen znaky, které písmo umí, ne například emoji)",
     supplier: "Dodavatel",
     "supplier.name": "Jméno dodavatele",
     "supplier.address": "Adresa dodavatele",
     "supplier.ico": "IČO dodavatele",
     "supplier.dic": "DIČ dodavatele",
     "supplier.registration_note": "Zápis dodavatele v rejstříku",
+    "supplier.email": "E-mail dodavatele",
+    "supplier.phone": "Telefon dodavatele",
     bank_account: "Bankovní účet",
     "supplier.bank_account": "Bankovní účet dodavatele",
+    "supplier.bank_account.iban": "IBAN u bankovního účtu",
     due_date: "Datum splatnosti",
+    total: "Celková částka",
     customer: "Odběratel",
     "customer.name": "Název odběratele",
     "customer.address": "Adresa odběratele",
     "customer.ico": "IČO odběratele",
     "customer.dic": "DIČ odběratele",
+    "customer.email": "E-mail odběratele",
+    reason: "Důvod zamítnutí",
     contact: "Kontakt",
     "contact.name": "Název",
     "contact.ico": "IČO",
@@ -647,6 +976,9 @@ export const cs = {
     "contact.send_by_day": "Den pro odeslání faktury",
     "contact.mileage_rate": "Sazba za km",
     delivered_on: "Datum doručení",
+    paid_on: "Datum úhrady",
+    effective_from: "Platnost režimu DPH od",
+    income: "Příjmy",
     email_note: "Poznámka do e-mailu",
     "trip.date": "Datum cesty",
     "trip.km": "Ujeté km",
@@ -671,6 +1003,7 @@ export const cs = {
     "bank_account.account_number": "Číslo účtu",
     "bank_account.bank_code": "Kód banky",
     "bank_account.iban": "IBAN",
+    "bank.token": "Token z Fio",
     lines: "Položky",
     "lines.description": "Popis položky",
     "lines.quantity": "Množství",
@@ -693,6 +1026,7 @@ export const cs = {
     social_advance: "Záloha na sociální pojištění",
     health_advance: "Záloha na zdravotní pojištění",
     last_tax: "Poslední známá daň z příjmů",
+    target_dir: "Složka pro zálohy (celá cesta)",
   } as Record<string, string>,
 };
 

@@ -20,21 +20,28 @@ use crate::domain::invoice::{CustomerSnapshot, Invoice, InvoiceLine};
 use crate::domain::language::Language;
 use crate::domain::pending::{PendingAction, PendingActionKind, PendingState};
 use crate::domain::profile::{BankAccount, Profile};
+use crate::domain::text;
+use crate::domain::validation;
 use crate::domain::vat::VatMode;
-use crate::error::{Error, Result};
+use crate::error::{Error, Issue, IssueCode, Result, check};
 use crate::money::Currency;
 use crate::service::invoices::load_draft;
-use crate::service::issuing::issue_in_transaction;
+use crate::service::issuing::{check_qr_amount, drop_stale_vat, issue_in_transaction};
 use crate::service::require_gui;
 
 /// Reason stored on a request replaced by a newer one for a changed draft.
 pub const SUPERSEDED_REASON: &str = "superseded_by_newer_request";
+/// Reason stored on a request whose draft the user issued from the editor.
+pub const ISSUED_DIRECTLY_REASON: &str = "superseded_by_direct_issue";
 
 /// Asks for a draft to be issued. Any actor may ask.
 ///
 /// Repeating the request for an unchanged draft returns the open request. If
 /// the draft or anything it prints changed since the open request, that
-/// request is rejected as superseded and a new one is created.
+/// request is rejected as superseded and a new one is created. A draft without
+/// lines and a date, a text or a total that could never be issued are refused now,
+/// while the client that wrote them can still fix them; other missing data
+/// waits for the approval.
 pub fn request_issue(
     db: &mut Database,
     actor: Actor,
@@ -43,12 +50,13 @@ pub fn request_issue(
 ) -> Result<PendingAction> {
     db.write(|tx| {
         let invoice = load_draft(tx, invoice_id)?;
+        check_requested(tx, &invoice, today)?;
         let fingerprint = issue_fingerprint(tx, &invoice, today)?;
         if let Some(open) = db::pending::find_open(tx, invoice_id, PendingActionKind::Issue)? {
             if open.draft_revision == invoice.revision && open.draft_sha256 == fingerprint {
                 return Ok(open);
             }
-            db::pending::decide(tx, open.id, PendingState::Rejected, Some(SUPERSEDED_REASON))?;
+            supersede_open(tx, actor, invoice_id, SUPERSEDED_REASON)?;
         }
         let action = PendingAction {
             id: Uuid::new_v4(),
@@ -78,6 +86,55 @@ pub fn request_issue(
         )?;
         Ok(action)
     })
+}
+
+fn check_requested(conn: &Connection, invoice: &Invoice, today: NaiveDate) -> Result<()> {
+    let issue_date = invoice.issue_date.unwrap_or(today);
+    let supply_date = invoice.taxable_supply_date.unwrap_or(issue_date);
+    let mut issues = validation::check_plausible_dates(Some(issue_date), Some(supply_date));
+    let contact = match invoice.contact_id {
+        Some(id) => db::contacts::get(conn, id)?,
+        None => None,
+    };
+    issues.extend(validation::check_printed_text(
+        db::profile::get(conn)?.as_ref(),
+        contact.as_ref().map(|c| &c.data),
+        invoice,
+    ));
+    if invoice.lines.is_empty() {
+        issues.push(Issue::new(IssueCode::Required, "lines"));
+    }
+    // A request nobody could approve; the draft may still change. Issuing
+    // drops stale VAT first, so its total is the one that counts.
+    let mut issued = invoice.clone();
+    drop_stale_vat(&mut issued, db::profile::vat_mode_on(conn, issue_date)?)?;
+    issues.extend(check_qr_amount(&issued));
+    check(issues)
+}
+
+/// Closes the open requests for an invoice that something else has settled,
+/// inside the caller's write transaction, with an audit entry each.
+pub(crate) fn supersede_open(
+    tx: &Connection,
+    actor: Actor,
+    invoice_id: Uuid,
+    reason: &str,
+) -> Result<()> {
+    for kind in PendingActionKind::ALL {
+        let Some(open) = db::pending::find_open(tx, invoice_id, *kind)? else {
+            continue;
+        };
+        db::pending::decide(tx, open.id, PendingState::Rejected, Some(reason))?;
+        db::audit::record(
+            tx,
+            actor,
+            "pending_action",
+            &open.id.to_string(),
+            "supersede",
+            &json!({ "reason": reason }),
+        )?;
+    }
+    Ok(())
 }
 
 /// Approves a request and performs it in the same transaction. Desktop only.
@@ -126,6 +183,9 @@ pub fn approve(
 /// Rejects a request with a reason the AI client can read back. Desktop only.
 pub fn reject(db: &mut Database, actor: Actor, id: Uuid, reason: &str) -> Result<PendingAction> {
     require_gui(actor, "reject")?;
+    if let Some(code) = text::check(reason, text::MAX_LONG_CHARS, true) {
+        return Err(Error::Validation(vec![Issue::new(code, "reason")]));
+    }
     db.write(|tx| {
         load_open(tx, id)?;
         db::pending::decide(tx, id, PendingState::Rejected, Some(reason.trim()))?;

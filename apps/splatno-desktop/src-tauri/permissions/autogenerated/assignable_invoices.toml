@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assignable-invoices"
+description = "Enables the assignable_invoices command without any pre-configured scope."
+commands.allow = ["assignable_invoices"]
+
+[[permission]]
+identifier = "deny-assignable-invoices"
+description = "Denies the assignable_invoices command without any pre-configured scope."
+commands.deny = ["assignable_invoices"]

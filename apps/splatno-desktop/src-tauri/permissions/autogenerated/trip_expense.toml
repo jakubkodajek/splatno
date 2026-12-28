@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trip-expense"
+description = "Enables the trip_expense command without any pre-configured scope."
+commands.allow = ["trip_expense"]
+
+[[permission]]
+identifier = "deny-trip-expense"
+description = "Denies the trip_expense command without any pre-configured scope."
+commands.deny = ["trip_expense"]

@@ -325,6 +325,72 @@ fn failing_template_is_reported_and_retried() {
     );
 }
 
+/// Text no invoice font has is refused when the template is saved, not by
+/// every later run.
+#[test]
+fn a_template_with_unprintable_text_is_refused() {
+    let (mut db, customer) = ready_db();
+    let data = TemplateData {
+        note: "Díky 🎉".into(),
+        ..template_data(&customer, today())
+    };
+    let error =
+        recurring::create_template(&mut db, Actor::Gui, data.clone(), today()).expect_err("emoji");
+    assert_eq!(
+        error.issues()[0].to_string(),
+        "note (unsupported_character)"
+    );
+    let good = template_data(&customer, today());
+    let id = recurring::create_template(&mut db, Actor::Gui, good, today())
+        .expect("template")
+        .id;
+    recurring::update_template(&mut db, Actor::Gui, id, data, today()).expect_err("emoji");
+}
+
+/// One template from before that check and one that cannot even be read are
+/// reported by name or number; the good one after them gets its draft.
+#[test]
+fn bad_templates_do_not_stop_the_good_one() {
+    let (mut db, customer) = ready_db();
+    let ids: Vec<i64> = (0..3)
+        .map(|_| {
+            let data = template_data(&customer, today());
+            recurring::create_template(&mut db, Actor::Gui, data, today())
+                .expect("template")
+                .id
+        })
+        .collect();
+    db.conn()
+        .execute(
+            "UPDATE recurring_templates SET note = 'Díky 🎉' WHERE id = ?1",
+            [ids[0]],
+        )
+        .expect("old note");
+    db.conn()
+        .execute(
+            "UPDATE recurring_template_lines SET quantity = 'x' WHERE template_id = ?1",
+            [ids[1]],
+        )
+        .expect("damage");
+    let report = recurring::run_due(&mut db, Actor::Cli, date(2026, 12, 1)).expect("run");
+    let created: Vec<i64> = report.created.iter().map(|c| c.template_id).collect();
+    assert_eq!(created, [ids[2]]);
+    let failed: Vec<_> = report
+        .failed
+        .iter()
+        .map(|f| (f.template_id, f.code))
+        .collect();
+    assert_eq!(
+        failed,
+        [(ids[0], "validation_failed"), (ids[1], "database_error")]
+    );
+    assert_eq!(
+        report.failed[0].issues[0].to_string(),
+        "note (unsupported_character)"
+    );
+    assert_eq!(drafts(&db).len(), 1);
+}
+
 #[test]
 fn find_invoice_by_number_or_id() {
     let (mut db, customer) = ready_db();
@@ -347,4 +413,54 @@ fn find_invoice_by_number_or_id() {
         Err(Error::NotFound { .. })
     ));
     assert_eq!(recurring::list_templates(&db).expect("list").len(), 0);
+}
+
+/// Editing used to compute the schedule from the start again, and the next
+/// run created drafts for the months the pause had skipped.
+#[test]
+fn editing_a_resumed_template_does_not_recreate_skipped_months() {
+    let (mut db, customer) = ready_db();
+    let data = template_data(&customer, today());
+    let id = recurring::create_template(&mut db, Actor::Gui, data, today())
+        .expect("template")
+        .id;
+    let resumed_on = date(2027, 2, 10);
+    recurring::set_active(&mut db, Actor::Gui, id, false, today()).expect("pause");
+    let resumed = recurring::set_active(&mut db, Actor::Gui, id, true, resumed_on).expect("resume");
+
+    let renamed = TemplateData {
+        name: "Nový název".into(),
+        ..resumed.data
+    };
+    let edited =
+        recurring::update_template(&mut db, Actor::Gui, id, renamed, resumed_on).expect("edit");
+    assert_eq!(edited.next_run_on, Some(date(2027, 3, 1)));
+    let report = recurring::run_due(&mut db, Actor::Cli, resumed_on).expect("run");
+    assert_eq!(report.created, []);
+
+    // An earlier start date is an explicit wish for earlier drafts.
+    let earlier = TemplateData {
+        starts_on: Some(date(2027, 1, 1)),
+        ..edited.data
+    };
+    let edited =
+        recurring::update_template(&mut db, Actor::Gui, id, earlier, resumed_on).expect("edit");
+    assert_eq!(edited.next_run_on, Some(date(2027, 1, 1)));
+}
+
+#[test]
+fn an_edit_that_resumes_a_template_skips_the_paused_months() {
+    let (mut db, customer) = ready_db();
+    let data = template_data(&customer, today());
+    let id = recurring::create_template(&mut db, Actor::Gui, data, today())
+        .expect("template")
+        .id;
+    let paused = recurring::set_active(&mut db, Actor::Gui, id, false, today()).expect("pause");
+    let active = TemplateData {
+        active: true,
+        ..paused.data
+    };
+    let edited = recurring::update_template(&mut db, Actor::Gui, id, active, date(2027, 2, 10))
+        .expect("edit");
+    assert_eq!(edited.next_run_on, Some(date(2027, 3, 1)));
 }

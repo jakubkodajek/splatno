@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import AiConnect from "../components/AiConnect.svelte";
+  import BackupSection from "../components/BackupSection.svelte";
+  import BankConnection from "../components/BankConnection.svelte";
   import DesignsSection from "../components/DesignsSection.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import TagManager from "../components/TagManager.svelte";
@@ -7,10 +10,12 @@
   import { api } from "../lib/api";
   import { date, localToday, minorToInput } from "../lib/format";
   import { i18n, issueMessage } from "../lib/i18n/index.svelte";
+  import type { SettingsSection } from "../lib/router.svelte";
   import type {
     ExpenseRate,
     AppInfo,
     CommandError,
+    ConnectionView,
     Issue,
     NewBankAccount,
     ObligationSettings,
@@ -21,7 +26,7 @@
     VatModeChange,
   } from "../lib/types";
 
-  let { info, section }: { info: AppInfo; section?: "obligations" } = $props();
+  let { info, section }: { info: AppInfo; section?: SettingsSection } = $props();
 
   const vatModes: VatMode[] = ["non_payer", "identified", "payer"];
   const expenseRates: ExpenseRate[] = ["80", "60", "40", "30"];
@@ -30,8 +35,10 @@
   let profile = $state<Profile | null>(null);
   let account = $state<NewBankAccount>(blankAccount());
   let vatChange = $state<VatModeChange>({ mode: "non_payer", effective_from: localToday() });
+  let connections = $state<ConnectionView[] | null>(null);
   let obligations = $state<ObligationSettingsForm | null>(null);
   let errors = $state<Record<string, CommandError | null>>({});
+  let errorBoxes = $state<Record<string, ErrorBox | undefined>>({});
   let notices = $state<Record<string, boolean>>({});
 
   function blankAccount(): NewBankAccount {
@@ -48,16 +55,21 @@
   async function load(): Promise<void> {
     try {
       settings = await api.settings();
-      profile = {
-        ...settings.profile,
-        ico: settings.profile.ico ?? "",
-        dic: settings.profile.dic ?? "",
-        email: settings.profile.email ?? "",
-        phone: settings.profile.phone ?? "",
-      };
+      // Only at first: a save elsewhere on the page must keep unsaved edits.
+      profile ??= toProfileForm(settings.profile);
     } catch (e) {
       errors.load = e as CommandError;
     }
+  }
+
+  function toProfileForm(p: Profile): Profile {
+    return {
+      ...p,
+      ico: p.ico ?? "",
+      dic: p.dic ?? "",
+      email: p.email ?? "",
+      phone: p.phone ?? "",
+    };
   }
 
   function toForm(o: ObligationSettings): ObligationSettingsForm {
@@ -78,9 +90,17 @@
     }
   }
 
+  async function loadConnections(): Promise<void> {
+    try {
+      connections = await api.bankConnections();
+      errors.bank = null;
+    } catch (e) {
+      errors.bank = e as CommandError;
+    }
+  }
+
   $effect(() => {
-    load();
-    loadObligations().then(() => {
+    Promise.all([load(), loadConnections(), loadObligations()]).then(() => {
       if (section) {
         // Wait for the section to render, bring it into view and move the
         // keyboard focus to its heading, so Tab continues inside it.
@@ -101,6 +121,9 @@
     } catch (e) {
       errors[key] = e as CommandError;
       notices[key] = false;
+      // The box is above the form, the button is below it.
+      await tick();
+      errorBoxes[key]?.focus();
     }
   }
 
@@ -110,13 +133,17 @@
     run("profile", async () => {
       if (!profile) return;
       const p = $state.snapshot(profile);
-      await api.saveProfile({
+      const saved = await api.saveProfile({
         ...p,
         ico: opt(p.ico),
         dic: opt(p.dic),
         email: opt(p.email),
         phone: opt(p.phone),
       });
+      // Show what core stored, unless the user has typed on meanwhile.
+      if (JSON.stringify($state.snapshot(profile)) === JSON.stringify(p)) {
+        profile = toProfileForm(saved);
+      }
     });
 
   const addAccount = () =>
@@ -124,6 +151,7 @@
       const a = $state.snapshot(account);
       await api.addBankAccount({ ...a, iban: opt(a.iban) });
       account = blankAccount();
+      await loadConnections();
     });
 
   const saveObligations = () =>
@@ -162,7 +190,7 @@
   {#if profile}
     <section>
       <h2>{m.profile}</h2>
-      <ErrorBox error={errors.profile ?? null} />
+      <ErrorBox error={errors.profile ?? null} bind:this={errorBoxes.profile} />
       <div class="form-grid">
         <label class="field wide">
           {m.name}
@@ -266,7 +294,7 @@
           </tbody>
         </table>
       {/if}
-      <ErrorBox error={errors.account ?? null} />
+      <ErrorBox error={errors.account ?? null} bind:this={errorBoxes.account} />
       <div class="form-grid">
         <label class="field">
           {m.accountLabel}
@@ -299,6 +327,18 @@
       <div><button onclick={addAccount}>{m.addAccount}</button></div>
     </section>
 
+    <section id="settings-bank">
+      <h2 id="settings-bank-title" tabindex="-1">{i18n.m.bank.title}</h2>
+      <p class="hint">{i18n.m.bank.intro}</p>
+      <ErrorBox error={errors.bank ?? null} />
+      {#if connections && connections.length === 0}
+        <p class="muted">{i18n.m.bank.noAccounts}</p>
+      {/if}
+      {#each connections ?? [] as connection (connection.bank_account_id)}
+        <BankConnection {connection} onchanged={loadConnections} />
+      {/each}
+    </section>
+
     <section>
       <h2>{m.vat}</h2>
       {#if settings.vat_history.length === 0}
@@ -318,7 +358,7 @@
           </tbody>
         </table>
       {/if}
-      <ErrorBox error={errors.vat ?? null} />
+      <ErrorBox error={errors.vat ?? null} bind:this={errorBoxes.vat} />
       <div class="toolbar">
         <label class="field">
           {m.vatMode}
@@ -346,7 +386,7 @@
     <section id="settings-obligations">
       <h2 id="settings-obligations-title" tabindex="-1">{m.obligations}</h2>
       <p class="hint">{m.obligationsIntro}</p>
-      <ErrorBox error={errors.obligations ?? null} />
+      <ErrorBox error={errors.obligations ?? null} bind:this={errorBoxes.obligations} />
       <fieldset>
         <legend>{m.activity}</legend>
         <div class="segmented">
@@ -463,6 +503,7 @@
     </section>
   {/if}
   <DesignsSection />
+  <BackupSection />
 
   <section>
     <h2>{m.appearance}</h2>

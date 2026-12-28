@@ -1,7 +1,11 @@
 <script lang="ts">
+  import { tick } from "svelte";
+  import Icon from "../components/Icon.svelte";
   // Draft editor on the left, PDF preview on the right. Issued invoices
   // open read-only. Totals come from core (preview_totals) as the user types.
   import ErrorBox from "../components/ErrorBox.svelte";
+  import MovementInfo from "../components/MovementInfo.svelte";
+  import PaymentSuggestions from "../components/PaymentSuggestions.svelte";
   import StatusLabel from "../components/StatusLabel.svelte";
   import TagPicker from "../components/TagPicker.svelte";
   import { blankLine } from "../lib/actions";
@@ -16,6 +20,7 @@
     DraftForm,
     EmailText,
     InvoiceDetail,
+    InvoicePayments,
     Issue,
     Tag,
     TotalsPreview,
@@ -37,19 +42,34 @@
   let error = $state<CommandError | null>(null);
   let dirty = $state(false);
   let busy = $state(false);
-  let confirming = $state<"issue" | "delete" | null>(null);
+  /** The failed action was issuing, not saving. */
+  let issuing = $state(false);
+  /** The invoice is being issued as it is stored: text typed now would be
+   *  left out of it for good, so the form takes none. */
+  let sealed = $state(false);
+  let confirming = $state<"issue" | "delete" | "leave" | null>(null);
+  /** Where the user was going when asked about unsaved changes. */
+  let leaving: (() => void) | null = null;
+  /** Where the user was going while an action ran; decided when it ends. */
+  let waiting: (() => void) | null = null;
+  let leaveButton: HTMLButtonElement | undefined = $state();
+  let errorBox: ErrorBox | undefined = $state();
   let paidOn = $state(localToday());
   let pages = $state<string[]>([]);
   let previewError = $state<CommandError | null>(null);
   let email = $state<EmailText | null>(null);
   let allTags = $state<Tag[]>([]);
   let tagError = $state<CommandError | null>(null);
+  let tagErrorBox: ErrorBox | undefined = $state();
   let savingTags = $state(false);
   let reminder = $state<EmailText | null>(null);
   let deliveredOn = $state(localToday());
   let notice = $state<string | null>(null);
+  let payments = $state<InvoicePayments | null>(null);
+  let paymentsError = $state<CommandError | null>(null);
   let trip = $state<TripForm | null>(null);
   let tripError = $state<CommandError | null>(null);
+  let tripErrorBox: ErrorBox | undefined = $state();
 
   const m = $derived(i18n.m.editor);
   const invoice = $derived(detail?.invoice ?? null);
@@ -79,16 +99,37 @@
     };
   }
 
+  /** Shows the invoice as it is stored; fails if it cannot be read, so that
+   *  `run` shows why. `sent` is the form a save has just stored. What was
+   *  typed since stays, still unsaved. */
+  async function reload(sent?: DraftForm): Promise<void> {
+    detail = await api.getInvoice(id);
+    dirty = !!sent && JSON.stringify($state.snapshot(form)) !== JSON.stringify(sent);
+    if (!dirty) form = formFrom(detail);
+    deliveredOn = detail.invoice.delivered_on ?? localToday();
+    error = null;
+    loadPreview();
+    await loadPayments();
+  }
+
+  /** `reload` outside `run`. */
   async function load(): Promise<void> {
     try {
-      detail = await api.getInvoice(id);
-      form = formFrom(detail);
-      deliveredOn = detail.invoice.delivered_on ?? localToday();
-      dirty = false;
-      error = null;
-      loadPreview();
+      await reload();
     } catch (e) {
       error = e as CommandError;
+    }
+  }
+
+  /** Bank payments of an issued invoice: linked ones and suggestions. */
+  async function loadPayments(): Promise<void> {
+    if (!detail || detail.invoice.status === "draft") return;
+    try {
+      payments = await api.invoiceBankPayments(id);
+      paymentsError = null;
+    } catch (e) {
+      payments = null;
+      paymentsError = e as CommandError;
     }
   }
 
@@ -113,6 +154,8 @@
       refresh.bump();
     } catch (e) {
       tagError = e as CommandError;
+      await tick();
+      tagErrorBox?.focus();
     } finally {
       savingTags = false;
     }
@@ -167,8 +210,11 @@
     return lineIssues.some((i) => i.line === index && i.field === `lines.${field}`);
   }
 
-  async function run(action: () => Promise<void>): Promise<void> {
+  async function run(action: () => Promise<void>, issue = false): Promise<void> {
+    // One at a time: two saves could be stored in the wrong order.
+    if (busy) return;
     busy = true;
+    issuing = issue;
     try {
       await action();
       error = null;
@@ -176,6 +222,15 @@
       error = e as CommandError;
     } finally {
       busy = false;
+      const next = waiting;
+      waiting = null;
+      // Asks again if something is still unsaved.
+      if (next) router.leave(next);
+      else if (error) {
+        // The box is above the form, the buttons are below it.
+        await tick();
+        errorBox?.focus();
+      }
     }
   }
 
@@ -191,8 +246,10 @@
 
   async function save(): Promise<void> {
     if (!form) return;
-    await api.updateDraft(id, normalized($state.snapshot(form)));
-    await load();
+    const sent = $state.snapshot(form);
+    await api.updateDraft(id, normalized(sent));
+    await reload(sent);
+    if (!dirty && confirming === "leave") confirming = null;
   }
 
   const onSave = () => run(save);
@@ -201,29 +258,79 @@
     run(async () => {
       confirming = null;
       if (dirty) await save();
-      await api.issueInvoice(id);
-      refresh.bump();
-      await load();
-    });
+      if (dirty) {
+        // Typed during the save: never issue without it, ask again.
+        confirming = "issue";
+        return;
+      }
+      sealed = true;
+      try {
+        await api.issueInvoice(id);
+        refresh.bump();
+        await reload();
+      } finally {
+        sealed = false;
+      }
+    }, true);
 
   const onDelete = () =>
     run(async () => {
       await api.deleteDraft(id);
+      dirty = false;
       refresh.bump();
       router.go({ name: "invoices" });
     });
 
+  // Copies the saved version, so unsaved changes are asked about first.
   const onDuplicate = () =>
-    run(async () => {
-      const copy = await api.duplicateInvoice(id);
-      router.go({ name: "invoice", id: copy.id });
-    });
+    router.leave(() =>
+      run(async () => {
+        const copy = await api.duplicateInvoice(id);
+        router.go({ name: "invoice", id: copy.id });
+      }),
+    );
+
+  $effect(() =>
+    router.guard((proceed) => {
+      if (!dirty) return false;
+      if (busy) {
+        // A running save may leave nothing to ask about.
+        waiting = proceed;
+        return true;
+      }
+      leaving = proceed;
+      confirming = "leave";
+      tick().then(() => leaveButton?.focus());
+      return true;
+    }),
+  );
+
+  async function leave(keep: boolean): Promise<void> {
+    if (keep) {
+      // `run` goes there when the save is done and nothing is left unsaved.
+      waiting = leaving;
+      await run(save);
+      if (dirty) {
+        // Refused, or typed on meanwhile: stay here.
+        confirming = null;
+        await tick();
+        errorBox?.focus();
+      }
+      return;
+    }
+    if (detail) {
+      form = formFrom(detail);
+      dirty = false;
+    }
+    confirming = null;
+    leaving?.();
+  }
 
   const onMarkPaid = () =>
     run(async () => {
       await api.markPaid(id, paidOn);
       refresh.bump();
-      await load();
+      await reload();
     });
 
   const onOpenPdf = () => run(() => api.openInvoicePdf(id));
@@ -232,7 +339,7 @@
     run(async () => {
       await api.markDelivered(id, deliveredOn);
       refresh.bump();
-      await load();
+      await reload();
     });
 
   const onSaveAttachments = () =>
@@ -279,6 +386,8 @@
       touch();
     } catch (e) {
       tripError = e as CommandError;
+      await tick();
+      tripErrorBox?.focus();
     }
   }
 
@@ -289,7 +398,9 @@
     // The contact's invoice language is the default for its invoices.
     const contact = contacts.find((c) => c.id === contactId);
     if (contact) form.language = contact.language;
-    // So is its rule for counting the due days from delivery.
+    // So are its due days, if it has any, as in core's `update_draft`.
+    if (contact && contact.default_due_days !== null) form.due_days = contact.default_due_days;
+    // And its rule for counting them from delivery.
     form.due_from_delivery = contact?.due_from_delivery ?? false;
     touch();
   }
@@ -301,7 +412,7 @@
       onSave();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      confirming = "issue";
+      if (!busy) confirming = "issue";
     }
   }
 </script>
@@ -328,7 +439,11 @@
       </p>
     {/if}
 
-    <ErrorBox {error} title={error?.code === "validation_failed" ? m.issueBlocked : undefined} />
+    <ErrorBox
+      {error}
+      title={issuing && error?.issues.length ? m.issueBlocked : undefined}
+      bind:this={errorBox}
+    />
 
     {#if detail}
       <div class="tags-row">
@@ -352,10 +467,11 @@
           {i18n.m.tags.manage}
         </button>
       </div>
-      <ErrorBox error={tagError} />
+      <ErrorBox error={tagError} bind:this={tagErrorBox} />
     {/if}
 
     {#if invoice && form && isDraft}
+      <div class="draft" inert={sealed}>
       <div class="form-grid">
         <label class="field wide">
           {m.customer}
@@ -399,7 +515,11 @@
           {m.currency}
           <select bind:value={form.currency} onchange={touch}>
             <option value="CZK">CZK</option>
-            <option value="EUR">EUR</option>
+            {#if form.currency !== "CZK"}
+              <!-- A draft from before: it cannot be issued, but must show
+                   what it is until the user changes it. -->
+              <option value={form.currency}>{form.currency}</option>
+            {/if}
           </select>
         </label>
         <label class="field">
@@ -489,11 +609,13 @@
                 </td>
                 <td>
                   <button
-                    class="link danger"
+                    class="remove"
+                    aria-label={m.removeLine}
+                    title={m.removeLine}
                     onclick={() => {
                       form?.lines.splice(i, 1);
                       touch();
-                    }}>{m.removeLine}</button
+                    }}><Icon name="trash" size={16} /></button
                   >
                 </td>
               </tr>
@@ -520,7 +642,7 @@
             {:else if formContact?.mileage_rate}
               <p class="hint">{m.tripHint(money(formContact.mileage_rate, "CZK"))}</p>
             {/if}
-            <ErrorBox error={tripError} />
+            <ErrorBox error={tripError} bind:this={tripErrorBox} />
             <div class="form-grid">
               <label class="field">
                 {m.tripDate}
@@ -573,6 +695,7 @@
         <textarea rows="4" bind:value={form.email_note} oninput={touch}></textarea>
         <span class="hint">{m.emailNoteHint}</span>
       </label>
+      </div>
     {:else if invoice}
       <!-- Issued: everything as printed, read-only. -->
       <dl class="facts">
@@ -651,6 +774,32 @@
         </table>
       {/if}
 
+      {#if !isDraft}
+        <ErrorBox error={paymentsError} />
+        {#if payments && payments.linked.length > 0}
+          <section class="card">
+            <h2>{i18n.m.payments.linked}</h2>
+            {#each payments.linked as movement (movement.id)}
+              <MovementInfo {movement} />
+              {#if movement.reversed}
+                <p class="warning">{i18n.m.payments.reversedHere}</p>
+              {/if}
+            {/each}
+          </section>
+        {/if}
+        {#if payments}
+          <PaymentSuggestions
+            title={i18n.m.payments.suggestedHere}
+            suggestions={payments.suggestions}
+            currentInvoice={id}
+            onchanged={async () => {
+              await load();
+              refresh.bump();
+            }}
+          />
+        {/if}
+      {/if}
+
       {#if notice}<p class="muted" role="status">{notice}</p>{/if}
       <div class="actions">
         {#if isDraft}
@@ -661,6 +810,13 @@
           {:else if confirming === "delete"}
             <p class="confirm">{m.deleteConfirm}</p>
             <button class="danger" disabled={busy} onclick={onDelete}>{m.delete}</button>
+            <button onclick={() => (confirming = null)}>{i18n.m.common.cancel}</button>
+          {:else if confirming === "leave"}
+            <p class="confirm" role="alert">{m.leaveConfirm}</p>
+            <button class="primary" disabled={busy} onclick={() => leave(true)} bind:this={leaveButton}>
+              {m.leaveSave}
+            </button>
+            <button class="danger" disabled={busy} onclick={() => leave(false)}>{m.leaveDiscard}</button>
             <button onclick={() => (confirming = null)}>{i18n.m.common.cancel}</button>
           {:else}
             <button class="primary" disabled={busy} onclick={() => (confirming = "issue")}>
@@ -696,9 +852,15 @@
             <span class="spacer"></span>
             <label class="field">
               {m.paidOn}
-              <input type="date" bind:value={paidOn} />
+              <input
+                type="date"
+                bind:value={paidOn}
+                max={localToday()}
+                aria-describedby="paid-on-hint"
+              />
             </label>
             <button disabled={busy || !paidOn} onclick={onMarkPaid}>{m.markPaid}</button>
+            <p id="paid-on-hint" class="hint paid-hint">{m.paidOnHint}</p>
           {/if}
         {/if}
       </div>
@@ -762,6 +924,10 @@
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
   }
+  /* The same size as the chips beside it. */
+  .tags-row .link {
+    font-size: var(--size-small);
+  }
   .tags-label {
     font-size: var(--size-caption);
     font-weight: var(--weight-bold);
@@ -778,6 +944,10 @@
     flex-direction: column;
     gap: var(--space-6);
     min-width: 0;
+  }
+  /* Only carries `inert`: its children stay items of `.form-side`. */
+  .draft {
+    display: contents;
   }
   .preview {
     border-left: 1px solid var(--border);
@@ -812,6 +982,23 @@
   .lines td:first-child {
     width: 100%;
   }
+  .lines td:last-child,
+  .lines th:last-child {
+    padding-right: var(--space-3);
+  }
+  /* An icon, so the row keeps room for the description in the narrow
+     column next to the preview. */
+  .lines .remove {
+    width: var(--control-height);
+    padding: 0;
+    border-color: transparent;
+    background: none;
+    color: var(--text-muted);
+  }
+  .lines .remove:hover:not(:disabled) {
+    color: var(--negative);
+    background: var(--negative-subtle);
+  }
   .lines .desc {
     min-width: 120px;
   }
@@ -830,8 +1017,12 @@
     min-width: 320px;
     align-self: flex-end;
   }
+  /* The amount due stands on the ink rule, as on the printed invoice. */
   .totals .grand td {
     font-weight: var(--weight-bold);
+    font-size: var(--size-title);
+    border-top: 2px solid var(--text);
+    border-bottom: 0;
   }
   .actions {
     display: flex;
@@ -844,6 +1035,11 @@
   }
   .confirm {
     width: 100%;
+  }
+  .paid-hint {
+    width: 100%;
+    margin: 0;
+    text-align: right;
   }
   .warning {
     color: var(--warning);

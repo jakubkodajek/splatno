@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bank-overview"
+description = "Enables the bank_overview command without any pre-configured scope."
+commands.allow = ["bank_overview"]
+
+[[permission]]
+identifier = "deny-bank-overview"
+description = "Denies the bank_overview command without any pre-configured scope."
+commands.deny = ["bank_overview"]

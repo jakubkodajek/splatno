@@ -19,7 +19,7 @@
     { "id": "F22", "title": "Full export: JSON, CSV, documents", "milestone": "M1", "status": "in", "evidence": ["crates/splatno-core/tests/export.rs"], "passes": true },
     { "id": "F24", "title": "Switch UI language without a restart (Czech ships in the MVP)", "milestone": "v1", "status": "later", "evidence": [], "passes": false },
     { "id": "DESKTOP", "title": "Desktop app (Tauri 2 + Svelte 5) for every M1 screen", "milestone": "M1", "status": "in", "evidence": ["CI jobs frontend and test (3 OS)"], "passes": false, "note": "Not verified end to end by an agent yet; run /ux-audit on demo data, then set passes." },
-    { "id": "BANK-SYNC", "title": "Bank sync: Fio API, statement import, payment matching", "milestone": "-", "status": "deferred by Jakub 2026-11-02", "evidence": [], "passes": false },
+    { "id": "BANK-SYNC", "title": "Bank sync: Fio API (read-only), payment matching", "milestone": "M1", "status": "in progress (Jakub 2026-12-26)", "evidence": [], "passes": false },
     { "id": "MCP", "title": "MCP server tools (`splatno mcp`, Actor::Mcp)", "milestone": "-", "status": "deferred by Jakub 2026-11-02", "evidence": [], "passes": false }
   ]
 }

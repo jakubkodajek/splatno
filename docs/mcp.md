@@ -21,6 +21,10 @@ desktop app.
 | create, edit and duplicate drafts | backups, restore, export, files on disk |
 | **request** that a draft be issued | |
 
+The AI has no access to [bank sync](bank-sync.md): no tool lists movements,
+counterparties or suggested matches, and core refuses `Actor::Mcp` there. It
+sees only that an invoice is paid and since when.
+
 The rule is enforced in `splatno-core` for `Actor::Mcp`, not in the server,
 so a modified client cannot get around it (`service::require_gui`,
 `service::require_not_mcp`). Everything the AI changes is in the audit log
@@ -38,7 +42,8 @@ A typical flow:
    approval is refused, so you always approve exactly what you saw.
 4. Later: "Who hasn't paid yet?" The AI calls `list_overdue_invoices` and
    `get_reminder_text`, and gives you the reminder text to send.
-5. When the money arrives, you mark the invoice paid in the desktop app.
+5. When the money arrives, you mark the invoice paid in the desktop app, or
+   confirm the payment that bank sync suggests.
 
 The AI only sees what is in Splatno, and anything it reads is sent to the
 AI provider as part of the conversation, like any other text you paste.
@@ -69,8 +74,12 @@ Errors come back as `{"error": "<code>", "issues": [...], "message": ...}`
 with the same codes the desktop app translates.
 
 Arguments are checked strictly: an unknown or misspelt field, at any depth,
-is an `invalid_arguments` error. `null` means the same as leaving a field
-out, so the AI cannot clear a field (do that in the desktop app). Changing a
+is an `invalid_arguments` error, and so is a value the tool's schema does not
+allow (a wrong type, a `limit` over 100, an empty `lines` list); the message
+names the field. `null` means the same as leaving a field out. An empty string
+clears an optional text: a contact's IČO, DIČ, e-mail or part of the address,
+or a draft's note. Dates, due days and the language cannot be cleared by the
+AI, only changed. Changing a
 contact's name, IČO, DIČ or address drops its stored ARES record, because
 the record no longer backs the data. The server handles one request at a
 time, so an ARES lookup (up to 10 s) holds the others back.
@@ -86,15 +95,18 @@ to that app's settings file:
 
 | App | Settings file Splatno edits |
 | --- | --- |
-| Claude Desktop | `claude_desktop_config.json` (`mcpServers`): macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\` and the Microsoft Store copy under `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`, Linux `~/.config/Claude/` |
+| Claude Desktop | `claude_desktop_config.json` (`mcpServers`): macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\` and, for the packaged app, `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\` and `%LOCALAPPDATA%\Claude-Data\claude_*\`, Linux `~/.config/Claude/` |
 | Codex | `~/.codex/config.toml` or `$CODEX_HOME/config.toml` (`[mcp_servers.splatno]`) |
 | Antigravity | `~/.gemini/config/mcp_config.json` (`mcpServers`) |
 
 Only the `splatno` entry is added or replaced; everything else in the file
-is kept (Codex comments included), and the file is written atomically. A
+is kept as it is written (order, numbers, Codex comments), and the file is
+written atomically. A
 file that is not valid JSON or TOML is left alone (`ai_config_invalid`).
 The entry starts this app, so "needs reconnecting" means the app moved
-(for example after an update to another folder): press **Připojit znovu**.
+(for example after an update to another folder) or the entry is switched off
+in the AI app (`"disabled": true`, in Codex `enabled = false`): press
+**Připojit znovu**, which also switches it on.
 Restart the AI app afterwards.
 
 The same section shows the command for **Claude Code**:
@@ -110,7 +122,8 @@ a copy button. `--scope user` makes it available in every project
 local programs, so it cannot use Splatno.
 
 The server uses the same database as the window. If the app was started
-with `SPLATNO_DB`, the entry passes `--db <path>` after `mcp`.
+with `SPLATNO_DB`, the entry passes `--db <path>` after `mcp`, always as an
+absolute path.
 
 ### With the CLI instead
 

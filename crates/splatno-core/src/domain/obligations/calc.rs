@@ -7,16 +7,20 @@
 //!   586/1992 Sb.; FS-O). The tax base is income minus expenses.
 //! - Income tax: the base rounded down to hundreds, 15 % up to 36 x the
 //!   average wage and 23 % above it (§ 16 of act 586/1992 Sb.), minus the
-//!   basic and (in years that have it) the student credit (§ 35ba), never
+//!   basic and (in years that have it) the student credit (§ 35ba, § 35bc), never
 //!   below zero.
-//! - Social insurance: 29.2 % of 55 % of the tax base, at least the minimum
-//!   base of each active month and at most the maximum base (§ 5b of act
-//!   589/1992 Sb.; CSSZ-Z). A secondary activity whose tax base stays below
+//! - Social insurance: 29.2 % of 55 % of the tax base, at least the yearly
+//!   minimum (one monthly base x active months; the 2026 change in July
+//!   moved only the advances, CSSZ-P26) and at most the maximum base (§ 5b
+//!   of act 589/1992 Sb.; CSSZ-Z). A secondary activity whose tax base stays below
 //!   the decisive amount pays nothing (§ 9 odst. 6 of act 155/1995 Sb.;
 //!   CSSZ-K).
 //! - Health insurance: 13.5 % of 50 % of the tax base, at least the minimum
 //!   base of each active month unless the person is exempt from the minimum
 //!   (§ 3a and § 3c of act 592/1992 Sb.; VZP-V, VZP-N). No maximum.
+//! - The social bases (yearly, and monthly for the next advance) are rounded
+//!   up to whole crowns before the rate (§ 5d and § 14 odst. 13 of act
+//!   589/1992 Sb.).
 //! - Rounding: see [`crate::money::round_up_to_whole`] and
 //!   [`crate::money::round_down_to_hundreds`].
 
@@ -55,16 +59,61 @@ pub struct YearEstimate {
     pub flat_tax: Option<FlatTaxEstimate>,
     /// Only in the standard regime: what the flat tax would cost.
     pub flat_tax_comparison: Option<FlatTaxComparison>,
-    /// Income tax + social + health, or the flat tax for the year.
+    /// Income tax + social + health, or the flat tax for the year (0 when
+    /// its amount is not stored). Not serialized: front ends get
+    /// `known_total`, so an unknown amount cannot be shown as 0 CZK.
+    #[serde(skip)]
     pub total: Amount,
+    /// `total`, or `None` when the year has no stored flat-tax amount.
+    /// Serialized as `total`.
+    #[serde(rename = "total")]
+    pub known_total: Option<Amount>,
     /// `total / income` in percent with one decimal; 0 when income is 0.
+    /// Not serialized: front ends get `shown_share`.
+    #[serde(skip)]
     pub set_aside_share: Decimal,
+    /// `set_aside_share` when it may be shown as advice: `None` when the
+    /// total is unknown or [`YearEstimate::for_unfinished_year`] dropped it.
+    /// Serialized as `set_aside_share`.
+    #[serde(rename = "set_aside_share")]
+    pub shown_share: Option<Decimal>,
+    /// False while the year still runs: every figure then rests on the
+    /// payments received so far and is not a projection.
+    pub year_finished: bool,
     pub trackers: Trackers,
     /// True when the next year's parameters (behind `social.next_advance`
     /// and `health.next_advance`) are not in the table and were borrowed
     /// from the nearest known year, so the next advances rest on this
     /// year's minimums.
     pub next_params_estimated: bool,
+}
+
+impl YearEstimate {
+    /// Marks the estimate as one of a year that still runs, and drops the
+    /// share to set aside when it would mislead.
+    ///
+    /// The share divides the cost of the whole year by the income received
+    /// so far. That is fair only when the cost follows the income. The
+    /// minimum insurance and the flat tax are owed for the whole year
+    /// whatever comes in, so early in the year the share is absurd (2027
+    /// with 50 000 CZK received: 210 %). It is therefore not shown when a
+    /// minimum applies, while a secondary activity is below the decisive
+    /// amount, in the flat-tax regime, or above 100 %
+    /// [convention: display rule, no legal source].
+    pub fn for_unfinished_year(mut self) -> Self {
+        // Below the decisive amount no social insurance is counted yet; one
+        // more payment can bring the whole yearly minimum at once, so the
+        // share would be far too low.
+        let fixed_cost = self.social.minimum_applied
+            || self.social.below_decisive_amount
+            || self.health.minimum_applied
+            || self.tax_regime == TaxRegime::FlatTax;
+        self.year_finished = false;
+        self.shown_share = self
+            .shown_share
+            .filter(|share| !fixed_cost && *share <= Decimal::ONE_HUNDRED);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -90,7 +139,7 @@ pub struct IncomeTaxEstimate {
 pub struct SocialEstimate {
     /// The assessment base used (after minimum and maximum).
     pub base: Amount,
-    /// Sum of the minimum monthly bases over the active months.
+    /// The year's minimum monthly base times the active months.
     pub minimum_base: Amount,
     pub minimum_applied: bool,
     pub maximum_applied: bool,
@@ -185,12 +234,6 @@ pub fn active_months(settings: &ObligationSettings, year: i32) -> u32 {
     }
 }
 
-/// First active month (1..=12) of `year`; meaningful only when
-/// [`active_months`] is not zero.
-fn first_active_month(settings: &ObligationSettings, year: i32) -> u32 {
-    MONTHS + 1 - active_months(settings, year)
-}
-
 /// Whether the reduced 25 % minimum social base applies in `year`: in the
 /// start year and the two following ones (CSSZ-Z).
 pub fn reduced_start_applies(settings: &ObligationSettings, year: i32) -> bool {
@@ -255,7 +298,10 @@ pub fn estimate(
         flat_tax: None,
         flat_tax_comparison: None,
         total: Amount::ZERO,
+        known_total: None,
         set_aside_share: Decimal::ZERO,
+        shown_share: None,
+        year_finished: true,
         trackers,
         next_params_estimated: params_for(year.saturating_add(1)).estimated,
     };
@@ -277,6 +323,7 @@ pub fn estimate(
                 within_limit: income <= income_limit,
             });
             result.total = yearly.unwrap_or(Amount::ZERO);
+            result.known_total = yearly;
         }
         TaxRegime::Standard => {
             result.income_tax = income_tax(settings, tax_base, params)?;
@@ -308,9 +355,11 @@ pub fn estimate(
             });
             result.total =
                 result.income_tax.tax + result.social.insurance + result.health.insurance;
+            result.known_total = Some(result.total);
         }
     }
     result.set_aside_share = share_percent(result.total, income);
+    result.shown_share = result.known_total.map(|_| result.set_aside_share);
     Ok(result)
 }
 
@@ -352,21 +401,17 @@ fn social(
     params: &YearParams,
 ) -> Result<SocialEstimate> {
     let next = params_for(year + 1).params;
-    let share_base = money(percent_of(tax_base, params.social_base_share))?;
+    // § 5d of act 589/1992 Sb.: the yearly base is rounded up to whole crowns
+    // before the rate.
+    let share_base = whole_up(percent_of(tax_base, params.social_base_share))?;
     let (minimum_base, decisive, below) = match settings.activity {
         Activity::Main => {
-            let reduced = reduced_start_applies(settings, year);
-            let first = first_active_month(settings, year);
-            let minimum = (first..=MONTHS)
-                .map(|month| {
-                    if reduced {
-                        params.social_min_reduced_base
-                    } else {
-                        params.social_min_main_in(month).base
-                    }
-                })
-                .sum();
-            (minimum, None, false)
+            let monthly = if reduced_start_applies(settings, year) {
+                params.social_min_reduced_base
+            } else {
+                params.social_min_main_year_base
+            };
+            (times(monthly, months), None, false)
         }
         Activity::Secondary => (
             times(params.social_min_secondary_base, months),
@@ -395,7 +440,13 @@ fn social(
         Activity::Main => next.social_min_main_in(1).advance,
         Activity::Secondary => next.social_min_secondary_advance,
     };
-    let next_advance = monthly_advance(base, params.social_rate, months)?.max(minimum_advance);
+    // From the real share of the tax base, not from `base`: this year's
+    // minimum must not leak into an advance that has the next year's one.
+    // § 14 odst. 13 of act 589/1992 Sb.: the monthly base is rounded up to
+    // whole crowns too, then the advance.
+    let advance_base = share_base.min(params.social_max_base);
+    let monthly_base = whole_up(advance_base.to_decimal().checked_div(Decimal::from(months)))?;
+    let next_advance = whole_up(percent_of(monthly_base, params.social_rate))?.max(minimum_advance);
     Ok(SocialEstimate {
         base,
         minimum_base,
@@ -429,7 +480,8 @@ fn health(
     let insurance = whole_up(percent_of(base, params.health_rate))?;
     let (advances_paid, advances_known) = advances(settings.health_advance, months);
     let next_advance = if settings.health_minimum {
-        monthly_advance(base, params.health_rate, months)?.max(next.health_min_advance)
+        // The real share again, then the next year's minimum.
+        health_monthly_advance(share_base, params.health_rate, months)?.max(next.health_min_advance)
     } else {
         Amount::ZERO
     };
@@ -445,10 +497,11 @@ fn health(
     })
 }
 
-/// `rate` of the average monthly base (`base / months`), rounded up to
-/// whole crowns: how the overview sets the next year's advance (CSSZ-Z,
-/// VZP-V). Multiplies before dividing so an exact result stays exact.
-fn monthly_advance(base: Amount, rate: Decimal, months: u32) -> Result<Amount> {
+/// The next health advance: `rate` of the average monthly base
+/// (`base / months`), rounded up to whole crowns (VZP-V). Only the result is
+/// rounded; the rounded monthly base is a rule of social insurance.
+/// Multiplies before dividing so an exact result stays exact.
+fn health_monthly_advance(base: Amount, rate: Decimal, months: u32) -> Result<Amount> {
     if months == 0 {
         return Ok(Amount::ZERO);
     }
@@ -594,10 +647,10 @@ mod tests {
         assert_eq!(e.income_tax.tax, Amount::ZERO);
         assert_eq!(e.social.insurance, Amount::ZERO);
         assert!(e.flat_tax_comparison.is_none());
-        // 2026 has no stored amounts.
+        // FS-PO: band 2 costs the same in 2026.
         let e = run(&s, 1_000_000, 2026);
-        assert_eq!(e.flat_tax.expect("flat").yearly, None);
-        assert_eq!(e.total, Amount::ZERO);
+        assert_eq!(e.flat_tax.expect("flat").yearly, Some(czk(12 * 16_745)));
+        assert_eq!(e.total, czk(12 * 16_745));
     }
 
     #[test]

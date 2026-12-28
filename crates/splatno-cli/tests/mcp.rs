@@ -604,3 +604,81 @@ fn update_draft_changes_given_fields_and_stales_the_request() {
         .expect_err("stale request");
     assert_eq!(err.code(), "draft_changed_since_request");
 }
+
+/// AC-21: the bank sync adds no tool and no bank data to what an AI client
+/// sees.
+#[test]
+fn bank_data_is_not_offered_over_mcp() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (mut db, customer) = ready_db(&path);
+    let number = issue_demo_invoice(&mut db, &customer, "2026-11-28");
+    drop(db);
+    let replies = session(&path, &[request(1, "tools/list", json!({}))]);
+    let tools = replies[0]["result"]["tools"].as_array().expect("tools");
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "splatno_guide",
+            "get_overview",
+            "list_invoices",
+            "list_overdue_invoices",
+            "get_invoice",
+            "get_invoice_email_text",
+            "get_reminder_text",
+            "search_contacts",
+            "get_contact",
+            "lookup_company_in_ares",
+            "create_contact",
+            "update_contact",
+            "create_draft",
+            "update_draft",
+            "duplicate_invoice",
+            "request_issue",
+        ]
+    );
+    let (is_error, invoice) = call_one(&path, "get_invoice", json!({ "invoice": number }));
+    assert!(!is_error, "{invoice}");
+    let text = invoice.to_string();
+    for key in ["movement", "suggestions", "linked", "counter_name", "token"] {
+        assert!(!text.contains(key), "{key} in {text}");
+    }
+}
+
+/// A draft nobody could approve is refused while the AI can still fix it.
+#[test]
+fn a_draft_without_lines_cannot_be_requested() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (mut db, customer) = ready_db(&path);
+    let input = splatno_core::domain::invoice::DraftInput {
+        contact_id: Some(customer.id),
+        ..Default::default()
+    };
+    let draft =
+        service::invoices::create_draft(&mut db, Actor::Gui, input, today()).expect("draft");
+    drop(db);
+    let (failed, error) = call_one(
+        &path,
+        "request_issue",
+        json!({ "invoice": draft.id.to_string() }),
+    );
+    assert!(failed, "{error}");
+    assert_eq!(error["issues"][0]["field"], "lines", "{error}");
+}
+
+#[test]
+fn an_empty_string_clears_an_optional_text() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (db, customer) = ready_db(&path);
+    drop(db);
+    let (failed, updated) = call_one(
+        &path,
+        "update_contact",
+        json!({ "id": customer.id, "email": "" }),
+    );
+    assert!(!failed, "{updated}");
+    assert!(updated["email"].is_null(), "{updated}");
+}

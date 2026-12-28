@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick, untrack } from "svelte";
   // The invoice design of one saved contact, with a sample of how its
   // invoices will look. Saved as soon as it changes, separately from the
   // contact form, so saving the form never resets it.
@@ -24,9 +25,12 @@
   let chosen = $state<number | null>(null);
   let thumb = $state<string | null>(null);
   let error = $state<CommandError | null>(null);
+  let errorBox: ErrorBox | undefined = $state();
   let saved = $state(false);
 
   $effect(() => {
+    // `onsaved` passes back what was just chosen here; that keeps the notice.
+    if (designId === untrack(() => chosen)) return;
     chosen = designId;
     saved = false;
   });
@@ -65,6 +69,9 @@
       saved = false;
       // Show what is still stored.
       select.value = chosen === null ? "" : String(chosen);
+      // The last thing on the screen: it may be below the window.
+      await tick();
+      errorBox?.focus();
     }
   }
 
@@ -84,7 +91,7 @@
     </label>
     <p class="hint">{m.designHint}</p>
     {#if saved}<p class="muted" role="status">{m.designSaved}</p>{/if}
-    <ErrorBox {error} />
+    <ErrorBox {error} bind:this={errorBox} />
   </div>
   <div class="thumb">
     {#if thumb}

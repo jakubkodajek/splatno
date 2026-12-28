@@ -16,6 +16,7 @@ use crate::domain::tag::Tag;
 use crate::error::{Error, Result};
 use crate::money::{Amount, Currency};
 use crate::service::approvals;
+use crate::service::issuing::drop_stale_vat;
 
 /// One row of an invoice list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -48,7 +49,14 @@ pub fn invoice_summaries(
     db.read(|tx| {
         db::invoices::list(tx, filter)?
             .into_iter()
-            .map(|invoice| {
+            .map(|mut invoice| {
+                // As in `detail_in`; a list row has no lines to recompute.
+                if invoice.is_draft() && invoice.totals.vat != Amount::ZERO {
+                    let on = invoice.issue_date.unwrap_or(today);
+                    if !db::profile::vat_mode_on(tx, on)?.charges_vat() {
+                        invoice.totals.total = invoice.totals.base;
+                    }
+                }
                 let customer_name = match (&invoice.customer, invoice.contact_id) {
                     (Some(customer), _) => customer.name.clone(),
                     (None, Some(id)) => db::contacts::get(tx, id)?
@@ -97,7 +105,8 @@ pub fn invoice_detail(db: &mut Database, id: Uuid, today: NaiveDate) -> Result<I
 }
 
 fn detail_in(conn: &rusqlite::Connection, id: Uuid, today: NaiveDate) -> Result<InvoiceDetail> {
-    let invoice = db::invoices::get(conn, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
+    let mut invoice =
+        db::invoices::get(conn, id)?.ok_or_else(|| Error::not_found("invoice", id))?;
     let contact = match invoice.contact_id {
         Some(contact_id) => db::contacts::get(conn, contact_id)?,
         None => None,
@@ -106,6 +115,7 @@ fn detail_in(conn: &rusqlite::Connection, id: Uuid, today: NaiveDate) -> Result<
         Some(supplier) => supplier.vat_mode,
         None => db::profile::vat_mode_on(conn, invoice.issue_date.unwrap_or(today))?,
     };
+    drop_stale_vat(&mut invoice, mode)?;
     Ok(InvoiceDetail {
         overdue: invoice.is_overdue(today),
         payment_due: invoice.payment_due(),

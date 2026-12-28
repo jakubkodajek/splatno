@@ -1,4 +1,4 @@
-//! `splatno backup`, `splatno export` and the backup step of `run-due`.
+//! `splatno backup` and `splatno export`.
 //!
 //! ```text
 //! splatno backup                          back up now, then apply retention
@@ -11,19 +11,19 @@
 //!
 //! `--to DIR` uses another backup folder than the configured one. SNAPSHOT is
 //! a snapshot name such as `2026-11-02T215900Z` or a path to its folder.
-#![allow(clippy::print_stdout)] // printing results is what these commands do
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::Utc;
 use clap::Args;
-use splatno_core::backup::{self, BackupProblem, DueBackup, SNAPSHOTS_DIR};
+use splatno_core::backup::{self, BackupProblem, SNAPSHOTS_DIR};
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::backup::BackupSettings;
 use splatno_core::{Database, export, service};
 
-use crate::open;
+use crate::console::{err, out, report_line};
+use crate::{is_missing, open};
 
 const ACTOR: Actor = Actor::Cli;
 
@@ -75,6 +75,16 @@ pub fn run(db_path: &Path, args: BackupArgs) -> Result<()> {
     if args.restore {
         return restore(db_path, &args);
     }
+    if args.verify {
+        return verify(db_path, &args);
+    }
+    if args.list
+        && let Some(root) = &args.to
+    {
+        // Must work without the database: this is how to find a snapshot to
+        // restore when the database is lost.
+        return list(root);
+    }
     let mut db = open(db_path)?;
     if let Some(dir) = &args.set_dir {
         return set_dir(&mut db, db_path, dir, &args);
@@ -83,8 +93,6 @@ pub fn run(db_path: &Path, args: BackupArgs) -> Result<()> {
     let root = backup_root(args.to.as_deref(), &settings)?;
     if args.list {
         list(&root)
-    } else if args.verify {
-        verify(&db, &root, args.snapshot.as_deref())
     } else {
         back_up(&db, &root, &settings)
     }
@@ -108,18 +116,20 @@ fn back_up(db: &Database, root: &Path, settings: &BackupSettings) -> Result<()> 
     if s.same_volume {
         warn_same_volume();
     }
-    println!("snapshot: {}", s.snapshot.path.display());
-    println!(
+    out(format_args!("snapshot: {}", s.snapshot.path.display()));
+    out(format_args!(
         "issued invoices: {}, documents: {} ({} new), database: {} bytes",
         s.issued_invoices, s.documents_total, s.documents_written, s.database_bytes
-    );
-    println!(
+    ));
+    out(format_args!(
         "retention: kept {}, removed {}",
         outcome.prune.kept,
         outcome.prune.removed.len()
-    );
+    ));
     for name in &outcome.prune.protected {
-        println!("kept because it holds issued invoices missing from the newest snapshot: {name}");
+        out(format_args!(
+            "kept because it holds issued invoices missing from the newest snapshot: {name}"
+        ));
     }
     fail_on_problems("stored documents do not match their hashes", &s.problems)
 }
@@ -127,77 +137,119 @@ fn back_up(db: &Database, root: &Path, settings: &BackupSettings) -> Result<()> 
 fn list(root: &Path) -> Result<()> {
     let snapshots = backup::list_snapshots(root)?;
     if snapshots.is_empty() {
-        eprintln!("no snapshots in {}", root.display());
+        err(format_args!("no snapshots in {}", root.display()));
     }
     for snapshot in snapshots {
-        println!("{}", snapshot.name);
+        out(format_args!("{}", snapshot.name));
     }
     Ok(())
 }
 
-fn verify(db: &Database, root: &Path, snapshot: Option<&str>) -> Result<()> {
-    let live = backup::verify_database(db)?;
-    println!(
-        "live database: {}",
-        if live.is_empty() { "ok" } else { "PROBLEMS" }
-    );
-    print_problems(&live);
+/// Checks the live database, then a snapshot. Each check is made even if the
+/// other one cannot be: a damaged database is when it matters that the
+/// backup is good.
+fn verify(db_path: &Path, args: &BackupArgs) -> Result<()> {
+    let (live_ok, configured) = match open(db_path) {
+        Ok(db) => {
+            let live_ok = match backup::verify_database(&db) {
+                Ok(live) => {
+                    out(format_args!(
+                        "live database: {}",
+                        if live.is_empty() { "ok" } else { "PROBLEMS" }
+                    ));
+                    print_problems(&live);
+                    live.is_empty()
+                }
+                Err(error) => live_failed(&error.into()),
+            };
+            // The folder may be on the damaged page.
+            match service::settings::backup_settings(&db) {
+                Ok(settings) => (live_ok, settings.target_dir),
+                Err(error) => {
+                    err(format_args!(
+                        "cannot read the backup folder from the database: {}",
+                        report_line(&error.into())
+                    ));
+                    (false, None)
+                }
+            }
+        }
+        Err(error) => (live_failed(&error), None),
+    };
 
-    let dir = match snapshot {
-        Some(snapshot) => snapshot_dir(Some(root), snapshot)?,
-        None => {
+    let root = args.to.clone().or(configured);
+    let dir = match (args.snapshot.as_deref(), &root) {
+        (Some(snapshot), _) => snapshot_dir(root.as_deref(), snapshot)?,
+        (None, Some(root)) => {
             backup::latest_snapshot(root)?
                 .with_context(|| format!("no snapshots in {}", root.display()))?
                 .path
         }
+        (None, None) => bail!(
+            "only the live database was checked: no backup folder is known; pass --to DIR or run \
+             `splatno backup --set-dir DIR`"
+        ),
     };
     let report = backup::verify_snapshot(&dir)?;
-    println!(
+    out(format_args!(
         "snapshot {}: {} ({} issued invoices, {} document files checked)",
         report.snapshot,
         if report.is_ok() { "ok" } else { "PROBLEMS" },
         report.issued_invoices,
         report.documents_checked
-    );
+    ));
     print_problems(&report.database_problems);
     print_problems(&report.file_problems);
     if !report.can_restore() {
-        eprintln!("this snapshot cannot be restored");
+        err(format_args!("this snapshot cannot be restored"));
     }
-    ensure!(
-        live.is_empty() && report.is_ok(),
-        "verification found problems"
-    );
+    ensure!(live_ok && report.is_ok(), "verification found problems");
     Ok(())
+}
+
+/// Says that the live database could not be checked; always false.
+fn live_failed(error: &anyhow::Error) -> bool {
+    out(format_args!("live database: PROBLEMS"));
+    out(format_args!("  {}", report_line(error)));
+    false
 }
 
 fn restore(db_path: &Path, args: &BackupArgs) -> Result<()> {
     let snapshot = args.snapshot.as_deref().context("SNAPSHOT is required")?;
-    // A configured folder is only needed to resolve a bare snapshot name, and
-    // reading it must not create a database at the target path.
-    let configured = if db_path.exists() {
-        service::settings::backup_settings(&open(db_path)?)?.target_dir
-    } else {
-        None
+    // The database is asked for its backup folder only when a bare snapshot
+    // name needs it: it may be the damaged file this restore replaces, and
+    // reading must not create one at the target path.
+    let root = match &args.to {
+        Some(root) => Some(root.clone()),
+        None if Path::new(snapshot).is_dir() || is_missing(db_path) => None,
+        None => {
+            let db = open(db_path).context(
+                "cannot read the backup folder from the database; pass --to DIR to say where the \
+                 backups are",
+            )?;
+            service::settings::backup_settings(&db)?.target_dir
+        }
     };
-    let root = args.to.clone().or(configured);
     let dir = snapshot_dir(root.as_deref(), snapshot)?;
-    let report = backup::restore_snapshot(db_path, &dir, ACTOR, args.force, Utc::now()).map_err(
-        |error| match error.code() {
-            "restore_target_not_empty" => anyhow!(
-                "{} already has data; add --force to replace it (a safety copy is kept)",
-                db_path.display()
-            ),
-            _ => anyhow::Error::new(error),
-        },
-    )?;
-    println!("restored {} into {}", report.snapshot, db_path.display());
-    println!(
+    let report = backup::restore_snapshot(db_path, &dir, ACTOR, args.force, Utc::now())
+        .with_context(|| format!("cannot restore into {}", db_path.display()))?;
+    out(format_args!(
+        "restored {} into {}",
+        report.snapshot,
+        db_path.display()
+    ));
+    out(format_args!(
         "issued invoices: {}, schema version: {}",
         report.issued_invoices, report.schema_version
-    );
+    ));
     if let Some(copy) = report.safety_copy {
-        println!("previous data kept in {}", copy.display());
+        out(format_args!("previous data kept in {}", copy.display()));
+    }
+    if let Some(copy) = report.damaged_copy {
+        out(format_args!(
+            "the previous database could not be opened; it is kept as {}",
+            copy.display()
+        ));
     }
     Ok(())
 }
@@ -205,12 +257,7 @@ fn restore(db_path: &Path, args: &BackupArgs) -> Result<()> {
 fn set_dir(db: &mut Database, db_path: &Path, dir: &Path, args: &BackupArgs) -> Result<()> {
     ensure!(dir.is_dir(), "{} is not an existing folder", dir.display());
     let dir = std::path::absolute(dir)?;
-    let placement = backup::check_target(&dir, db_path).map_err(|error| match error.code() {
-        "backup_inside_data_dir" => {
-            anyhow!("the backup folder must not be inside the database folder")
-        }
-        _ => anyhow::Error::new(error),
-    })?;
+    let placement = backup::check_target(&dir, db_path)?;
     if placement.same_volume {
         warn_same_volume();
     }
@@ -222,12 +269,12 @@ fn set_dir(db: &mut Database, db_path: &Path, dir: &Path, args: &BackupArgs) -> 
     };
     let saved = service::settings::save_backup_settings(db, ACTOR, settings)?;
     if let Some(dir) = &saved.target_dir {
-        println!("backup folder: {}", dir.display());
+        out(format_args!("backup folder: {}", dir.display()));
     }
-    println!(
+    out(format_args!(
         "keep: {} daily, {} monthly",
         saved.keep_daily, saved.keep_monthly
-    );
+    ));
     Ok(())
 }
 
@@ -249,50 +296,29 @@ fn snapshot_dir(root: Option<&Path>, snapshot: &str) -> Result<PathBuf> {
 
 pub fn export(db_path: &Path, to: &Path) -> Result<()> {
     let mut db = open(db_path)?;
-    let report = export::export_all(&mut db, ACTOR, to, Utc::now())
+    let report = export::export_now(&mut db, ACTOR, to)
         .with_context(|| format!("export to {} failed", to.display()))?;
-    println!("export: {}", report.path.display());
-    println!(
+    out(format_args!("export: {}", report.path.display()));
+    out(format_args!(
         "contacts: {}, invoices: {}, documents: {}",
         report.contacts, report.invoices, report.documents
-    );
+    ));
     fail_on_problems(
         "stored documents do not match their hashes",
         &report.problems,
     )
 }
 
-/// The backup step of `splatno run-due`.
-pub fn run_due_step(db: &Database) -> Result<()> {
-    match backup::run_due_backup(db, ACTOR, Utc::now())? {
-        DueBackup::NotConfigured => {
-            eprintln!("backup: skipped, no backup folder configured");
-            Ok(())
-        }
-        DueBackup::AlreadyDone { snapshot } => {
-            eprintln!("backup: already done today ({snapshot})");
-            Ok(())
-        }
-        DueBackup::Done(outcome) => {
-            println!("backup: {}", outcome.snapshot.snapshot.path.display());
-            fail_on_problems(
-                "stored documents do not match their hashes",
-                &outcome.snapshot.problems,
-            )
-        }
-    }
-}
-
 fn warn_same_volume() {
-    eprintln!(
+    err(format_args!(
         "warning: the backup folder is on the same disk as the database; \
          it will not survive a disk failure. Prefer an external disk or a synced folder."
-    );
+    ));
 }
 
 fn print_problems(problems: &[BackupProblem]) {
     for problem in problems {
-        println!("  {problem}");
+        out(format_args!("  {problem}"));
     }
 }
 

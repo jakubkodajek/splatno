@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-bank-gap"
+description = "Enables the clear_bank_gap command without any pre-configured scope."
+commands.allow = ["clear_bank_gap"]
+
+[[permission]]
+identifier = "deny-clear-bank-gap"
+description = "Denies the clear_bank_gap command without any pre-configured scope."
+commands.deny = ["clear_bank_gap"]

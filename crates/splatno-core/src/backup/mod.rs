@@ -39,7 +39,7 @@ pub mod verify;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -48,6 +48,7 @@ use crate::domain::actor::Actor;
 use crate::domain::backup::BackupSettings;
 use crate::error::{Error, Result};
 use crate::service::require_not_mcp;
+use files::UnfinishedDir;
 use manifest::{DocumentEntry, FORMAT_VERSION, FileEntry, IssuedInvoice, Manifest};
 use retention::{Candidate, KeepReason};
 
@@ -60,8 +61,6 @@ pub const SNAPSHOTS_DIR: &str = "snapshots";
 pub const DOCUMENTS_DIR: &str = "documents";
 /// Database file name inside a snapshot.
 pub const SNAPSHOT_DB_FILE: &str = "splatno.db";
-/// Prefix of snapshot folders that are still being written.
-const TMP_PREFIX: &str = ".tmp-";
 /// Snapshot folder names: UTC time without `:` (not allowed on Windows).
 const NAME_FORMAT: &str = "%Y-%m-%dT%H%M%SZ";
 
@@ -160,7 +159,10 @@ pub fn parse_snapshot_name(name: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Backs up now into `root` and applies retention. This is what the
-/// desktop app calls on close and what `splatno backup` runs.
+/// desktop app calls for "Zálohovat teď" and what `splatno backup` runs.
+///
+/// Snapshot names have whole seconds. If this one is taken (two backups in
+/// one second), the snapshot gets the next free second instead of failing.
 pub fn run_backup(
     db: &Database,
     actor: Actor,
@@ -169,9 +171,26 @@ pub fn run_backup(
     now: DateTime<Utc>,
 ) -> Result<BackupOutcome> {
     require_not_mcp(actor, "backup")?;
-    let snapshot = create_snapshot(db, root, now)?;
+    let snapshot = with_free_second(now, "backup_exists", |at| create_snapshot(db, root, at))?;
     let prune = prune(root, settings.keep_daily, settings.keep_monthly, now)?;
     Ok(BackupOutcome { snapshot, prune })
+}
+
+/// Runs `attempt` with `now`, and with the seconds after it while it fails
+/// with the conflict `taken`: the name made from that second is in use.
+pub(crate) fn with_free_second<T>(
+    now: DateTime<Utc>,
+    taken: &str,
+    mut attempt: impl FnMut(DateTime<Utc>) -> Result<T>,
+) -> Result<T> {
+    // A bound only so that a bug cannot loop for ever.
+    for second in 0..60 {
+        match attempt(now + TimeDelta::seconds(second)) {
+            Err(Error::Conflict(code)) if code == taken => {}
+            other => return other,
+        }
+    }
+    attempt(now)
 }
 
 /// The daily backup step of `splatno run-due`: backs up to the configured
@@ -214,12 +233,10 @@ pub fn create_snapshot(db: &Database, root: &Path, now: DateTime<Utc>) -> Result
     if final_dir.exists() {
         return Err(Error::Conflict("backup_exists"));
     }
-    // A leftover from a run that crashed in this very second.
-    let tmp_dir = snapshots_dir.join(format!("{TMP_PREFIX}{name}"));
-    if tmp_dir.exists() {
-        std::fs::remove_dir_all(&tmp_dir)?;
-    }
-    create_private_dir(&tmp_dir)?;
+    // Declared before the connection below, so it is dropped after it:
+    // Windows cannot remove a folder with an open file in it.
+    let unfinished = UnfinishedDir::create(&snapshots_dir, &name, is_snapshot_tmp)?;
+    let tmp_dir = unfinished.path();
 
     let db_file = tmp_dir.join(SNAPSHOT_DB_FILE);
     let db_file_text = db_file.to_str().ok_or_else(|| {
@@ -276,8 +293,10 @@ pub fn create_snapshot(db: &Database, root: &Path, now: DateTime<Utc>) -> Result
         issued_invoices,
         documents,
     };
-    manifest.write(&tmp_dir)?;
-    std::fs::rename(&tmp_dir, &final_dir)?;
+    manifest.write(tmp_dir)?;
+    if !unfinished.finish(&final_dir)? {
+        return Err(Error::Conflict("backup_exists"));
+    }
 
     Ok(SnapshotReport {
         snapshot: SnapshotInfo {
@@ -292,6 +311,17 @@ pub fn create_snapshot(db: &Database, root: &Path, now: DateTime<Utc>) -> Result
         same_volume: placement.same_volume,
         problems,
     })
+}
+
+/// True for `<snapshot name>` and `<snapshot name>-<anything>`: what follows
+/// `.tmp-` in the name of an unfinished snapshot folder.
+fn is_snapshot_tmp(name: &str) -> bool {
+    let length = "2026-11-02T215900Z".len();
+    name.get(..length)
+        .is_some_and(|name| parse_snapshot_name(name).is_some())
+        && name
+            .get(length..)
+            .is_none_or(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
 /// Where a backup folder sits relative to the database.
@@ -483,5 +513,14 @@ mod tests {
         assert!(parse_snapshot_name(".tmp-2026-11-02T215900Z").is_none());
         assert!(parse_snapshot_name("2026-11-02T21:59:00Z").is_none());
         assert!(parse_snapshot_name("notes").is_none());
+    }
+
+    #[test]
+    fn unfinished_snapshots_are_known_by_name() {
+        assert!(is_snapshot_tmp("2026-11-02T215900Z"));
+        assert!(is_snapshot_tmp("2026-11-02T215900Z-0a1b"));
+        assert!(!is_snapshot_tmp("2026-11-02T215900Zx"));
+        assert!(!is_snapshot_tmp("splatno-export-2026-11-02T215900Z"));
+        assert!(!is_snapshot_tmp("poznámky"));
     }
 }

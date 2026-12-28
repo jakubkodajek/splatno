@@ -23,13 +23,14 @@ glossary), the latest entries of `memory/progress.md`, and
 ## Status and scope
 
 Milestone M1 (MVP) is in progress. Scope decided by Jakub on 2026-11-02,
-updated 2026-11-28:
+updated 2026-12-26:
 
-- **Deferred:** bank sync (Fio API, statement import, payment matching). Do
-  not build it, and do not add dependencies for it, until Jakub says so.
+- **Deferred:** Moneta, statement-file import, payment orders. Do not build
+  them, and do not add dependencies for them, until Jakub says so.
 - **In:** profile, contacts (ARES), drafts, issuing with PDF/A and QR Platba
   (Typst), mark paid by hand, dashboard, backups, export, recurring
-  templates (F16, pulled forward), desktop app, and the local MCP server
+  templates (F16, pulled forward), desktop app, read-only Fio bank sync with
+  payment matching (Jakub 2026-12-26, `docs/bank-sync.md`), and the local MCP server
   `splatno mcp` (stdio, `Actor::Mcp`; wanted by Jakub 2026-11-28,
   `docs/mcp.md`).
 - **Not needed now:** expenses (F18), because flat-rate expenses need no
@@ -51,6 +52,8 @@ the spec disagree, this file wins, because it holds the later decisions.
   `assistants`, which adds it to AI apps' settings files. Served by the
   desktop app (`<exe> mcp`, no window) and the CLI (`splatno mcp`). Tools
   call `service` with `Actor::Mcp` and never offer GUI-only actions.
+- `splatno-keychain`: the bank token in the OS keychain (ADR-0003), for the
+  CLI and the desktop app; never a dependency of `splatno-mcp`.
 - `splatno-cli`: the `splatno` binary (`splatno --help`). Stdout carries
   only command output; diagnostics go to stderr, because `splatno mcp`
   owns stdout.
@@ -112,7 +115,8 @@ run a plain `cargo build` once and commit the lock file.
   shelling out, no Unix-only APIs without a Windows branch.
 - **No real data in the repo.** Tests, fixtures and screenshots use the
   generated demo profile, never a real IČO, name or account number.
-- **Secrets** (later: Fio token, SMTP password) only in the OS keychain.
+- **Secrets** (Fio token; later SMTP password) only in the OS keychain.
+  `Actor::Mcp` never reaches bank data.
 - **Dependencies** pass `cargo deny` (licences in `deny.toml`). GitHub
   Actions are pinned to full commit SHAs with the tag in a comment; checkouts use
   `persist-credentials: false`; npm runs no install scripts (`.npmrc`).

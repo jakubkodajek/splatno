@@ -1,11 +1,13 @@
 <script lang="ts">
   // Contact list on the left, the selected or new contact on the right.
   // "Load from ARES" fills the form; nothing is saved until Save.
+  import { tick } from "svelte";
   import DesignPicker from "../components/DesignPicker.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import { api } from "../lib/api";
   import { minorToInput, timestamp } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
+  import { router } from "../lib/router.svelte";
   import type { CommandError, Contact, ContactData, ContactForm } from "../lib/types";
 
   let { initialId, createNew = false }: { initialId?: number; createNew?: boolean } = $props();
@@ -34,8 +36,15 @@
   let selectedDesign = $state<number | null>(null);
   let form = $state<ContactForm | null>(null);
   let error = $state<CommandError | null>(null);
+  let errorBox: ErrorBox | undefined = $state();
   let notice = $state<string | null>(null);
   let busy = $state(false);
+  /** Counts the forms opened, so a save can tell whether its own is still
+   *  the open one. */
+  let opening = 0;
+  /** The running save; true once it is stored. Another contact opens only
+   *  then: a refused save has to be put right here, or its text is gone. */
+  let saving: Promise<boolean> | null = null;
 
   async function loadList(): Promise<void> {
     try {
@@ -51,6 +60,8 @@
   });
 
   $effect(() => {
+    // The route too: the same command again opens the same route anew.
+    void router.route;
     if (createNew) startNew();
     else if (initialId !== undefined) select(initialId);
   });
@@ -58,6 +69,8 @@
   async function select(id: number): Promise<void> {
     try {
       const contact = await api.getContact(id);
+      if (saving && !(await saving)) return;
+      opening += 1;
       selectedId = id;
       selectedDesign = contact.design_id;
       form = toForm(contact);
@@ -86,7 +99,9 @@
     };
   }
 
-  function startNew(): void {
+  async function startNew(): Promise<void> {
+    if (saving && !(await saving)) return;
+    opening += 1;
     selectedId = null;
     form = blank();
     error = null;
@@ -109,6 +124,12 @@
     };
   }
 
+  /** The box is above the form, the pressed button below or disabled. */
+  async function showError(): Promise<void> {
+    await tick();
+    errorBox?.focus();
+  }
+
   async function lookup(): Promise<void> {
     if (!form?.ico) return;
     busy = true;
@@ -118,6 +139,7 @@
       form = {
         ...toForm(found),
         email: form.email,
+        language: form.language,
         default_due_days: form.default_due_days,
         due_from_delivery: form.due_from_delivery,
         send_by_day: form.send_by_day,
@@ -128,28 +150,44 @@
     } catch (e) {
       error = e as CommandError;
       notice = null;
+      await showError();
     } finally {
       busy = false;
     }
   }
 
   async function save(): Promise<void> {
-    if (!form) return;
+    saving = store();
+    await saving;
+    saving = null;
+  }
+
+  async function store(): Promise<boolean> {
+    if (!form) return false;
+    const sent = $state.snapshot(form);
+    const formId = selectedId;
+    const opened = opening;
     busy = true;
     try {
-      const data = payload($state.snapshot(form));
+      const data = payload(sent);
       const saved =
-        selectedId === null
-          ? await api.createContact(data)
-          : await api.updateContact(selectedId, data);
-      selectedId = saved.id;
-      selectedDesign = saved.design_id;
-      form = toForm(saved);
-      notice = i18n.m.common.saved;
-      error = null;
+        formId === null ? await api.createContact(data) : await api.updateContact(formId, data);
+      // Another contact opened meanwhile stays open.
+      if (opening === opened) {
+        selectedId = saved.id;
+        selectedDesign = saved.design_id;
+        // What was typed during the save stays, still unsaved.
+        const typedOn = JSON.stringify($state.snapshot(form)) !== JSON.stringify(sent);
+        if (!typedOn) form = toForm(saved);
+        notice = typedOn ? null : i18n.m.common.saved;
+        error = null;
+      }
       await loadList();
+      return true;
     } catch (e) {
       error = e as CommandError;
+      await showError();
+      return false;
     } finally {
       busy = false;
     }
@@ -186,7 +224,7 @@
   <div class="detail">
     {#if form}
       <h2>{selectedId === null ? m.new : form.name}</h2>
-      <ErrorBox {error} />
+      <ErrorBox {error} bind:this={errorBox} />
       {#if notice}<p class="muted">{notice}</p>{/if}
       <div class="form-grid">
         <div class="ico wide">

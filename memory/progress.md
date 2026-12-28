@@ -159,3 +159,128 @@ Template:
 - State: branch claude/release-0.2.0; CI on main cannot start until
   Actions billing is fixed.
 - Next: once main's push CI run is green, tag v0.2.0 (docs/releasing.md).
+
+## 2026-12-26 - fio-bank-sync
+- Done: plan and API facts in `.work/fio-bank-sync/`, contract skeleton and
+  `splatno-keychain` crate (e144e93), docs slice: `docs/bank-sync.md`,
+  ADR-0003 (Proposed), scope text in the docs.
+- State: branch claude/project-thread-5gtb3e; core, keychain/CLI and desktop
+  slices in progress in parallel, so the docs describe the agreed design, not
+  finished code. No request was made to the real bank and no real keychain
+  was used.
+- Next: finish the slices, then compare `docs/bank-sync.md` with the code.
+- Blockers / open questions: the scope text in `AGENTS.md`,
+  `memory/project-context.md` and `.claude/` still says deferred until the
+  prepared patch is applied; the test with a real read-only token is Jakub's;
+  his answers to the questions in section 14 of the plan.
+
+## 2026-12-26 - fio-bank-sync (integration)
+- Done: the slices work together (7551c46 plus uncommitted integration
+  changes): demo database and recorded fixtures run on real core, the
+  desktop window was opened on demo data, tests for the REPLACE triggers,
+  `connections_at` and "every bank error code is worded", `test-core` covers
+  `splatno-keychain`, docs compared with the code.
+- State: branch claude/project-thread-5gtb3e; see the check output in
+  `.work/fio-bank-sync/integration.md`.
+- Next: independent review of the whole branch.
+- Blockers / open questions: no real bank request and no real keychain yet;
+  the test with a real read-only token is Jakub's.
+
+## 2026-12-26 - fio-bank-sync (review fixes)
+- Done: the confirmed review findings in core, CLI, desktop app and docs. New
+  for the user: days nobody downloaded stay visible until cleared, the
+  dashboard says when downloads fail or the bank reversed a payment, a
+  confirmation of a different amount says that the whole invoice becomes paid,
+  error texts have a next step, focus after refused actions, download button
+  and "assign to another invoice" in Platby.
+- State: branch claude/project-thread-5gtb3e, uncommitted on c8e007a; check
+  output in `.work/fio-bank-sync/fix1-core.md` and `fix1-desktop.md`.
+- Next: a fresh reviewer checks these fixes, then commit and PR.
+- Blockers / open questions: no real bank request and no real keychain yet;
+  with the first real token check A-8 in `docs/bank-sync.md` first (booking
+  days). Jakub's decision on the corrected test expectations (listed in
+  `decisions.md`) must be recorded in the PR.
+
+## 2026-12-26 - fio-bank-sync (review round 2 fixes)
+- Done: all minor findings of the second review. Failed downloads and failed
+  access are stored apart (`download_error` in migration 0009, not on main), a
+  cursor from a wrong clock is corrected when a request notices it, a token
+  taken away during the keychain prompt is not sent, a failed replacement puts
+  the old token back, reversals keep their pair, no `splatno bank` command
+  repeats a pasted token, one due date per invoice on the dashboard, clearer
+  Czech texts ("stáhnout" everywhere).
+- State: branch claude/project-thread-5gtb3e, committed; a fresh verifier
+  checked the round-2 fixes (ship, minor items only). fmt, clippy, 582
+  workspace tests, frontend, cargo-deny and MSRV pass locally on Linux.
+  Nothing has contacted the real Fio API or a real OS keychain yet.
+- Next: Jakub tests with a real read-only token (start with assumption A-8
+  in `docs/bank-sync.md`), then PR against main of the new public repository.
+- Blockers / open questions: unchanged: no real bank request and no real
+  keychain yet; what a wrong clock can still hide is listed in
+  `docs/bank-sync.md`.
+
+## 2026-12-27 - no-errors
+- Done: a bug hunt over the whole app and the fixes (8897383), then their
+  integration: `splatno-desktop run-due` and the CLI share one implementation,
+  backup folder and "back up now" in Settings, a notice on the dashboard while
+  backups are off or fail, restore over a damaged database, complete export,
+  migration 0010, date bounds, unprintable characters refused, new Windows data
+  folder, truthful message when a bank token may remain, no EUR in the draft
+  editor, a clear refusal of totals QR Platba cannot carry.
+- State: branch claude/project-thread-fc24au; reports with the check output in
+  `.work/no-errors/fix-*/report.md`. Run on Linux only.
+- Next: Jakub decides the open questions below, then PR and release.
+- Blockers / open questions: a wider number pattern within a year, a way to
+  change the default bank account, whether a new customer can be "late" for last
+  month; text typed during a save in Odvody a daně is still lost, and closing the
+  window with unsaved changes does not ask; nothing ran on Windows or macOS.
+
+## 2026-12-27 - no-errors (review fixes)
+- Done: the findings of three fresh reviewers. `UPDATE OR REPLACE` (and a
+  taken hidden rowid) can no longer remove issued rows (triggers added to 0010,
+  not on main yet); restore works whichever page is damaged and refuses to
+  rename a database another program has open; `backup --verify` always goes on to
+  the snapshot; stored designs with invisible characters work again; template
+  notes are checked at save and one unreadable template does not stop `run-due`;
+  long words no longer slow down issuing; numbered PDF copies in Downloads are
+  never replaced; text typed while saving or issuing is not lost.
+- State: branch claude/project-thread-fc24au, committed; check output in
+  `.work/no-errors/fix-review/report.md`. Run on Linux only.
+- Next: merge the financial fixes and the restyled screens, run every check
+  on the combination, then the first release from main.
+- Blockers / open questions: as above; a development database already at
+  version 10 lacks the new triggers and must be created again.
+
+## 2026-12-27 - fin-audit (financial correctness audit and fixes)
+- Done: audit of invoice money, VAT limits, dates, QR Platba, ISDOC, payment
+  matching, yearly totals and the obligations watchdog against primary
+  sources (ČSSZ, VZP, Finanční správa, ČBA). Fixed: 2026 yearly social
+  minimum (205 668), 2027 decisive amount (123 991), social rounding order,
+  basic and electronic overview deadlines, 2026 flat tax amounts, misleading
+  set-aside share, future paid dates, cleared draft fields, a contact's due
+  days, month window, negative totals, IBAN of another account (save and
+  issue), ISDOC IBAN, QR mention in e-mails, account digits, SPAYD letters.
+- State: branch claude/project-thread-rbhbyl on top of ui-polish 5de86c7;
+  fmt, clippy, workspace tests, frontend and MSRV pass locally on Linux;
+  cargo-deny not run (no dependency changed). A fresh reviewer read the
+  diff; its blocker and should-fix findings are fixed.
+- Next: Jakub decides the open items: received-amount model (part payments,
+  reversals, paid-date correction), tax regime per year, exemption from
+  social advances for new OSVČ, tax advances per year, supply date of
+  recurring January invoices, VAT mode by supply date, "daň odvede
+  zákazník". Re-check health-insurer overview dates for 2027 once published.
+- Blockers / open questions: nine old test expectations were corrected to
+  the published figures (listed in the PR); AGENTS rule 4 wants Jakub's
+  decision recorded there.
+
+## 2026-12-28 - no-errors (release candidate)
+- Done: merged the financial audit fixes and the restyled screens into this
+  branch and ran a final pass on the combination in the real window. Fixed
+  what it found: section links scrolled the whole window, refused actions
+  showed their error outside the visible area, tag characters passed as a
+  visible name.
+- State: branch claude/project-thread-fc24au, PR 9 against main; every check
+  passes locally on Linux and in CI on Linux, Windows and macOS.
+- Next: Jakub merges PR 9, then the first release from main.
+- Blockers / open questions: installers, a real keychain and the real Fio API
+  are still untested; the open decisions are listed in the PR.

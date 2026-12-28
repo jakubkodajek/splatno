@@ -5,14 +5,14 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde::Serialize;
 
 use super::manifest::{FORMAT_VERSION, Manifest};
 use super::{BackupProblem, SNAPSHOTS_DIR, files};
 use crate::db::migrations::{self, LATEST_VERSION};
 use crate::db::{self, Database};
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Result of verifying one snapshot.
 #[derive(Debug, Clone, Serialize)]
@@ -256,9 +256,33 @@ fn check_document_file(root: &Path, file: &str, sha256: &str) -> Result<Option<B
 }
 
 /// Checks the live database: SQLite's `integrity_check` and the hash of
-/// every stored document.
+/// every stored document. Damage that stops the reading is a problem in the
+/// list too; `Err` is left for what says nothing about the data, such as a
+/// locked file.
 pub fn verify_database(db: &Database) -> Result<Vec<BackupProblem>> {
     let mut problems = Vec::new();
+    match check_live(db, &mut problems) {
+        Err(error) if !problems.is_empty() || is_damage(&error) => {
+            problems.push(BackupProblem::new("database_unreadable", error.to_string()));
+        }
+        other => other?,
+    }
+    Ok(problems)
+}
+
+/// Whether reading failed because of what is in the file: SQLite says so, or
+/// a value is not of the type its column holds.
+fn is_damage(error: &Error) -> bool {
+    match error {
+        Error::Database(error) => matches!(
+            error.sqlite_error_code(),
+            None | Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+        ),
+        _ => false,
+    }
+}
+
+fn check_live(db: &Database, problems: &mut Vec<BackupProblem>) -> Result<()> {
     let integrity: String = db
         .conn()
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
@@ -273,6 +297,5 @@ pub fn verify_database(db: &Database) -> Result<Vec<BackupProblem>> {
             ));
         }
         Ok(())
-    })?;
-    Ok(problems)
+    })
 }

@@ -3,6 +3,8 @@
 
 #![allow(dead_code)] // each test binary uses a different subset
 
+pub mod bank;
+
 use chrono::NaiveDate;
 use rust_decimal_macros::dec;
 use splatno_core::Database;

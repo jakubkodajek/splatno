@@ -174,7 +174,8 @@ const TOOLS: &[Tool] = &[
         name: "update_contact",
         title: "Update contact",
         description: "Changes the given fields of a contact; fields left out (or null) \
-            stay as they are, and a field cannot be cleared. Changing name, IČO, DIČ or \
+            stay as they are, and an empty string clears an optional text (IČO, DIČ, \
+            e-mail). Changing name, IČO, DIČ or \
             address drops the stored ARES record. Issued invoices keep the customer data they were issued with. An open \
             issue request for a draft to this contact can no longer be approved after \
             the change; request issuing again.",
@@ -199,8 +200,9 @@ const TOOLS: &[Tool] = &[
         name: "update_draft",
         title: "Update draft invoice",
         description: "Changes the given fields of a draft; fields left out stay as they \
-            are, and lines, when given, replace all lines. Refused once the invoice is \
-            issued (error invoice_locked).",
+            are, lines, when given, replace all lines, and an empty note clears the note. \
+            Changing the customer without due_days takes over the new customer's due days, \
+            if it has any. Refused once the invoice is issued (error invoice_locked).",
         schema: update_draft_schema,
         read_only: false,
         open_world: false,
@@ -258,10 +260,10 @@ pub fn definitions() -> Vec<Value> {
 /// Runs a tool. `None` if no tool has this name.
 pub fn call(ctx: &mut Context, name: &str, mut arguments: Value) -> Option<Outcome> {
     let tool = TOOLS.iter().find(|tool| tool.name == name)?;
-    // `null` means "not given", the same as leaving the field out; no tool
-    // clears a field.
+    // `null` means "not given", the same as leaving the field out. An empty
+    // string is a value: it clears an optional text.
     drop_nulls(&mut arguments);
-    if let Err(err) = check_arguments(&(tool.schema)(), &arguments, "") {
+    if let Err(err) = check_arguments(&(tool.schema)(), &mut arguments, "") {
         return Some(Err(err));
     }
     Some((tool.run)(ctx, arguments))
@@ -278,56 +280,122 @@ fn drop_nulls(value: &mut Value) {
     }
 }
 
-/// Checks `value` against the object parts of `schema`: it must be an
-/// object, have every `required` field and no field outside `properties`,
-/// recursively for nested objects and arrays of objects. Some argument
-/// structs reuse core types that accept unknown fields, so without this a
-/// misspelt field (`due_day`, `unti`) would be silently ignored. Types and
-/// ranges are left to serde and to core validation.
-fn check_arguments(schema: &Value, value: &Value, path: &str) -> Result<(), ToolError> {
-    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
-        return Ok(());
+/// Checks `value` against `schema`, so a tool accepts what its schema says
+/// and nothing else, and every refusal names the field. Covers the keywords
+/// the schemas below use: `type`, `enum`, `minimum`, `maximum`, `format`,
+/// `minItems`, `items`, `properties` and `required`; a field outside
+/// `properties` is refused, because a misspelt one (`due_day`, `unti`) would
+/// otherwise be silently ignored. The rules for the values themselves (a
+/// valid IČO, text lengths) are core's.
+///
+/// `800.0` is an integer in JSON Schema (validation, section 6.1.1) but not
+/// for serde, so it is rewritten as `800`.
+fn check_arguments(schema: &Value, value: &mut Value, path: &str) -> Result<(), ToolError> {
+    let what = if path.is_empty() {
+        "arguments".to_owned()
+    } else {
+        format!("`{path}`")
     };
-    let Some(given) = value.as_object() else {
-        let what = if path.is_empty() { "arguments" } else { path };
-        return Err(ToolError::Arguments(format!("{what} must be an object")));
+    let refuse = |rule: String| Err(ToolError::Arguments(format!("{what} {rule}")));
+
+    let types: Vec<&str> = match &schema["type"] {
+        Value::Array(types) => types.iter().filter_map(Value::as_str).collect(),
+        other => other.as_str().into_iter().collect(),
     };
-    let field = |key: &str| {
-        if path.is_empty() {
-            key.to_owned()
-        } else {
-            format!("{path}.{key}")
+    if types.contains(&"integer")
+        && let Some(whole) = value.as_f64().filter(|n| n.fract() == 0.0)
+        && value.is_f64()
+        // Every whole number up to here is exact in a double.
+        && whole.abs() <= 9_007_199_254_740_992.0
+    {
+        *value = json!(whole as i64);
+    }
+    if !types.is_empty() && !types.iter().any(|name| has_type(value, name)) {
+        return refuse(format!("must be of type {}", types.join(" or ")));
+    }
+    if let Some(allowed) = schema["enum"].as_array()
+        && !allowed.contains(value)
+    {
+        let allowed: Vec<&str> = allowed.iter().filter_map(Value::as_str).collect();
+        return refuse(format!("must be one of: {}", allowed.join(", ")));
+    }
+    if let Some(number) = value.as_i64() {
+        if let Some(min) = schema["minimum"].as_i64().filter(|min| number < *min) {
+            return refuse(format!("must be at least {min}"));
         }
-    };
-    for (key, item) in given {
-        let Some(item_schema) = properties.get(key) else {
-            return Err(ToolError::Arguments(format!(
-                "unknown field `{}`",
-                field(key)
-            )));
-        };
-        match (item, item_schema.get("items")) {
-            (Value::Array(items), Some(items_schema)) => {
-                for (index, element) in items.iter().enumerate() {
-                    check_arguments(items_schema, element, &format!("{}[{index}]", field(key)))?;
-                }
-            }
-            _ => check_arguments(item_schema, item, &field(key))?,
+        if let Some(max) = schema["maximum"].as_i64().filter(|max| number > *max) {
+            return refuse(format!("must be at most {max}"));
         }
     }
-    let required = schema.get("required").and_then(Value::as_array);
-    if let Some(missing) = required
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .find(|key| !given.contains_key(*key))
-    {
-        return Err(ToolError::Arguments(format!(
-            "missing field `{}`",
-            field(missing)
-        )));
+    if let Some(text) = value.as_str() {
+        match schema["format"].as_str() {
+            Some("date") if text.parse::<chrono::NaiveDate>().is_err() => {
+                return refuse("must be an existing date written as YYYY-MM-DD".to_owned());
+            }
+            Some("decimal") if !is_decimal(text) => {
+                return refuse("must be a decimal number such as 12.5".to_owned());
+            }
+            _ => {}
+        }
+    }
+    if let Some(items) = value.as_array_mut() {
+        if let Some(min) = schema["minItems"].as_u64()
+            && (items.len() as u64) < min
+        {
+            return refuse(format!("must have at least {min} item(s)"));
+        }
+        for (index, item) in items.iter_mut().enumerate() {
+            check_arguments(&schema["items"], item, &format!("{path}[{index}]"))?;
+        }
+    }
+    if let Some(given) = value.as_object_mut() {
+        let field = |key: &str| {
+            if path.is_empty() {
+                key.to_owned()
+            } else {
+                format!("{path}.{key}")
+            }
+        };
+        for (key, item) in given.iter_mut() {
+            let field = field(key);
+            let Some(schema) = schema["properties"].get(key) else {
+                return Err(ToolError::Arguments(format!("unknown field `{field}`")));
+            };
+            check_arguments(schema, item, &field)?;
+        }
+        let required = schema["required"].as_array().into_iter().flatten();
+        if let Some(missing) = required
+            .filter_map(Value::as_str)
+            .find(|key| !given.contains_key(*key))
+        {
+            return Err(ToolError::Arguments(format!(
+                "missing field `{}`",
+                field(missing)
+            )));
+        }
     }
     Ok(())
+}
+
+/// Whether `value` has the JSON Schema type `name`.
+fn has_type(value: &Value, name: &str) -> bool {
+    match name {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "number" => value.is_number(),
+        "integer" => value.is_i64(),
+        _ => false,
+    }
+}
+
+/// Digits with an optional sign and one decimal point.
+fn is_decimal(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, "0"));
+    [whole, fraction]
+        .iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 // --- errors -----------------------------------------------------------------
@@ -355,7 +423,7 @@ impl ToolError {
                     splatno_core::Error::Io(_)
                     | splatno_core::Error::Database(_)
                     | splatno_core::Error::Json(_) => {
-                        eprintln!("splatno mcp: {err}");
+                        crate::log(format_args!("{err}"));
                         "internal error; details are in the server log".to_owned()
                     }
                     _ => err.to_string(),
@@ -370,7 +438,7 @@ impl ToolError {
                 json!({ "error": err.code(), "issues": issues, "message": err.to_string() })
             }
             ToolError::Other(err) => {
-                eprintln!("splatno mcp: {err:#}");
+                crate::log(format_args!("{err:#}"));
                 json!({ "error": "internal",
                         "message": "internal error; details are in the server log" })
             }
@@ -637,7 +705,7 @@ fn page_size(limit: Option<u32>) -> u32 {
 // --- schemas ----------------------------------------------------------------
 //
 // JSON Schema objects for `inputSchema`. Keep them in step with the argument
-// structs above: `check_arguments` refuses any field a schema does not list,
+// structs above: `check_arguments` refuses whatever a schema does not allow,
 // so a field missing here cannot be used, and serde refuses fields the
 // structs do not know.
 
@@ -666,7 +734,7 @@ fn list_invoices_schema() -> Value {
             "issued_from": date_property("Issue date on or after (YYYY-MM-DD)."),
             "issued_to": date_property("Issue date on or before (YYYY-MM-DD)."),
             "limit": limit_property(),
-            "offset": { "type": "integer", "minimum": 0 },
+            "offset": { "type": "integer", "minimum": 0, "maximum": u32::MAX },
         },
         "additionalProperties": false,
     })
@@ -767,7 +835,7 @@ fn line_schema() -> Value {
         "type": "object",
         "properties": {
             "description": { "type": "string" },
-            "quantity": { "type": ["number", "string"],
+            "quantity": { "type": ["number", "string"], "format": "decimal",
                           "description": "Decimal, e.g. 1 or \"12.5\"." },
             "unit": { "type": "string", "description": "e.g. ks, h, měsíc. May be empty." },
             "unit_price": { "type": "integer",
@@ -784,7 +852,8 @@ fn draft_properties() -> serde_json::Map<String, Value> {
         "contact_id": { "type": "integer", "description": "Customer contact id." },
         "issue_date": date_property("Leave out to use the day the user approves issuing."),
         "taxable_supply_date": date_property("DUZP; leave out to use the issue date."),
-        "due_days": { "type": "integer", "minimum": 0, "description": "Days from issue to due date." },
+        "due_days": { "type": "integer", "minimum": 0,
+                      "description": "Days from issue to due date." },
         "language": { "type": "string", "enum": ["cs", "en"] },
         "note": { "type": "string", "description": "Printed below the lines." },
         "lines": { "type": "array", "items": line_schema(), "minItems": 1 },
@@ -847,6 +916,85 @@ mod tests {
             assert!(
                 TOOLS.iter().any(|tool| tool.name == name),
                 "the guide names `{name}`, which is no tool"
+            );
+        }
+    }
+
+    fn check(schema: Value, value: Value) -> Result<Value, String> {
+        let mut value = value;
+        match check_arguments(&schema, &mut value, "") {
+            Ok(()) => Ok(value),
+            Err(ToolError::Arguments(message)) => Err(message),
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn whole_numbers_with_a_decimal_point_are_integers() {
+        let line = json!({ "description": "x", "quantity": 1.5, "unit_price": 800.0 });
+        let given = json!({ "contact_id": 1.0, "lines": [line] });
+        let read = check(create_draft_schema(), given).expect("valid");
+        assert_eq!(read["contact_id"].to_string(), "1");
+        assert_eq!(read["lines"][0]["unit_price"].to_string(), "800");
+        assert_eq!(read["lines"][0]["quantity"].to_string(), "1.5");
+    }
+
+    #[test]
+    fn a_refused_argument_is_named_with_the_rule() {
+        let line = |quantity: Value, price: Value| {
+            json!({ "contact_id": 1, "lines": [
+                { "description": "x", "quantity": quantity, "unit_price": price }] })
+        };
+        for (schema, given, message) in [
+            (
+                list_invoices_schema(),
+                json!({ "limit": 0 }),
+                "`limit` must be at least 1",
+            ),
+            (
+                list_invoices_schema(),
+                json!({ "limit": 1000 }),
+                "`limit` must be at most 100",
+            ),
+            (
+                list_invoices_schema(),
+                json!({ "issued_from": "2026-02-30" }),
+                "`issued_from` must be an existing date written as YYYY-MM-DD",
+            ),
+            (
+                list_invoices_schema(),
+                json!({ "contact_id": "1" }),
+                "`contact_id` must be of type integer",
+            ),
+            (
+                update_draft_schema(),
+                json!({ "invoice": "1", "lines": [] }),
+                "`lines` must have at least 1 item(s)",
+            ),
+            (
+                create_draft_schema(),
+                line(json!("1,5"), json!(1)),
+                "`lines[0].quantity` must be a decimal number such as 12.5",
+            ),
+            (
+                create_draft_schema(),
+                line(json!(1), json!(1.5)),
+                "`lines[0].unit_price` must be of type integer",
+            ),
+            (
+                create_contact_schema(),
+                json!({ "name": "x", "language": "de" }),
+                "`language` must be one of: cs, en",
+            ),
+            (
+                contact_id_schema(),
+                json!([]),
+                "arguments must be of type object",
+            ),
+        ] {
+            assert_eq!(
+                check(schema, given).as_ref().err().map(String::as_str),
+                Some(message)
             );
         }
     }

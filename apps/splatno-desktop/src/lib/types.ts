@@ -428,7 +428,12 @@ export type IssueCode =
   | "not_allowed_for_vat_mode"
   | "date_order"
   | "sequence_exhausted"
-  | "not_allowed_in_design";
+  | "unsupported_character"
+  | "not_utf8"
+  | "svg_doctype"
+  | "cmyk_image"
+  | "not_allowed_in_design"
+  | "qr_amount_too_large";
 
 export interface Issue {
   code: IssueCode;
@@ -440,6 +445,9 @@ export interface Issue {
 export interface CommandError {
   code: string;
   issues: Issue[];
+  /** The booking day the error is about; only for `bank_movement_changed`,
+   *  and not for the stored error of an account, which is just a code. */
+  day?: IsoDate;
 }
 
 /** An AI app Splatno can add its MCP server to (splatno_mcp::assistants). */
@@ -474,6 +482,8 @@ export type DeadlineKind =
   | "health_advance"
   | "tax_return"
   | "tax_return_electronic"
+  | "social_overview_basic"
+  | "health_overview_basic"
   | "social_overview"
   | "health_overview"
   | "income_tax_advance"
@@ -577,9 +587,13 @@ export interface YearEstimate {
   health: HealthEstimate;
   flat_tax: FlatTaxEstimate | null;
   flat_tax_comparison: { options: FlatTaxOption[]; lowest_band: number | null } | null;
-  total: Minor;
-  /** Percent with one decimal, as a decimal string ("12.3"). */
-  set_aside_share: DecimalText;
+  /** null when the year's flat-tax amount is unknown; never show it as 0. */
+  total: Minor | null;
+  /** Percent with one decimal, as a decimal string ("12.3"); null when it
+   *  must not be shown. */
+  set_aside_share: DecimalText | null;
+  /** False while the year runs: the figures rest on payments received so far. */
+  year_finished: boolean;
   trackers: {
     higher_rate_threshold: Minor;
     expense_cap_income: Minor;
@@ -639,4 +653,135 @@ export interface ImportedDesign {
   id: number;
   /** false when the same design was already imported. */
   created: boolean;
+}
+
+/** Where an account's movements come from; "none" = not connected. */
+export type BankProvider = "none" | "fio" | "moneta" | "other";
+/** How well a payment fits an invoice, best first. */
+export type MatchKind =
+  | "exact"
+  | "check"
+  | "vs_only"
+  | "amount_only"
+  | "already_paid"
+  | "manual";
+export type CheckReason = "several_invoices" | "several_movements" | "before_issue";
+
+/** What disconnecting an account, or removing its token, could not do. */
+export interface Disconnected {
+  /** Forgotten here, but there was no password store to delete it from. */
+  token_may_remain: boolean;
+}
+
+export interface ConnectionView {
+  bank_account_id: number;
+  label: string;
+  account_number: string;
+  bank_code: string;
+  currency: Currency;
+  provider: BankProvider;
+  /** Whether a token is stored; the token itself never reaches the window. */
+  token_set: boolean;
+  verified_at: Timestamp | null;
+  last_success_at: Timestamp | null;
+  /** Movements up to and including this day were downloaded. */
+  synced_to: IsoDate | null;
+  /** Days nobody downloaded; stays until the user says they were checked. */
+  gap: DateGap | null;
+  /** The code of the newest failure that is not over yet. */
+  last_error: string | null;
+  last_error_at: Timestamp | null;
+  /** The code of a download that failed before that and not succeeded since. */
+  earlier_error: string | null;
+  earlier_error_at: Timestamp | null;
+  /** When the bank may be asked again; null = now. */
+  next_request_at: Timestamp | null;
+}
+
+/** Both days included. */
+export interface DateGap {
+  from: IsoDate;
+  to: IsoDate;
+}
+
+export interface SyncReport {
+  from: IsoDate;
+  to: IsoDate;
+  received: number;
+  inserted: number;
+  exact: number;
+  to_check: number;
+  /** Days this sync found that can no longer be downloaded. All of them are
+   *  in `ConnectionView.gap`. */
+  gap: DateGap | null;
+  /** Stored movements the bank now reports on another day. */
+  changed: { bank_ref: string; stored_on: IsoDate; reported_on: IsoDate }[];
+}
+
+export interface MovementView {
+  id: number;
+  booked_on: IsoDate;
+  amount: Minor;
+  /** As the bank sent it, so not only `Currency`. */
+  currency: string;
+  variable_symbol: string | null;
+  /** With the bank code, `number/code`. */
+  counter_account: string | null;
+  counter_name: string | null;
+  message: string | null;
+  user_note: string | null;
+  payer_reference: string | null;
+  /** The bank's own text. Display only. */
+  kind_text: string;
+}
+
+export interface InvoiceCandidate {
+  invoice_id: Uuid;
+  number: string;
+  customer_name: string;
+  total: Minor;
+  currency: Currency;
+  status: InvoiceStatus;
+  due_date: IsoDate | null;
+  kind: MatchKind;
+  /** Filled for "check" only. */
+  reasons: CheckReason[];
+}
+
+export interface PaymentSuggestion {
+  movement: MovementView;
+  candidates: InvoiceCandidate[];
+}
+
+export interface UnmatchedMovement {
+  movement: MovementView;
+  reversed: boolean;
+  /** The invoice the variable symbol belongs to, as a hint. */
+  vs_invoice: { number: string; status: InvoiceStatus } | null;
+}
+
+export interface BankOverview {
+  connected: boolean;
+  suggestions: PaymentSuggestion[];
+  unmatched: UnmatchedMovement[];
+  dismissed: MovementView[];
+  reversed_payments: { invoice_id: Uuid; number: string; movement: MovementView }[];
+}
+
+/** A confirmed payment; `reversed` = the bank took the money back later. */
+export type LinkedPayment = MovementView & { reversed: boolean };
+
+export interface InvoicePayments {
+  linked: LinkedPayment[];
+  suggestions: PaymentSuggestion[];
+}
+
+/** Settings › Zálohy (src-tauri/src/commands/backups.rs). */
+export interface BackupStatus {
+  /** `null` until the user has chosen one: nothing is backed up. */
+  folder: string | null;
+  last_backup_at: string | null;
+  same_volume: boolean;
+  /** Error code of what is wrong with the backups. */
+  problem: string | null;
 }

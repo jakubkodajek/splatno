@@ -1,6 +1,7 @@
 <script lang="ts">
   // Requests from AI clients. Each shows the invoice exactly as it will be
   // issued: current draft, current contact, supplier profile and account.
+  import { tick } from "svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import { api } from "../lib/api";
   import { date, decimalToInput, money, timestamp } from "../lib/format";
@@ -13,6 +14,9 @@
   let loaded = $state(false);
   let error = $state<CommandError | null>(null);
   let errorFor = $state<Uuid | null>(null);
+  let errorBox: ErrorBox | undefined = $state();
+  /** The refused request may be gone from the reloaded list. */
+  const errorInList = $derived(items.some((item) => item.request.id === errorFor));
   let reasons = $state<Record<Uuid, string>>({});
   /** PNG pages of each request's invoice, rendered by core. */
   let previews = $state<Record<Uuid, string[]>>({});
@@ -51,6 +55,8 @@
       error = e as CommandError;
       errorFor = id;
       await load();
+      await tick();
+      errorBox?.focus();
     } finally {
       busy = false;
     }
@@ -68,7 +74,7 @@
     <h1>{m.title}</h1>
   </div>
 
-  {#if errorFor === null}<ErrorBox {error} />{/if}
+  {#if !errorInList}<ErrorBox {error} bind:this={errorBox} />{/if}
 
   {#if loaded && items.length === 0}
     <p class="muted">{m.empty}</p>
@@ -168,7 +174,7 @@
       {/if}
       <p class="hint">{m.supplierNote}</p>
 
-      {#if errorFor === item.request.id}<ErrorBox {error} />{/if}
+      {#if errorFor === item.request.id}<ErrorBox {error} bind:this={errorBox} />{/if}
 
       <div class="decide">
         <button

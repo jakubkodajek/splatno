@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 use crate::backup::BackupProblem;
+use crate::bank::BankError;
 use crate::domain::actor::Actor;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -47,10 +48,21 @@ pub enum Error {
     #[error("backup is not usable: {}", format_list(.0))]
     BackupInvalid(Vec<BackupProblem>),
 
+    /// Talking to the bank or to the OS keychain failed. Carries no text: the
+    /// request URL holds the token, and an answer holds private data.
+    #[error(transparent)]
+    Bank(#[from] BankError),
+
     /// Typst could not render the invoice PDF. The string is Typst's
     /// diagnostic, meant for logs and bug reports.
     #[error("PDF rendering failed: {0}")]
     Render(String),
+
+    /// The invoice cannot have the QR Platba code it must be issued with. The
+    /// same code as [`Error::Render`], because that is where it used to come
+    /// out; the issue says what is wrong.
+    #[error("PDF rendering failed: qr_platba: {0}")]
+    QrPlatba(Issue),
 
     /// A stored document no longer matches the SHA-256 recorded when it was
     /// written: the database file was changed outside Splatno or is damaged.
@@ -82,8 +94,8 @@ impl Error {
             Error::WalUnavailable(_) => "wal_unavailable",
             Error::SchemaTooNew { .. } => "schema_too_new",
             Error::BackupInvalid(_) => "backup_invalid",
-
-            Error::Render(_) => "render_failed",
+            Error::Bank(error) => error.code(),
+            Error::Render(_) | Error::QrPlatba(_) => "render_failed",
             Error::DocumentCorrupted { .. } => "document_corrupted",
             Error::Database(_) => "database_error",
             Error::Json(_) => "serialization_error",
@@ -91,10 +103,11 @@ impl Error {
         }
     }
 
-    /// The validation issues, if this is a validation error.
+    /// The fields that have to be put right, if the error is about any.
     pub fn issues(&self) -> &[Issue] {
         match self {
             Error::Validation(issues) => issues,
+            Error::QrPlatba(issue) => std::slice::from_ref(issue),
             _ => &[],
         }
     }
@@ -120,6 +133,8 @@ text_enum! {
         OutOfRange => "out_of_range",
         /// The field must stay empty in the current VAT mode.
         NotAllowedForVatMode => "not_allowed_for_vat_mode",
+        /// The amount to pay is below zero.
+        NegativeTotal => "negative_total",
         /// Two dates are in the wrong order.
         DateOrder => "date_order",
         /// The number series for the year has run out of numbers.
@@ -127,6 +142,18 @@ text_enum! {
         /// An invoice design may not contain this (payment details in a
         /// design text, for example).
         NotAllowedInDesign => "not_allowed_in_design",
+        /// The file or image is not UTF-8 text (UTF-16 from a Windows
+        /// editor, for example).
+        NotUtf8 => "not_utf8",
+        /// An SVG logo has a DOCTYPE, which Splatno refuses.
+        SvgDoctype => "svg_doctype",
+        /// A JPEG logo has CMYK (print) colours instead of RGB or grey.
+        CmykImage => "cmyk_image",
+        /// The text holds a character that is invisible or that no invoice
+        /// font has (an emoji, for example).
+        UnsupportedCharacter => "unsupported_character",
+        /// The total in CZK is more than a QR Platba code can carry.
+        QrAmountTooLarge => "qr_amount_too_large",
     }
 }
 

@@ -4,12 +4,15 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use splatno_core::backup::{self, DueBackup};
+use splatno_core::bank::fio::HttpTransport;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::obligations::deadlines::Deadline;
+use splatno_core::service::bank;
 use splatno_core::service::obligations;
 use splatno_core::service::overview::{self, PaymentAlerts};
 use splatno_core::service::recurring;
 use splatno_core::{Database, paths};
+use splatno_keychain::OsKeychain;
 
 use crate::error::{CommandError, CommandResult};
 
@@ -23,20 +26,36 @@ const DB_ENV: &str = "SPLATNO_DB";
 pub struct AppState {
     pub db_path: Option<PathBuf>,
     db: Mutex<Result<Database, String>>,
+    /// Code of what was wrong with the last backup, also one that ran in the
+    /// background, until one goes well. Settings shows it; without it a
+    /// failing daily backup would only be in the log.
+    backup_problem: Mutex<Option<&'static str>>,
 }
+
+/// The backup was written, but it holds data that fail their check.
+pub const BACKUP_DATA_DAMAGED: &str = "backup_data_damaged";
 
 /// `$SPLATNO_DB` or the platform's default database path: the window and
 /// `Splatno mcp` open the same file.
 pub fn database_path() -> Option<PathBuf> {
     std::env::var_os(DB_ENV)
-        .map(PathBuf::from)
+        .map(|path| absolute(PathBuf::from(path)))
         .or_else(paths::default_database_path)
+}
+
+/// AI apps get this path in their settings and start Splatno from a folder
+/// of their own, where a relative one would name another file.
+pub fn absolute(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 impl AppState {
     /// Opens [`database_path`].
     pub fn open_default() -> Self {
-        let db_path = database_path();
+        Self::open(database_path())
+    }
+
+    pub(crate) fn open(db_path: Option<PathBuf>) -> Self {
         let db = match &db_path {
             None => Err("no_data_dir".to_owned()),
             Some(path) => Database::open(path).map_err(|error| {
@@ -47,6 +66,18 @@ impl AppState {
         AppState {
             db_path,
             db: Mutex::new(db),
+            backup_problem: Mutex::new(None),
+        }
+    }
+
+    /// What was wrong with the last backup, if anything.
+    pub fn backup_problem(&self) -> Option<&'static str> {
+        self.backup_problem.lock().map_or(None, |guard| *guard)
+    }
+
+    pub fn set_backup_problem(&self, problem: Option<&'static str>) {
+        if let Ok(mut guard) = self.backup_problem.lock() {
+            *guard = problem;
         }
     }
 
@@ -68,6 +99,54 @@ impl AppState {
         match guard.as_mut() {
             Ok(db) => f(db),
             Err(code) => Err(CommandError::code(code)),
+        }
+    }
+
+    /// Runs `f` on a second connection to the same file, for work that waits
+    /// for the bank or for a keychain prompt: the shared connection stays
+    /// free for the other commands. Two connections are safe (WAL and the
+    /// busy timeout), as with the CLI next to the window. A database the
+    /// window could not open is refused with the same code.
+    pub fn with_own_db<T>(
+        &self,
+        f: impl FnOnce(&mut Database) -> CommandResult<T>,
+    ) -> CommandResult<T> {
+        if let Some(code) = self.open_error() {
+            return Err(CommandError::code(&code));
+        }
+        let path = self
+            .db_path
+            .as_ref()
+            .ok_or_else(|| CommandError::code("no_data_dir"))?;
+        f(&mut Database::open(path)?)
+    }
+
+    /// Downloads new movements of the connected accounts when the app
+    /// starts, at most once an hour per account (core's rule). Failures are
+    /// logged as codes; Settings shows the last one per account.
+    pub fn sync_banks(&self) {
+        let result = self.with_own_db(|db| {
+            Ok(bank::sync_due(
+                db,
+                Actor::Gui,
+                &OsKeychain::new(),
+                &HttpTransport::new(),
+                &chrono::Utc::now,
+            )?)
+        });
+        match result {
+            Ok(runs) => {
+                for run in runs {
+                    if let Err(error) = run.result {
+                        eprintln!(
+                            "splatno: bank account {} not synced ({})",
+                            run.bank_account_id,
+                            error.code()
+                        );
+                    }
+                }
+            }
+            Err(error) => eprintln!("splatno: bank sync skipped ({})", error.code),
         }
     }
 
@@ -95,13 +174,7 @@ impl AppState {
                 }
                 Err(error) => eprintln!("splatno: recurring templates: {error}"),
             }
-            match backup::run_due_backup(db, Actor::Gui, chrono::Utc::now()) {
-                Ok(DueBackup::Done(outcome)) if !outcome.snapshot.problems.is_empty() => {
-                    eprintln!("splatno: backup found documents that fail their hash check");
-                }
-                Ok(_) => {}
-                Err(error) => eprintln!("splatno: backup: {error}"),
-            }
+            self.set_backup_problem(due_backup(db));
             Ok(())
         });
         if let Err(error) = result {
@@ -132,5 +205,129 @@ impl AppState {
                 None
             }
         }
+    }
+}
+
+/// The daily backup; returns the code of what was wrong. If today's backup
+/// exists already, the data are checked here: the earlier run may have been
+/// the OS scheduler's, whose findings only its log has.
+///
+/// The caller holds the shared connection meanwhile. That is short: under
+/// 10 ms on the demo data and 0.15 s for 1000 invoices (48 MB), in an
+/// unoptimised build and with the file in the disk cache.
+fn due_backup(db: &Database) -> Option<&'static str> {
+    let damaged = match backup::run_due_backup(db, Actor::Gui, chrono::Utc::now()) {
+        Ok(DueBackup::NotConfigured) => return None,
+        Ok(DueBackup::Done(outcome)) => Ok(!outcome.snapshot.problems.is_empty()),
+        Ok(DueBackup::AlreadyDone { .. }) => {
+            backup::verify_database(db).map(|problems| !problems.is_empty())
+        }
+        Err(error) => Err(error),
+    };
+    match damaged {
+        Ok(false) => None,
+        Ok(true) => {
+            eprintln!("splatno: backup: the database holds data that fail their check");
+            Some(BACKUP_DATA_DAMAGED)
+        }
+        Err(error) => {
+            eprintln!("splatno: backup: {error}");
+            Some(error.code())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new folder in the system's temporary folder, removed at the end.
+    struct TempFolder(PathBuf);
+
+    impl TempFolder {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("splatno-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&path).expect("temporary folder");
+            TempFolder(path)
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_relative_database_path_becomes_absolute() {
+        let path = absolute(PathBuf::from("demo").join("splatno.db"));
+        assert!(path.is_absolute(), "{}", path.display());
+        assert!(path.ends_with(PathBuf::from("demo").join("splatno.db")));
+        assert_eq!(absolute(path.clone()), path);
+    }
+
+    /// While a sync waits for the bank, the other commands can read and
+    /// write.
+    #[test]
+    fn the_shared_connection_is_free_during_own_db_work() {
+        let folder = TempFolder::new();
+        let state = AppState::open(Some(folder.0.join("splatno.db")));
+        let profile = state
+            .with_own_db(|_waiting| {
+                state.with_db(|db| {
+                    let profile = splatno_core::domain::profile::Profile::default();
+                    Ok(splatno_core::service::profile::save_profile(
+                        db,
+                        Actor::Gui,
+                        splatno_core::domain::profile::Profile {
+                            name: "Jan Demo".into(),
+                            ..profile
+                        },
+                    )?)
+                })
+            })
+            .expect("both connections work");
+        assert_eq!(profile.name, "Jan Demo");
+    }
+
+    /// The backup at start runs behind the window's back, so what it finds
+    /// has to be there when the user opens Settings.
+    #[test]
+    fn a_failed_backup_at_start_is_remembered_until_one_goes_well() {
+        let folder = TempFolder::new();
+        let backups = folder.0.join("backups");
+        let state = AppState::open(Some(folder.0.join("data").join("splatno.db")));
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).expect("date");
+        state.run_due_work(today);
+        assert_eq!(state.backup_problem(), None, "off is not a failure");
+
+        let settings = splatno_core::domain::backup::BackupSettings {
+            target_dir: Some(backups.clone()),
+            ..Default::default()
+        };
+        state
+            .with_db(|db| {
+                Ok(splatno_core::service::settings::save_backup_settings(
+                    db,
+                    Actor::Gui,
+                    settings,
+                )?)
+            })
+            .expect("settings");
+        state.run_due_work(today);
+        assert_eq!(state.backup_problem(), Some("backup_folder_missing"));
+
+        std::fs::create_dir(&backups).expect("backup folder");
+        state.run_due_work(today);
+        assert_eq!(state.backup_problem(), None);
+        state.run_due_work(today);
+        assert_eq!(state.backup_problem(), None, "already done today");
+    }
+
+    #[test]
+    fn own_db_work_reports_why_the_database_is_closed() {
+        let state = AppState::open(None);
+        let error = state.with_own_db(|_| Ok(())).expect_err("no database");
+        assert_eq!(error.code, "no_data_dir");
     }
 }

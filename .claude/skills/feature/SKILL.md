@@ -13,8 +13,8 @@ small: delegate heavy reading and keep only their handoff reports. Protocol,
 roles and formats: `docs/agent-workflow.md`.
 
 ## 0. Set up
-- Check scope in `AGENTS.md`: bank sync is deferred, expenses
-  (F18) not needed now. If the task is there, ask Jakub before anything else.
+- Check scope in `AGENTS.md`: Moneta, statement-file import and payment
+  orders are deferred, expenses (F18) not needed now. If the task is there, ask Jakub before anything else.
 - Pick a short kebab-case `<task-slug>` and create `.work/<task-slug>/`.
 - Find the item in `memory/features.json` (by F-number or title). If there
   is none, tell Jakub and propose an entry; humans add items.
@@ -39,7 +39,7 @@ In one message launch, each with the slug and the diff range:
 - **code-reviewer** (always)
 - **bug-hunter** (always)
 - **security-reviewer** if the diff touches `service/`, `db/` or migrations,
-  `output/` (PDF, SPAYD), `backup/`, `ares.rs`, Tauri config or
+  `output/` (PDF, SPAYD), `backup/`, `ares.rs`, `bank/`, `splatno-keychain`, Tauri config or
   capabilities, dependencies or workflows
 - **ux-ui-reviewer** if the diff touches `apps/splatno-desktop/src/` or adds
   an error code the GUI words

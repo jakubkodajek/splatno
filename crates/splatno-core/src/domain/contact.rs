@@ -79,7 +79,7 @@ impl ContactData {
     /// invoice requires it.
     pub fn validate(&self) -> Vec<Issue> {
         let mut issues = Vec::new();
-        if self.name.is_empty() {
+        if !text::has_visible(&self.name) {
             issues.push(Issue::new(IssueCode::Required, "contact.name"));
         }
         check_texts(

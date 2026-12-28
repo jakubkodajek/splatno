@@ -12,7 +12,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use splatno_core::domain::contact::ContactData;
 use splatno_core::domain::expenses::Trip;
-use splatno_core::domain::invoice::{DraftInput, DraftPatch, LineInput};
+use splatno_core::domain::invoice::{ClearableField, DraftInput, DraftPatch, LineInput};
 use splatno_core::domain::language::Language;
 use splatno_core::domain::obligations::{Activity, ObligationSettings, TaxRegime};
 use splatno_core::domain::vat::VatRate;
@@ -69,10 +69,24 @@ impl DraftForm {
         })
     }
 
-    /// A patch that sets every field the form holds. Core cannot clear a
-    /// date or contact once set; the editor only offers changing them.
+    /// A patch that sets every field the form holds. The form always holds
+    /// the whole draft, so an empty date, customer or due days field was
+    /// emptied by the user and is cleared.
     pub fn into_patch(self) -> CommandResult<DraftPatch> {
+        let clear = [
+            (self.contact_id.is_none(), ClearableField::ContactId),
+            (self.issue_date.is_none(), ClearableField::IssueDate),
+            (
+                self.taxable_supply_date.is_none(),
+                ClearableField::TaxableSupplyDate,
+            ),
+            (self.due_days.is_none(), ClearableField::DueDays),
+        ]
+        .into_iter()
+        .filter_map(|(empty, field)| empty.then_some(field))
+        .collect();
         Ok(DraftPatch {
+            clear,
             lines: Some(parse_lines(&self.lines)?),
             contact_id: self.contact_id,
             issue_date: self.issue_date,
@@ -326,6 +340,41 @@ mod tests {
             unit_price: price.into(),
             vat_rate: vat.into(),
         }
+    }
+
+    fn draft_form(value: serde_json::Value) -> DraftPatch {
+        let form: DraftForm = serde_json::from_value(value).expect("form");
+        form.into_patch().expect("patch")
+    }
+
+    #[test]
+    fn emptied_draft_fields_are_cleared() {
+        let patch = draft_form(serde_json::json!({
+            "contact_id": null,
+            "issue_date": null,
+            "taxable_supply_date": null,
+            "due_days": null,
+            "currency": "CZK",
+            "language": "cs",
+            "lines": [],
+        }));
+        assert_eq!(patch.clear, ClearableField::ALL);
+    }
+
+    #[test]
+    fn filled_draft_fields_are_set_not_cleared() {
+        let patch = draft_form(serde_json::json!({
+            "contact_id": 1,
+            "issue_date": "2026-12-01",
+            "taxable_supply_date": "2026-11-30",
+            "due_days": 0,
+            "currency": "CZK",
+            "language": "cs",
+            "lines": [],
+        }));
+        assert!(patch.clear.is_empty());
+        assert_eq!(patch.due_days, Some(0));
+        assert_eq!(patch.issue_date, NaiveDate::from_ymd_opt(2026, 12, 1));
     }
 
     #[test]

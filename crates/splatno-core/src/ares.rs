@@ -69,10 +69,13 @@ struct Seat {
     cislo_orientacni: Option<u32>,
     cislo_orientacni_pismeno: Option<String>,
     psc: Option<u32>,
+    /// The whole address as one line; the only part some records may have.
+    textova_adresa: Option<String>,
 }
 
 impl Seat {
-    /// "Ulice 12/3a", or "Část obce 12" for addresses without a street.
+    /// "Ulice 12/3a", or "Část obce 12" for addresses without a street. A
+    /// seat with no parts gives its one-line address, for the user to split.
     fn street_line(&self) -> String {
         let name = self
             .nazev_ulice
@@ -85,9 +88,14 @@ impl Seat {
             .map(|n| n.to_string())
             .unwrap_or_default();
         if let Some(orientation) = self.cislo_orientacni {
-            number.push('/');
+            if !number.is_empty() {
+                number.push('/');
+            }
             number.push_str(&orientation.to_string());
             number.push_str(self.cislo_orientacni_pismeno.as_deref().unwrap_or_default());
+        }
+        if name.is_empty() {
+            return self.textova_adresa.clone().unwrap_or_default();
         }
         [name, number.as_str()]
             .iter()
@@ -246,6 +254,20 @@ mod tests {
         response["sidlo"]["cisloOrientacni"] = serde_json::Value::Null;
         let contact = parse_subject(response, "12345679", chrono::Utc::now()).expect("parses");
         assert_eq!(contact.address.street, "Nové Město 1234");
+    }
+
+    #[test]
+    fn missing_address_parts_leave_no_debris() {
+        let mut response = demo_response();
+        response["sidlo"]["cisloDomovni"] = serde_json::Value::Null;
+        let contact = parse_subject(response, "12345679", chrono::Utc::now()).expect("parses");
+        assert_eq!(contact.address.street, "Ukázková 5a");
+
+        let mut response = demo_response();
+        response["sidlo"] = json!({ "textovaAdresa": "Ukázková 5, Praha" });
+        let contact = parse_subject(response, "12345679", chrono::Utc::now()).expect("parses");
+        assert_eq!(contact.address.street, "Ukázková 5, Praha");
+        assert_eq!(contact.address.city, "");
     }
 
     #[test]

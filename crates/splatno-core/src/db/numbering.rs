@@ -5,9 +5,36 @@
 //! stays gap-free.
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
 
 use crate::domain::numbering::NumberPattern;
 use crate::error::{Error, Issue, IssueCode, Result};
+
+/// The counter of one number series in one year, for the export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NumberSequence {
+    pub series: String,
+    pub year: i32,
+    pub pattern: String,
+    /// The counter the next invoice of that year gets.
+    pub next_value: i64,
+}
+
+/// Every counter, oldest year first.
+pub fn all(conn: &Connection) -> Result<Vec<NumberSequence>> {
+    let mut stmt = conn.prepare(
+        "SELECT series, year, pattern, next_value FROM number_sequences ORDER BY year, series",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(NumberSequence {
+            series: row.get("series")?,
+            year: row.get("year")?,
+            pattern: row.get("pattern")?,
+            next_value: row.get("next_value")?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
 
 /// The next number in `series` for `year`. Starts the year's counter with
 /// `profile_pattern` if this is the year's first number.

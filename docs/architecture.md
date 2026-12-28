@@ -9,7 +9,8 @@ them, fix this file.
 
 A local invoicing tool for one Czech sole trader. It issues invoices as
 PDF/A files with a QR Platba code, keeps them unchanged for at least ten
-years, shows what is invoiced, paid and overdue, and backs everything up.
+years, shows what is invoiced, paid and overdue, and backs everything up. It can
+read the movements of a Fio account to suggest which invoices were paid.
 There is one user, no server, no listening port and no cloud sync.
 
 ## Three front ends, one core, one file
@@ -66,7 +67,16 @@ AI requests (over MCP, `docs/mcp.md`) never issue: `request_issue` creates a
 pending action that pins the draft's revision and a fingerprint of
 everything it prints. Approving in the GUI runs the same issuing
 transaction and refuses a draft that changed since the request
-(`service/approvals.rs`).
+(`service/approvals.rs`). Issuing the draft from the editor instead closes
+the open request in the same transaction (`superseded_by_direct_issue`).
+
+Text that no embedded font can print (`domain/glyphs.rs`) and issue or
+supply dates outside the years 2000 to 2100 are refused when a draft is
+saved, when issuing is requested and when it is issued. A CZK total of
+10 000 000 or more does not fit QR Platba: requesting and issuing refuse it with
+the issue `qr_amount_too_large` (`check_qr_amount`); the draft can be saved. A draft that still
+holds VAT rates after a switch to non-payer loses them wherever it is shown,
+saved or issued (`drop_stale_vat` in `service/issuing.rs`).
 
 Tags (`service/tags.rs`, migration `0005_tags.sql`) are the user's own
 labels with an icon and a colour. They are never printed, so they sit
@@ -75,6 +85,14 @@ tagging neither bumps a draft's `revision` nor touches the approval
 fingerprint. Managing the tag list is a setting (refused for `Actor::Mcp`);
 setting an invoice's tags is open to every actor.
 
+Bank sync (`service/bank.rs`, migration `0009_bank_sync.sql`,
+`docs/bank-sync.md`; in progress) downloads Fio movements read-only and
+suggests matches, which are computed on read and never stored. The request
+runs between two short transactions, never inside one, on its own database
+connection. Confirming a match is GUI-only: it links the movement and marks
+the invoice paid on the booking day in one transaction, changing no printed
+field. `Actor::Mcp` is refused everywhere in `service::bank`.
+
 ## Crates and folders
 
 | Path | Owns | Notes |
@@ -82,17 +100,18 @@ setting an invoice's tags is open to every actor.
 | `crates/splatno-core/src/money.rs` | `Amount` (i64 minor units), `Currency`, the one rounding rule | Multiply through `Decimal`, round here only. |
 | `crates/splatno-core/src/domain/` | plain types and rules | No I/O. `text_enum!` (in `macros.rs`) for enums stored as text. |
 | `crates/splatno-core/src/db/` | SQL per table group, `Database`, migrations | `migrations/NNNN_name.sql`, listed in `MIGRATIONS`. |
-| `crates/splatno-core/src/service/` | use cases, actor checks, audit | The only API front ends call. |
+| `crates/splatno-core/src/service/` | use cases, actor checks, audit | The only API front ends call. `scheduled.rs` is all of `run-due`, for the CLI and for `splatno-desktop run-due`. |
 | `crates/splatno-core/src/error.rs` | `Error` with `code()`, `Issue { code, field, line }`, `IssueCode` | Codes are a contract with the GUI. |
-| `crates/splatno-core/src/paths.rs` | default data directory and database path | Per-user local data dir on each OS. |
-| `crates/splatno-core/src/output/` | SPAYD string (`spayd.rs`), QR SVG (`qr.rs`), PDF (`pdf/`), e-mail text, invoice-language formatting | `pdf/invoice.typ` is the one template; data arrives as JSON through `sys.inputs` (`pdf/view.rs`), and so does the customer's invoice design (`DesignView`, logo as bytes). A design picks layout, font, colours, logo and two texts, never which fields print (`docs/invoice-designs.md`). |
-| `crates/splatno-core/src/backup/` | snapshots, manifest, retention, verify, restore | See `docs/backups.md`. |
-| `crates/splatno-core/src/export/` | full export: JSON per table, CSV, document files | F22. |
-| `crates/splatno-core/src/ares.rs` | ARES response parsing; HTTPS client (blocking `ureq`) behind the `ares-client` feature | The only network call; never inside a write transaction. |
+| `crates/splatno-core/src/paths.rs` | default data directory and database path | Per-user local data dir on each OS; on Windows outside the install folder. |
+| `crates/splatno-core/src/output/` | SPAYD string (`spayd.rs`), QR SVG (`qr.rs`), PDF (`pdf/`), e-mail text, invoice-language formatting, English wording of error codes for the terminal and logs (`terminal.rs`) | `pdf/invoice.typ` is the one template; data arrives as JSON through `sys.inputs` (`pdf/view.rs`), and so does the customer's invoice design (`DesignView`, logo as bytes). A design picks layout, font, colours, logo and two texts, never which fields print (`docs/invoice-designs.md`). |
+| `crates/splatno-core/src/backup/` | snapshots, manifest, retention, verify, restore (also over a damaged database, which is kept under another name) | The folder is set in Nastavení › Zálohy or with the CLI. See `docs/backups.md`. |
+| `crates/splatno-core/src/export/` | full export: JSON of every table, CSV, document and design files | F22. A test fails when a new table is missing from `TABLES`. |
+| `crates/splatno-core/src/ares.rs` | ARES response parsing; HTTPS client (blocking `ureq`) behind the `ares-client` feature | Never inside a write transaction. |
+| `crates/splatno-core/src/bank/` | Fio request, status mapping and parser; the traits `Transport` and `SecretStore`; HTTPS client behind the `fio-client` feature | Never inside a transaction. The URL contains the token: never log it. |
+| `crates/splatno-keychain` | `SecretStore` on the OS keychain (macOS, Windows, Linux Secret Service) | Used by the CLI and the desktop app, never by `splatno-mcp`. ADR-0003. |
 | `crates/splatno-core/assets/fonts/` | Inter, Source Serif 4 and IBM Plex Mono (SIL OFL 1.1), embedded in the PDF | No system fonts, so rendering is deterministic. |
 | `crates/splatno-core/tests/` | integration tests on real SQLite files | `common/mod.rs` builds a demo profile and contact. |
-| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring`, `obligations` (JSON), `design` | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
-
+| `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring`, `obligations` (JSON), `design`, `bank` | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
 | `apps/splatno-desktop/src-tauri` | Tauri 2 commands, one module per screen in `src/commands/`; `forms.rs` parses typed text into core input | Always `Actor::Gui`. A command needs `build.rs`, `generate_handler!` and `permissions/app.toml`. |
 | `apps/splatno-desktop/src` | Svelte 5 + TypeScript screens; `lib/api.ts` is the only `invoke` caller; `lib/i18n/cs.ts` holds every string and the wording of core error codes | No business logic; colours from `styles/tokens.css`; strict CSP. |
 | `deny.toml` | allowed licences, sources, advisories | `cargo deny check`. |
@@ -102,9 +121,12 @@ setting an invoice's tags is open to every actor.
 
 1. **Issued invoices never change.** Printed columns of a non-draft
    invoice, its lines, its stored PDF and the audit log are protected by
-   SQLite triggers (`0001_initial.sql`), so even an outside SQLite tool
-   cannot change them. Status only moves forward. Nothing issued is
-   deleted.
+   SQLite triggers (`0001_initial.sql`; `0010_no_replace.sql` closes
+   `INSERT OR REPLACE` and `UPDATE OR REPLACE`, which delete a row without
+   firing a delete trigger), so no `INSERT`, `UPDATE` or `DELETE` in an
+   outside SQLite tool changes them. Someone who drops a trigger can;
+   backup verification then reports `schema_mismatch`. Status only moves
+   forward. Nothing issued is deleted.
 2. **Legal fields per VAT mode.** `check_issue` implements the legal-fields
    table one block per row; a non-payer can never store or print VAT.
 3. **Numbers are unique and gap-free,** allocated inside the issue
@@ -161,8 +183,9 @@ load skills can read them as plain checklists.
 
 ## Boundaries
 
-- **Deferred by Jakub (2026-11-02):** bank sync (Fio, statement import,
-  matching). The spec describes it; do not build it yet.
+- **Bank sync:** read-only Fio sync with payment matching is in M1 by
+  Jakub's decision of 2026-12-26. Moneta, statement-file import and payment
+  orders stay deferred; do not build them yet.
 - **MCP:** the server (`crates/splatno-mcp`) runs as a stdio child process
   of the AI app, no port: the desktop app started as `<exe> mcp` (what
   **Nastavení → Připojit AI** writes into Claude Desktop, Codex and
@@ -170,9 +193,12 @@ load skills can read them as plain checklists.
   tools (`tools.rs`) call `service` with `Actor::Mcp`; GUI-only actions are
   neither listed nor allowed by core. ADR-0002 explains why the protocol is
   written by hand.
-- **Network:** the only network call is the ARES lookup (F2,
-  `ares::fetch`), which the desktop app runs off the UI thread and outside
-  any transaction. No telemetry, no listening ports.
+- **Network:** two calls only, both off the UI thread and outside any
+  transaction: the ARES lookup (F2, `ares::fetch`) and, for an account the
+  user connected, the Fio API (`bank::fio`). No telemetry, no listening
+  ports.
+- **Secrets:** the Fio token lives only in the OS keychain
+  (`splatno-keychain`), never in the database, files, logs or errors.
 - **Languages:** UI in Czech and English, invoices in Czech or English
   (independent of the UI); code and docs in English.
 
