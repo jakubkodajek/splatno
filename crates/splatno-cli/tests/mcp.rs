@@ -493,8 +493,7 @@ fn confirm(db: &mut Database, suggestion: &PaymentSuggestion) {
         Actor::Gui,
         suggestion.movement.id,
         candidate.invoice_id,
-        candidate.kind,
-        &candidate.reasons,
+        &candidate.into(),
         today(),
     )
     .expect("confirm");

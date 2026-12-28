@@ -52,8 +52,8 @@ change. Do not tell the user an invoice was issued until `get_invoice` shows
 
 **"Who hasn't paid?" / "Remind them."**
 `list_overdue_invoices` gives overdue invoices with `days_overdue` and those
-due today or tomorrow. Their `total` is the invoiced amount; if a part was paid,
-`get_invoice` shows the rest as `outstanding`. `get_reminder_text` drafts a polite reminder e-mail for
+due today or tomorrow. Their `total` is the invoiced amount,
+`outstanding` what is still owed; name `outstanding` when a part was paid. `get_reminder_text` drafts a polite reminder e-mail for
 an overdue invoice; `get_invoice_email_text` the e-mail for sending an issued
 invoice. Splatno sends no e-mail: give the text to the user to send.
 

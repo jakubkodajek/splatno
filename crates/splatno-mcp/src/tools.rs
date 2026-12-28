@@ -80,7 +80,7 @@ const TOOLS: &[Tool] = &[
         title: "List invoices",
         description: "Invoices newest first, one page. Each row has id, number (none for \
             drafts), status, overdue, customer_name, issue_date, due_date, paid_at, total, \
-            received, outstanding (minor units) and currency. Unpaid issued invoices have \
+            outstanding (minor units) and currency. Unpaid issued invoices have \
             status 'issued', partly paid ones 'partially_paid'; `outstanding` is what is \
             still owed.",
         schema: list_invoices_schema,
@@ -93,7 +93,8 @@ const TOOLS: &[Tool] = &[
         title: "List overdue invoices",
         description: "Issued, unpaid invoices whose due date has passed (`overdue`, oldest \
             due date first, with days_overdue) and those due today or tomorrow \
-            (`due_soon`). Use it to decide whom to remind; get_reminder_text drafts the \
+            (`due_soon`). `total` is the invoiced amount, `outstanding` what is still \
+            owed. Use it to decide whom to remind; get_reminder_text drafts the \
             e-mail.",
         schema: no_arguments,
         read_only: true,
@@ -492,9 +493,7 @@ fn splatno_guide(_ctx: &mut Context, arguments: Value) -> Outcome {
 fn get_overview(ctx: &mut Context, arguments: Value) -> Outcome {
     args::<NoArgs>(arguments)?;
     let today = today(ctx)?;
-    let mut overview = to_json(&service::overview::dashboard(&mut ctx.db, today)?)?;
-    hide_outstanding(&mut overview["overdue"]);
-    Ok(overview)
+    to_json(&service::overview::dashboard(&mut ctx.db, today)?)
 }
 
 #[derive(Debug, Deserialize)]
@@ -524,8 +523,8 @@ fn list_invoices(ctx: &mut Context, arguments: Value) -> Outcome {
     let today = today(ctx)?;
     let invoices = service::queries::invoice_summaries(&mut ctx.db, &filter, today)?;
     let mut invoices = to_json(&invoices)?;
-    for row in rows(&mut invoices) {
-        hide_reversal(row);
+    for row in invoices.as_array_mut().into_iter().flatten() {
+        hide_bank_detail(row);
     }
     Ok(json!({ "today": today, "invoices": invoices }))
 }
@@ -543,34 +542,17 @@ fn list_overdue_invoices(ctx: &mut Context, arguments: Value) -> Outcome {
             Ok(row)
         })
         .collect::<Result<_, serde_json::Error>>()?;
-    let mut overdue = Value::Array(overdue);
-    let mut due_soon = to_json(&alerts.due_soon)?;
-    hide_outstanding(&mut overdue);
-    hide_outstanding(&mut due_soon);
-    Ok(json!({ "today": today, "overdue": overdue, "due_soon": due_soon }))
+    Ok(json!({ "today": today, "overdue": overdue, "due_soon": alerts.due_soon }))
 }
 
-// AI clients get no bank detail. What was received on an invoice is shown
-// only next to its `paid_at` (list_invoices, get_invoice), and that the bank
-// took a payment back is never shown.
-
-fn rows(list: &mut Value) -> impl Iterator<Item = &mut Value> {
-    list.as_array_mut().into_iter().flatten()
-}
-
-fn hide_outstanding(invoices: &mut Value) {
-    for row in rows(invoices) {
-        remove(row, "outstanding");
-    }
-}
-
-fn hide_reversal(invoice: &mut Value) {
-    remove(invoice, "payment_reversed");
-}
-
-fn remove(object: &mut Value, key: &str) {
-    if let Some(fields) = object.as_object_mut() {
-        fields.remove(key);
+/// Removes what only the desktop app shows. AI clients see what is still owed
+/// (`outstanding`, everywhere), but no movement, counterparty or link and no
+/// flag that the bank took a payment back. That is not a secret: they can tell
+/// from an invoice that is `paid` and still has something outstanding.
+fn hide_bank_detail(invoice: &mut Value) {
+    if let Some(fields) = invoice.as_object_mut() {
+        fields.remove("received");
+        fields.remove("payment_reversed");
     }
 }
 
@@ -586,7 +568,7 @@ fn get_invoice(ctx: &mut Context, arguments: Value) -> Outcome {
     let id = service::invoices::find(&ctx.db, &a.invoice)?.id;
     let today = today(ctx)?;
     let mut detail = to_json(&service::queries::invoice_detail(&mut ctx.db, id, today)?)?;
-    hide_reversal(&mut detail);
+    hide_bank_detail(&mut detail);
     Ok(detail)
 }
 

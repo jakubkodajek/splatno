@@ -23,8 +23,9 @@ desktop app.
 
 The AI has no access to [bank sync](bank-sync.md): no tool lists movements,
 counterparties or suggested matches, and core refuses `Actor::Mcp` there. It
-sees only that an invoice is paid and since when, how much was received on it
-and how much is still owed.
+sees an invoice's status, the date it was paid and how much is still owed. From an
+invoice that is paid but still has something outstanding it can infer that the
+bank took a payment back ([details](bank-sync.md#what-ai-clients-see)).
 
 The rule is enforced in `splatno-core` for `Actor::Mcp`, not in the server,
 so a modified client cannot get around it (`service::require_gui`,
