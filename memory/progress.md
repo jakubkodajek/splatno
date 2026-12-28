@@ -294,8 +294,9 @@ Template:
   for a reversed payment. Rules and limits: `docs/bank-sync.md`, "How income
   is counted".
 - State: implemented on a worktree branch from main 2231ccd, checked locally on
-  Linux; not reviewed yet.
-- Next: review by a fresh context, then a PR; it must list the changed
+  Linux; review findings fixed (confirming pins the amount and status shown,
+  the paid day is the latest booking day, MCP shows `outstanding` everywhere).
+- Next: a PR; it must list the changed
   expectations in `tests/bank_payments.rs` for Jakub (AGENTS.md rule 4).
 - Blockers / open questions: money that replaces a reversed payment outside
   the connected bank account cannot be recorded.

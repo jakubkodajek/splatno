@@ -246,9 +246,10 @@ and download again, and report it: assumption A-6 is then wrong.
   together, because one click confirms both, and the rest as to be checked.
 - "Amount agrees" means the part of the total that no bank payment covers yet.
   After a part payment, the rest fits as `exact`.
-- A payment that covers what is still owed marks the invoice paid on its booking
-  day. A smaller one marks it **partially paid**, without a payment date; the
-  payment that completes the total marks it paid on its own booking day. If the
+- A payment that covers what is still owed marks the invoice paid. A smaller one
+  marks it **partially paid**, without a payment date. The invoice is paid on the
+  latest booking day of its payments, in whatever order you confirm them; a
+  reversed payment does not count. If the
   invoice is paid already, the payment is only linked, and the second step asks
   whether it belongs there.
 - A payment in another currency than the invoice cannot be linked
@@ -375,7 +376,7 @@ Refused actions; nothing changes:
 | `bank_account_duplicate` | the same number and currency is connected as another account | Stejný účet už je napojený. | The same account is already connected. |
 | `bank_connection_changed` | the account was disconnected, or its token replaced, during a request or while the token was being saved | Napojení se mezitím změnilo. Nic se neuložilo. | The connection was changed in the meantime. Nothing was saved. |
 | `bank_gap_changed` | the days not downloaded are no longer the ones shown | Nestažené dny se mezitím změnily. Zkontrolujte nově uvedené období a potvrďte znovu. | The days not downloaded have changed in the meantime. Check the period shown now and confirm again. |
-| `bank_match_changed` | the match is no longer the one shown | Návrh se mezitím změnil, takže se nic nepotvrdilo. Zkontrolujte ho a potvrďte znovu. | The suggestion has changed in the meantime, so nothing was confirmed. Check it and confirm again. |
+| `bank_match_changed` | the match, the invoice's status or what it still expects is no longer as shown | Návrh se mezitím změnil, takže se nic nepotvrdilo. Zkontrolujte ho a potvrďte znovu. | The suggestion has changed in the meantime, so nothing was confirmed. Check it and confirm again. |
 | `bank_movement_assigned` | confirming, rejecting or hiding a linked payment | Tato platba už patří k faktuře. | This payment already belongs to an invoice. |
 | `bank_movement_not_incoming` | confirming or hiding an outgoing movement | Tohle není příchozí platba. | This is not an incoming payment. |
 | `bank_movement_other_currency` | confirming a payment for an invoice in another currency | Platba je v jiné měně než faktura, proto ji k ní nelze přiřadit. Fakturu označte jako uhrazenou ručně. | The payment is in another currency than the invoice, so it cannot be assigned to it. Mark the invoice paid by hand. |
@@ -391,9 +392,14 @@ wording.
 
 The MCP server ([mcp.md](mcp.md)) has no bank tool, and core refuses
 `Actor::Mcp` in every function of `service::bank`. It never sees the token,
-movements, counterparties, suggestions or links, and is not told that a payment
-was reversed. It does see that an invoice is paid and since when, how much was
-received on it and how much is still owed.
+movements, counterparties, suggestions or links. It does see an invoice's status,
+the date it was paid and how much is still owed (`outstanding`), the same in every
+tool. Two things follow from that:
+
+- An invoice that is `paid` and still has something outstanding had a payment the
+  bank took back. The server does not say so, but an AI can infer it.
+- The paid date of an invoice settled through the bank is the booking day of its
+  last payment. No other booking day is shown.
 
 ## For developers
 
