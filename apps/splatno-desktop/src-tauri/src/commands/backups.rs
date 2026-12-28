@@ -15,6 +15,9 @@ use tauri::State;
 use crate::error::{CommandError, CommandResult};
 use crate::state::{AppState, BACKUP_DATA_DAMAGED};
 
+/// No backup folder is chosen.
+pub(crate) const NOT_CONFIGURED: &str = "backup_not_configured";
+
 /// What the backup section shows.
 #[derive(Debug, Serialize)]
 pub struct BackupStatus {
@@ -117,11 +120,12 @@ fn set_folder(state: &AppState, folder: &str) -> CommandResult<()> {
     Ok(())
 }
 
-/// On its own connection: a slow disk must not stop the other commands.
-fn back_up(state: &AppState) -> CommandResult<()> {
+/// On its own connection: a slow disk must not stop the other commands. Also
+/// the backup before an update.
+pub(crate) fn back_up(state: &AppState) -> CommandResult<()> {
     let settings = state.with_db(|db| Ok(settings::backup_settings(db)?))?;
     let Some(root) = settings.target_dir.clone() else {
-        return Err(CommandError::code("backup_not_configured"));
+        return Err(CommandError::code(NOT_CONFIGURED));
     };
     let result = state.with_own_db(|db| {
         let done = backup::run_backup(db, Actor::Gui, &root, &settings, Utc::now());

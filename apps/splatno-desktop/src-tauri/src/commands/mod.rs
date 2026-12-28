@@ -17,6 +17,7 @@ pub mod invoices;
 pub mod obligations;
 pub mod settings;
 pub mod tags;
+pub mod updates;
 
 use chrono::NaiveDate;
 

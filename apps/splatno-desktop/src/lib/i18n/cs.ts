@@ -773,6 +773,41 @@ export const cs = {
     running: "Zálohuji…",
     done: "Záloha je hotová.",
   },
+  updates: {
+    title: "Aktualizace",
+    notice: (version: string) => `Nová verze ${version}`,
+    notChecked: "Od spuštění se aktualizace nekontrolovaly.",
+    check: "Zkontrolovat aktualizace",
+    checking: "Zjišťuji, jestli je nová verze…",
+    upToDate: (version: string, time: string) =>
+      `Máte nejnovější verzi ${version}. Zkontrolováno ${time}.`,
+    available: (version: string) => `Je k dispozici verze ${version}.`,
+    availableLinux: (version: string) =>
+      `Je k dispozici verze ${version}. Na Linuxu ji nainstalujte ze staženého balíčku .deb.`,
+    whatsNew: "Co je nového",
+    install: "Stáhnout a nainstalovat",
+    openPage: "Otevřít stránku ke stažení",
+    restarts: "Splatno se po instalaci samo spustí znovu. Faktury a nastavení zůstanou.",
+    saveFirst: "Nejdřív uložte rozepsané změny.",
+    quitAi: "Pokud používáte Splatno v AI aplikaci, ukončete ji a po aktualizaci ji spusťte znovu.",
+    noBackup: "Zálohy nejsou nastavené, před instalací se žádná neudělá.",
+    downloading: (version: string) => `Stahuji verzi ${version}…`,
+    progress: "Průběh stahování",
+    megabytes: (done: number, total: number | null) => {
+      const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+      return total === null ? `${mb(done)} MB` : `${mb(done)} z ${mb(total)} MB`;
+    },
+    backingUp: "Zálohuji data…",
+    installing: "Instaluji. Splatno se za chvíli spustí znovu.",
+    backupFailed: "Záloha před aktualizací se nepovedla, proto se nic nenainstalovalo.",
+    withoutBackup: "Nainstalovat bez zálohy",
+    retry: "Zkusit znovu",
+    notConfigured: "Tahle verze se aktualizovat neumí. Je to vývojové sestavení.",
+    checkOnStart: "Kontrolovat nové verze při spuštění",
+    checkOnStartHint:
+      "Splatno se zeptá GitHubu, jestli vyšla nová verze. Žádná vaše data neposílá. Nic se nenainstaluje samo.",
+    checkOff: "Automatická kontrola je vypnutá.",
+  },
   ai: {
     title: "Připojit AI",
     lead:
@@ -897,6 +932,20 @@ export const cs = {
       "Ve složce pro zálohy někdo změnil uložené doklady (podsložka documents). Zvolte jinou, prázdnou složku.",
     backup_data_damaged:
       "Některá data v databázi neprošla kontrolou, takže je obsahuje i nejnovější záloha. Starší zálohy nemažte; ze zdravé zálohy lze data obnovit.",
+    update_not_configured: "Tahle verze se aktualizovat neumí. Je to vývojové sestavení.",
+    update_offline: "Nepodařilo se spojit s GitHubem. Zkontrolujte připojení k internetu a zkuste to znovu.",
+    update_no_release: "Na GitHubu teď není žádné vydání ke stažení. Zkuste to později.",
+    update_invalid: "Údaje o nové verzi nejsou v pořádku, proto se nic nestáhlo.",
+    update_signature_invalid:
+      "Stažený soubor nemá platný podpis, proto se nenainstaloval. Vaše verze funguje dál.",
+    update_in_progress: "Aktualizace už probíhá.",
+    update_not_offered: "Tahle verze už není v nabídce. Zkontrolujte aktualizace znovu.",
+    update_busy: "Splatno právě ukládá data nebo mluví s bankou. Zkuste to za chvíli.",
+    update_installing: "Probíhá instalace nové verze. Počkejte, až se Splatno znovu spustí.",
+    update_not_writable:
+      "Splatno nemůže přepsat samo sebe. Přesuňte ho do složky Aplikace, spusťte ho odtud a zkuste to znovu.",
+    update_install_failed: "Instalace se nepovedla. Zkuste to znovu, nebo si novou verzi stáhněte z GitHubu.",
+    update_page_not_opened: "Stránku s novou verzí se nepodařilo otevřít v prohlížeči.",
     internal: "Neočekávaná chyba aplikace.",
     unknown: (code: string) => `Neznámá chyba (${code}).`,
   },

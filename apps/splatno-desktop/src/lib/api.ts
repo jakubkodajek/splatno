@@ -51,6 +51,7 @@ import type {
   TagData,
   TagUsage,
   TotalsPreview,
+  UpdateStatus,
   Uuid,
   VatModeChange,
 } from "./types";
@@ -192,6 +193,15 @@ export const api = {
   backupStatus: () => call<BackupStatus>("backup_status"),
   setBackupFolder: (folder: string) => call<BackupStatus>("set_backup_folder", { folder }),
   backUpNow: () => call<BackupStatus>("back_up_now"),
+
+  /** The three that start something return at once; ask `updateStatus`
+   *  while it runs (lib/updates.svelte.ts). */
+  updateStatus: () => call<UpdateStatus>("update_status"),
+  checkForUpdate: () => call<UpdateStatus>("check_for_update"),
+  installUpdate: (version: string, withoutBackup: boolean) =>
+    call<UpdateStatus>("install_update", { version, without_backup: withoutBackup }),
+  setUpdateCheck: (on: boolean) => call<UpdateStatus>("set_update_check", { on }),
+  openUpdatePage: () => call<void>("open_update_page"),
 
   bankConnections: () => call<ConnectionView[]>("bank_connections"),
   setBankProvider: (accountId: number, provider: BankProvider) =>

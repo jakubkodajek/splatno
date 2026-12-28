@@ -1,0 +1,244 @@
+<script lang="ts">
+  // "Aktualizace": look for a new version and install it. Also shown when
+  // the database cannot be opened, where a newer version may be the cure
+  // (`closed`: there are no other screens to link to).
+  import { tick } from "svelte";
+  import ErrorBox from "./ErrorBox.svelte";
+  import { api } from "../lib/api";
+  import { timestamp } from "../lib/format";
+  import { errorMessage, i18n } from "../lib/i18n/index.svelte";
+  import { openSection } from "../lib/settingsSection";
+  import type { CommandError } from "../lib/types";
+  import { updates } from "../lib/updates.svelte";
+
+  let { version, closed = false }: { version: string; closed?: boolean } = $props();
+
+  /** Why the last press was refused; a failure of the work itself is in the
+   *  status. */
+  let refused = $state<CommandError | null>(null);
+  let errorBox: ErrorBox | undefined = $state();
+  let section: HTMLElement | undefined = $state();
+  let heading: HTMLElement | undefined = $state();
+  let noBackup = $state(false);
+  /** The user pressed a button here and has not been told the result. */
+  let pressed = false;
+
+  const m = $derived(i18n.m.updates);
+  const status = $derived(updates.status);
+  const phase = $derived(status?.phase ?? "idle");
+  const offered = $derived(status?.version ?? null);
+
+  const failure = $derived<CommandError | null>(
+    refused ?? (phase === "failed" && status?.error ? { code: status.error, issues: [] } : null),
+  );
+  const failureTitle = $derived(
+    failure && !refused && status?.backup_failed
+      ? `${m.backupFailed} ${errorMessage(failure)}`
+      : undefined,
+  );
+
+  /** One sentence per phase. The numbers of a download are not in it, so a
+   *  screen reader is told once and not twice a second. */
+  const phaseText = $derived.by((): string => {
+    if (!status) return "";
+    switch (phase) {
+      case "idle":
+        return m.notChecked;
+      case "checking":
+        return m.checking;
+      case "up_to_date":
+        return m.upToDate(version, timestamp(status.checked_at));
+      case "available":
+        return status.self_install ? m.available(offered ?? "") : m.availableLinux(offered ?? "");
+      case "downloading":
+        return m.downloading(offered ?? "");
+      case "backing_up":
+        return m.backingUp;
+      case "installing":
+        return m.installing;
+      case "failed":
+        return "";
+    }
+  });
+
+  updates.load();
+
+  // The missing backup folder is said before the button is pressed.
+  $effect(() => {
+    if (closed || !offered || !status?.self_install) return;
+    api
+      .backupStatus()
+      .then((backup) => (noBackup = backup.folder === null))
+      .catch(() => (noBackup = false));
+  });
+
+  // When what was started here ends, its button may be gone. The focus goes
+  // to the error, or to the heading, but only if the user has not moved on.
+  $effect(() => {
+    void phase;
+    if (updates.running || !pressed) return;
+    pressed = false;
+    tick().then(() => {
+      const focused = document.activeElement;
+      const here = !focused || focused === document.body || section?.contains(focused);
+      if (!here) return;
+      if (failure) errorBox?.focus();
+      else if (!focused || focused === document.body) heading?.focus();
+    });
+  });
+
+  async function run(action: () => Promise<void>): Promise<void> {
+    refused = null;
+    try {
+      await action();
+    } catch (e) {
+      pressed = false;
+      refused = e as CommandError;
+      await tick();
+      errorBox?.focus();
+    }
+  }
+
+  /** For the work that runs in the background, one at a time. */
+  async function start(action: () => Promise<void>): Promise<void> {
+    if (updates.running) return;
+    pressed = true;
+    await run(action);
+  }
+  const check = () => start(updates.check);
+  const install = (withoutBackup: boolean) =>
+    start(async () => {
+      if (offered) await updates.install(offered, withoutBackup);
+    });
+  const openPage = () => run(api.openUpdatePage);
+
+  async function toggle(event: Event & { currentTarget: HTMLInputElement }): Promise<void> {
+    const input = event.currentTarget;
+    await run(() => updates.setCheckOnStart(input.checked));
+    // Shows what is saved, also after a refusal.
+    input.checked = status?.check_on_start ?? true;
+  }
+</script>
+
+<section id="settings-updates" bind:this={section}>
+  <h2 id="settings-updates-title" tabindex="-1" bind:this={heading}>{m.title}</h2>
+  {#if status && !status.configured}
+    <p class="muted">{m.notConfigured}</p>
+  {:else if status}
+    <!-- Always there: a live region announces only changes. -->
+    <div role="status"><p>{phaseText}</p></div>
+    {#if phase === "downloading"}
+      <div class="progress">
+        <progress
+          aria-label={m.progress}
+          max={status.total ?? undefined}
+          value={status.total ? status.downloaded : undefined}
+        ></progress>
+        <span class="muted mono">{m.megabytes(status.downloaded, status.total)}</span>
+      </div>
+    {/if}
+    <ErrorBox error={failure} title={failureTitle} bind:this={errorBox} />
+
+    {#if phase === "available"}
+      {#if status.notes?.trim()}
+        <h3>{m.whatsNew}</h3>
+        <!-- Focusable, so that long notes scroll with the keyboard. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="notes" role="region" aria-label={m.whatsNew} tabindex="0">{status.notes.trim()}</div>
+      {/if}
+      {#if status.self_install}
+        <ul class="hint">
+          <li>{m.restarts}</li>
+          <li>{m.saveFirst}</li>
+          <li>{m.quitAi}</li>
+        </ul>
+        {#if noBackup}
+          <p class="warning">
+            {m.noBackup}
+            <button class="link" onclick={() => openSection("backups")}>{i18n.m.backups.open}</button>
+          </p>
+        {/if}
+      {/if}
+    {/if}
+
+    <!-- aria-disabled, not disabled: the pressed button keeps the focus. -->
+    <div class="toolbar">
+      {#if offered && !status.self_install}
+        <button class="primary" onclick={openPage}>{m.openPage}</button>
+      {:else if offered && phase === "failed"}
+        <button class="primary" onclick={() => install(false)}>{m.retry}</button>
+        {#if status.backup_failed}
+          <button onclick={() => install(true)}>{m.withoutBackup}</button>
+        {:else if status.error === "update_install_failed"}
+          <button onclick={openPage}>{m.openPage}</button>
+        {/if}
+      {:else if offered}
+        <button class="primary" aria-disabled={updates.running} onclick={() => install(false)}>
+          {m.install}
+        </button>
+      {:else}
+        <button aria-disabled={updates.running} onclick={check}>
+          {phase === "failed" ? m.retry : m.check}
+        </button>
+      {/if}
+    </div>
+
+    {#if status.check_on_start !== null}
+      <div>
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={status.check_on_start}
+            aria-describedby="update-check-hint"
+            onchange={toggle}
+          />
+          {m.checkOnStart}
+        </label>
+        <p class="hint indent" id="update-check-hint">
+          {m.checkOnStartHint}
+          {#if !status.check_on_start}{m.checkOff}{/if}
+        </p>
+      </div>
+    {/if}
+  {/if}
+</section>
+
+<style>
+  section {
+    max-width: 880px;
+  }
+  button[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .notes {
+    max-height: 240px;
+    overflow: auto;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  ul {
+    margin: 0;
+    padding-left: var(--space-4);
+  }
+  .progress {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  progress {
+    width: 280px;
+    max-width: 100%;
+    accent-color: var(--accent);
+  }
+  .warning {
+    color: var(--warning);
+  }
+  .indent {
+    margin-top: var(--space-1);
+    padding-left: var(--space-6);
+  }
+</style>

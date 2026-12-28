@@ -808,3 +808,35 @@ export interface BackupStatus {
   /** Error code of what is wrong with the backups. */
   problem: string | null;
 }
+
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "backing_up"
+  | "installing"
+  | "failed";
+
+/** Settings › Aktualizace (src-tauri/src/commands/updates.rs). */
+export interface UpdateStatus {
+  phase: UpdatePhase;
+  /** The version on offer. Stays after a failed install. */
+  version: string | null;
+  /** Untrusted plain text. */
+  notes: string | null;
+  checked_at: Timestamp | null;
+  /** Error code, only when `phase` is "failed". */
+  error: string | null;
+  /** The error is about the backup before the install. */
+  backup_failed: boolean;
+  downloaded: number;
+  total: number | null;
+  /** False in a development build: it has no updater. */
+  configured: boolean;
+  /** False where the user installs by hand (Linux). */
+  self_install: boolean;
+  /** `null` when it cannot be read. */
+  check_on_start: boolean | null;
+}

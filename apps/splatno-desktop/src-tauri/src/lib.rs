@@ -16,6 +16,7 @@ mod error;
 mod forms;
 mod notify;
 mod state;
+mod updates;
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -31,6 +32,7 @@ use splatno_keychain::OsKeychain;
 use tauri::Manager;
 
 use crate::state::AppState;
+use crate::updates::{Plugin, SELF_INSTALL, Updates};
 
 /// `Splatno mcp --db <path>`: serve another database than the default (the
 /// window passes it on when it was started with `SPLATNO_DB`).
@@ -142,11 +144,29 @@ pub fn serve_mcp(args: Vec<OsString>) -> i32 {
 
 /// Starts the app. Panics only if the window system cannot start at all.
 pub fn run() {
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let updatable = updates::is_configured(&context.config().plugins.0, cfg!(debug_assertions));
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init())
-        .setup(|app| {
+        .plugin(tauri_plugin_notification::init());
+    if updatable {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
+        .setup(move |app| {
             app.manage(AppState::open_default());
+            app.manage(Updates::new(updatable, SELF_INSTALL));
+            app.manage(Plugin::new(app.handle().clone()));
+            // On its own thread: the bank sync below may wait for a keychain
+            // prompt, and an update must not wait with it.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                handle.state::<Updates>().check_at_start(
+                    handle.state::<AppState>().inner(),
+                    handle.state::<Plugin>().inner(),
+                    chrono::Utc::now(),
+                );
+            });
             // Catch up on recurring drafts and the daily backup without
             // holding up the window; commands wait for the database lock.
             let handle = app.handle().clone();
@@ -230,8 +250,13 @@ pub fn run() {
             commands::backups::backup_status,
             commands::backups::set_backup_folder,
             commands::backups::back_up_now,
+            commands::updates::update_status,
+            commands::updates::check_for_update,
+            commands::updates::install_update,
+            commands::updates::set_update_check,
+            commands::updates::open_update_page,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the Splatno window");
 }
 

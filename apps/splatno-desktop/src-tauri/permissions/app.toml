@@ -67,4 +67,9 @@ permissions = [
   "allow-backup-status",
   "allow-set-backup-folder",
   "allow-back-up-now",
+  "allow-update-status",
+  "allow-check-for-update",
+  "allow-install-update",
+  "allow-set-update-check",
+  "allow-open-update-page",
 ]
