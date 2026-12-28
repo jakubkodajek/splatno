@@ -1,7 +1,24 @@
 // Small rules the bank screens share. Display only: core decides what is
 // allowed and refuses the rest.
 
-import type { ConnectionView } from "./types";
+import { date, money } from "./format";
+import { i18n } from "./i18n/index.svelte";
+import type { ConnectionView, InvoiceCandidate, MovementView } from "./types";
+
+/** What an open invoice still misses after this payment; 0 = it gets paid. */
+export function restAfter(movement: MovementView, candidate: InvoiceCandidate): number {
+  return Math.max(0, candidate.expected - movement.amount);
+}
+
+/** What the window says once the payment is confirmed. */
+export function confirmedNotice(movement: MovementView, candidate: InvoiceCandidate): string {
+  const m = i18n.m.payments;
+  if (candidate.status === "paid") return m.linkedTo(candidate.number);
+  const rest = restAfter(movement, candidate);
+  return rest > 0
+    ? m.partlyPaid(candidate.number, money(rest, candidate.currency))
+    : m.paid(candidate.number, date(movement.booked_on));
+}
 
 /** Longer waits only come from a clock that was moved back; core ignores
  *  them too. The rule itself (31 s) is in core. */

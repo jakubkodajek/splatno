@@ -81,7 +81,14 @@
                     date(invoice.due_date),
                   )}{/if}
               </td>
-              <td class="num">{money(invoice.total, invoice.currency)}</td>
+              <td class="num">
+                {money(invoice.total, invoice.currency)}
+                {#if invoice.status === "partially_paid"}
+                  <div class="muted small">
+                    {i18n.m.owed.restOf(money(invoice.expected, invoice.currency))}
+                  </div>
+                {/if}
+              </td>
               <td class="num">
                 <button
                   disabled={busy}

@@ -10,7 +10,7 @@
   import PaymentSuggestions from "../components/PaymentSuggestions.svelte";
   import { tick } from "svelte";
   import { api } from "../lib/api";
-  import { date } from "../lib/format";
+  import { confirmedNotice } from "../lib/bank";
   import { i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
   import { router } from "../lib/router.svelte";
@@ -83,9 +83,7 @@
   const assign = (movement: MovementView, invoice: InvoiceCandidate) =>
     run(movement.id, async () => {
       await api.confirmBankPayment(movement.id, invoice);
-      return invoice.status === "paid"
-        ? m.linkedTo(invoice.number)
-        : m.paid(invoice.number, date(movement.booked_on));
+      return confirmedNotice(movement, invoice);
     });
 
   const hide = (ids: number[]) =>

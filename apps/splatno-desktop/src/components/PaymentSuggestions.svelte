@@ -9,6 +9,7 @@
   import MovementInfo from "./MovementInfo.svelte";
   import PaymentConfirm from "./PaymentConfirm.svelte";
   import { api } from "../lib/api";
+  import { confirmedNotice } from "../lib/bank";
   import { date, money } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
   import { router } from "../lib/router.svelte";
@@ -95,9 +96,7 @@
   const confirm = (movement: MovementView, candidate: InvoiceCandidate) =>
     run(movement.id, async () => {
       await api.confirmBankPayment(movement.id, candidate);
-      return candidate.status === "paid"
-        ? m.linkedTo(candidate.number)
-        : m.paid(candidate.number, date(movement.booked_on));
+      return confirmedNotice(movement, candidate);
     });
 
   const reject = (movement: MovementView, candidate: InvoiceCandidate) =>
@@ -160,6 +159,11 @@
                     {/if}
                     <span>{candidate.customer_name}</span>
                     <span class="nowrap">{money(candidate.total, candidate.currency)}</span>
+                    {#if candidate.status === "partially_paid"}
+                      <span class="muted nowrap">
+                        {i18n.m.owed.restOf(money(candidate.expected, candidate.currency))}
+                      </span>
+                    {/if}
                     {#if candidate.due_date}
                       <span class="muted nowrap">{m.due(date(candidate.due_date))}</span>
                     {/if}

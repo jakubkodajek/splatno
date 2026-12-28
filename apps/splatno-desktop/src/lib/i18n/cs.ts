@@ -50,6 +50,15 @@ export const cs = {
     cancelled: "Stornováno",
     overdue: "Po splatnosti",
   },
+  /** Beside the status and the total of an invoice. */
+  owed: {
+    received: "Přijato",
+    rest: "Zbývá uhradit",
+    restOf: (amount: string) => `zbývá ${amount}`,
+    reversed: "Banka platbu vrátila",
+    reversedDetail: (amount: string) =>
+      `Banka platbu vrátila a zbývá uhradit ${amount}. Stav faktury se tím nemění.`,
+  },
   actor: {
     gui: "Aplikace",
     mcp: "AI (MCP)",
@@ -535,12 +544,12 @@ export const cs = {
     dismissed: (n: number) => `Skryté platby (${n})`,
     reversed: "Vrácené platby",
     reversedNote:
-      "Banka tyto potvrzené platby později vrátila. Faktura zůstává uhrazená, protože stav nejde vzít zpět. Zkontrolujte je u odběratele.",
+      "Banka tyto potvrzené platby později vrátila. Do příjmů se nepočítají a chybějící částka je zase mezi neuhrazenými. Stav faktury zůstává, protože nejde vzít zpět. Zkontrolujte je u odběratele.",
     reversedSeen: "Beru na vědomí",
     reversedSeenNotice: (number: string) =>
       `Upozornění je zavřené. U faktury ${number} zůstává poznámka, že banka platbu vrátila.`,
     reversedHere:
-      "Banka tuto platbu později vrátila. Faktura je dál vedená jako uhrazená, ověřte to u odběratele.",
+      "Banka tuto platbu později vrátila, do příjmů se nepočítá. Stav faktury se tím nemění, ověřte to u odběratele.",
     reversedFor: (number: string) => `Banka vrátila platbu k faktuře ${number}.`,
     showPayments: "Zobrazit v Platbách",
     limited: (max: number) => `Zobrazuje se posledních ${max}.`,
@@ -579,31 +588,38 @@ export const cs = {
     finalPaid: (when: string) =>
       `Potvrzením se faktura označí jako uhrazená dne ${when}. Nejde to vzít zpět.`,
     finalLinked:
-      "Fakturu jste označili ručně. Platba se k ní jen připojí, datum úhrady se nezmění. Nejde to vzít zpět.",
+      "Faktura už je označená jako uhrazená a její datum úhrady se nezmění. Platba se k ní připojí a do příjmů se započítá dnem, kdy přišla. Nejde to vzít zpět.",
     confirm: "Potvrdit úhradu",
     link: "Připojit platbu",
     review: "Potvrdit…",
     confirmTitle: (number: string) => `Potvrdit platbu k faktuře ${number}?`,
     amounts: (paid: string, total: string) => `Platba ${paid}, faktura na ${total}.`,
+    amountsRest: (paid: string, total: string, rest: string) =>
+      `Platba ${paid}, faktura na ${total}, z toho zbývá uhradit ${rest}.`,
     willBePaid: (when: string) =>
       `Faktura bude označená jako uhrazená dne ${when}. Nejde to vzít zpět.`,
+    willBePartlyPaid: (rest: string) =>
+      `Faktura bude označená jako částečně uhrazená a zbude uhradit ${rest}. Nejde to vzít zpět.`,
     willBeLinked:
-      "Faktura už je uhrazená, platba se k ní jen připojí a datum úhrady se nezmění. Nejde to vzít zpět.",
-    /** The whole invoice becomes paid although the amounts differ. */
+      "Faktura už je uhrazená a její datum úhrady se nezmění. Platba se k ní připojí a do příjmů se započítá dnem, kdy přišla. Nejde to vzít zpět.",
+    /** What does not fit. */
     mismatch: {
       currency:
-        "Měna se neshoduje. Faktura se přesto označí jako celá uhrazená a Splatno rozdíl nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
+        "Platba je v jiné měně než faktura, proto ji Splatno připojit neumí. Fakturu označte jako uhrazenou ručně v jejím detailu a platbu skryjte.",
       less:
-        "Částky se neshodují. Faktura se přesto označí jako celá uhrazená a zbytek už Splatno nebude hlídat. Pokud čekáte doplatek, zatím nepotvrzujte.",
+        "Přišlo méně, než zbývá uhradit. Do příjmů se započítá jen to, co přišlo.",
       more:
-        "Částky se neshodují, přišlo víc. Faktura se označí jako uhrazená a přeplatek Splatno nebude hlídat.",
+        "Přišlo víc, než zbývá uhradit. Do příjmů se započítá celá platba, vrácení přeplatku Splatno nehlídá.",
       /** The invoice is paid already; the payment is only linked. */
-      linked: "Částka nebo měna se neshoduje. Zkontrolujte, že platba k této faktuře patří.",
+      linked: "Částka se neshoduje. Zkontrolujte, že platba k této faktuře patří.",
     },
     confirmYes: "Ano, potvrdit",
     confirmAnyway: "Přesto označit jako uhrazenou",
+    confirmPart: "Potvrdit částečnou úhradu",
     paid: (number: string, when: string) =>
       `Faktura ${number} je označená jako uhrazená dne ${when}.`,
+    partlyPaid: (number: string, rest: string) =>
+      `Faktura ${number} je částečně uhrazená, zbývá ${rest}.`,
     linkedTo: (number: string) => `Platba je připojená k faktuře ${number}.`,
     reject: "Nepatří k této faktuře",
     rejected: (number: string) =>
@@ -868,6 +884,8 @@ export const cs = {
       "Návrh se mezitím změnil, takže se nic nepotvrdilo. Zkontrolujte ho a potvrďte znovu.",
     bank_movement_assigned: "Tato platba už patří k faktuře.",
     bank_movement_not_incoming: "Tohle není příchozí platba.",
+    bank_movement_other_currency:
+      "Platba je v jiné měně než faktura, proto ji k ní nelze přiřadit. Fakturu označte jako uhrazenou ručně.",
     bank_movement_reversed: "Banka tuto platbu vrátila, proto ji nelze přiřadit.",
     bank_movement_dismissed: "Tato platba je skrytá. Nejprve ji vraťte.",
     backup_not_configured: "Není zvolená složka pro zálohy.",
