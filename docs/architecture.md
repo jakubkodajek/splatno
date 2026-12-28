@@ -85,13 +85,19 @@ tagging neither bumps a draft's `revision` nor touches the approval
 fingerprint. Managing the tag list is a setting (refused for `Actor::Mcp`);
 setting an invoice's tags is open to every actor.
 
+Income is money received, on the day it arrived, not the total of paid
+invoices (`domain/received.rs`). What was received and what is still owed is
+derived on read from the status, `paid_at` and the linked bank movements,
+because the status cannot go back when the bank reverses a payment
+(`docs/bank-sync.md`, "How income is counted").
+
 Bank sync (`service/bank.rs`, migration `0009_bank_sync.sql`,
 `docs/bank-sync.md`; in progress) downloads Fio movements read-only and
 suggests matches, which are computed on read and never stored. The request
 runs between two short transactions, never inside one, on its own database
 connection. Confirming a match is GUI-only: it links the movement and marks
-the invoice paid on the booking day in one transaction, changing no printed
-field. `Actor::Mcp` is refused everywhere in `service::bank`.
+the invoice paid on the booking day, or partially paid if less came, in one
+transaction, changing no printed field. `Actor::Mcp` is refused everywhere in `service::bank`.
 
 ## Crates and folders
 

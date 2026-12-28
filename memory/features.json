@@ -11,7 +11,7 @@
     { "id": "F8", "title": "Output: QR Platba, stored PDF, preview, export to file, e-mail text", "milestone": "M1", "status": "in", "evidence": ["crates/splatno-core/tests/documents.rs"], "passes": true },
     { "id": "F10", "title": "Send the invoice by e-mail", "milestone": "v1", "status": "later", "evidence": [], "passes": false },
     { "id": "F14", "title": "Mark paid by hand", "milestone": "M1", "status": "in", "evidence": ["crates/splatno-core/tests/issuing.rs", "crates/splatno-core/tests/overview.rs"], "passes": true },
-    { "id": "F15", "title": "Dashboard: invoiced, paid, unpaid, overdue, flat-tax bands", "milestone": "M1", "status": "in", "evidence": ["crates/splatno-core/tests/overview.rs"], "passes": true },
+    { "id": "F15", "title": "Dashboard: invoiced, paid, unpaid, overdue, flat-tax bands", "milestone": "M1", "status": "in", "evidence": ["crates/splatno-core/tests/overview.rs", "crates/splatno-core/tests/received_income.rs"], "passes": true },
     { "id": "F16", "title": "Recurring templates that create drafts; run-due", "milestone": "M1", "status": "in (pulled forward)", "evidence": ["crates/splatno-core/tests/recurring.rs", "crates/splatno-cli/tests/run_due.rs"], "passes": true },
     { "id": "F18", "title": "Expenses", "milestone": "-", "status": "not needed now (flat-rate expenses)", "evidence": [], "passes": false },
     { "id": "F20", "title": "VAT-payer mode (full § 29 invoices with VAT)", "milestone": "v2", "status": "later", "evidence": [], "passes": false },

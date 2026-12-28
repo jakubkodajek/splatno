@@ -2,7 +2,9 @@
 
 Splatno can download the movements of a Fio account and suggest which issued
 invoice each incoming payment belongs to. You confirm; the invoice becomes
-paid on the day the bank booked the payment. Access is read-only: Splatno has
+paid on the day the bank booked the payment, or partially paid if less came.
+Income is the money that arrived, see [How income is counted](#how-income-is-counted).
+Access is read-only: Splatno has
 no code that sends a payment order.
 
 **Status (2026-12-26): in progress.** The code is written and tested with made-up
@@ -229,9 +231,9 @@ and download again, and report it: assumption A-6 is then wrong.
 | Kind | In the app | Meaning | Confirm |
 | --- | --- | --- | --- |
 | `exact` | Sedí | variable symbol, amount and currency agree, nothing competes, not before the issue date | one click |
-| `already_paid` | Už označená jako uhrazená | the same, but you marked the invoice paid by hand; confirming only links them | one click |
+| `already_paid` | Už označená jako uhrazená | the same, but the invoice is paid already: you marked it by hand, or the bank took its payment back; confirming only links them | one click |
 | `check` | Zkontrolujte | they agree, but several invoices or payments fit, or the money came before issue | second click |
-| `vs_only` | Jiná částka nebo měna | only the variable symbol agrees (part payment, other currency) | second click |
+| `vs_only` | Jiná částka nebo měna | only the variable symbol agrees (part payment, overpayment; another currency cannot be confirmed) | second click |
 | `amount_only` | Sedí jen částka | no usable variable symbol; amount and currency agree | second click |
 | `manual` | Ruční výběr | you chose the invoice yourself | second click |
 
@@ -242,10 +244,16 @@ and download again, and report it: assumption A-6 is then wrong.
 - The dashboard offers only `exact` matches to confirm; the others are a count
   that opens **Platby**. The result of a sync counts `exact` and `already_paid`
   together, because one click confirms both, and the rest as to be checked.
-- A payment pays the **whole** invoice, whatever its amount. If the amounts or
-  currencies differ, the second step says so: Splatno does not track the rest,
-  so do not confirm while you still expect it. If the invoice is paid already,
-  the payment is only linked, and the second step asks whether it belongs there.
+- "Amount agrees" means the part of the total that no bank payment covers yet.
+  After a part payment, the rest fits as `exact`.
+- A payment that covers what is still owed marks the invoice paid on its booking
+  day. A smaller one marks it **partially paid**, without a payment date; the
+  payment that completes the total marks it paid on its own booking day. If the
+  invoice is paid already, the payment is only linked, and the second step asks
+  whether it belongs there.
+- A payment in another currency than the invoice cannot be linked
+  (`bank_movement_other_currency`), because the two amounts cannot be added up.
+  Mark such an invoice paid by hand.
 - The due date shown with a match is the day the payment is expected, as
   everywhere else: for customers who count from delivery it can be later than
   the printed one.
@@ -254,13 +262,55 @@ and download again, and report it: assumption A-6 is then wrong.
   **Skrýt** hides a payment that is not for an invoice, and **Vrátit** brings
   it back.
 - Leading zeros in a variable symbol are ignored.
-- If the bank reverses a payment you already confirmed, the invoice stays paid.
-  The dashboard and Platby say so until you press **Beru na vědomí** in Platby;
+- If the bank reverses a payment you already confirmed, the invoice keeps its
+  status, but the payment no longer counts as income and the money is owed again.
+  The invoice list and the invoice detail say so next to the status. The dashboard and Platby say so until you press **Beru na vědomí** in Platby;
   the invoice detail always does. A reversal is recognised only if it has the
   same order ID (*ID pokynu*) and exactly the opposite amount [A-11]. With
   several equal payments in one order, the first reversal belongs to the payment
   stored first, the second to the second one; movements that arrive later never
   change that.
+
+## How income is counted
+
+"Přijato" on the dashboard, the flat-tax tracker and the obligations estimate
+count money received, on the day it arrived (cash basis). The rules are in
+`domain/received.rs` and are worked out on every read; nothing is stored. How a
+payment is split between days and what a reversal does are Splatno's
+conventions, without a cited source.
+
+| What happened | What counts |
+| --- | --- |
+| the bank brought a payment and you confirmed it | its real amount, also when it is less or more than the invoice, on the booking day |
+| you marked the invoice paid by hand | the total less every linked payment, on the day you entered |
+| you link the bank payment to an invoice marked by hand | the payment on its booking day; the part by hand shrinks by it, so nothing counts twice |
+| the bank reversed a linked payment | nothing, also not in the month or year it first arrived |
+
+What is still owed is the total less what was received, never below zero. The
+unpaid sum on the dashboard, the lists of overdue and soon-due invoices, the
+notification, `run-due` and the payment reminder use it. The reminder for the
+rest does not mention the QR code, because the code on the invoice carries the
+whole total. `invoices.csv` in an export has the column `received`.
+
+### Known limits
+
+- **A paid invoice whose payment was reversed stays "paid".** The status only
+  moves forward. The invoice is in the unpaid sum again and the app warns, but it
+  is not reported as overdue: it is missing from the overdue sum and list, the
+  notification and `run-due`, and there is no reminder text for it.
+- **It cannot be marked paid by hand again.** A new bank payment links to it as
+  `already_paid` and counts on its booking day. Money that comes another way, for
+  example in cash or to an account that is not connected, cannot be recorded, so
+  add it to your income yourself.
+- **The same holds for a part payment that was reversed before you mark the
+  invoice paid by hand:** only the total less the reversed payment counts, and the
+  reversed amount stays owed. If the customer paid that part again another way,
+  add it to your income yourself.
+- **A reversal in the next year** lowers the income of the year in which the
+  payment first arrived. Check a tax return you have already filed.
+- An overpayment counts in full. Splatno does not record money you send back.
+- An invoice that an older version marked paid by a smaller payment counts the
+  missing part on that payment's day, as if you had marked the rest by hand.
 
 ## Automatic download
 
@@ -328,6 +378,7 @@ Refused actions; nothing changes:
 | `bank_match_changed` | the match is no longer the one shown | Návrh se mezitím změnil, takže se nic nepotvrdilo. Zkontrolujte ho a potvrďte znovu. | The suggestion has changed in the meantime, so nothing was confirmed. Check it and confirm again. |
 | `bank_movement_assigned` | confirming, rejecting or hiding a linked payment | Tato platba už patří k faktuře. | This payment already belongs to an invoice. |
 | `bank_movement_not_incoming` | confirming or hiding an outgoing movement | Tohle není příchozí platba. | This is not an incoming payment. |
+| `bank_movement_other_currency` | confirming a payment for an invoice in another currency | Platba je v jiné měně než faktura, proto ji k ní nelze přiřadit. Fakturu označte jako uhrazenou ručně. | The payment is in another currency than the invoice, so it cannot be assigned to it. Mark the invoice paid by hand. |
 | `bank_movement_reversed` | confirming a reversed payment | Banka tuto platbu vrátila, proto ji nelze přiřadit. | The bank reversed this payment, so it cannot be assigned. |
 | `bank_movement_dismissed` | confirming a hidden payment | Tato platba je skrytá. Nejprve ji vraťte. | This payment is hidden. Bring it back first. |
 
@@ -340,8 +391,9 @@ wording.
 
 The MCP server ([mcp.md](mcp.md)) has no bank tool, and core refuses
 `Actor::Mcp` in every function of `service::bank`. It never sees the token,
-movements, counterparties, suggestions or links. It does see, as before, that
-an invoice is paid and since when.
+movements, counterparties, suggestions or links, and is not told that a payment
+was reversed. It does see that an invoice is paid and since when, how much was
+received on it and how much is still owed.
 
 ## For developers
 
@@ -354,6 +406,7 @@ begin (short transaction)     no transaction              finish (short transact
 | --- | --- |
 | request, status mapping, parser; HTTPS client behind the feature `fio-client` | `crates/splatno-core/src/bank/` |
 | matching rules (pure) | `crates/splatno-core/src/domain/payment_match.rs` |
+| what counts as received and owed (pure) | `crates/splatno-core/src/domain/received.rs` |
 | use cases and actor rules | `crates/splatno-core/src/service/bank.rs` (connections), `bank/download.rs` (requests), `bank/payments.rs` (matching, confirming) |
 | tables and triggers | migration `0009_bank_sync.sql` |
 | keychain | `crates/splatno-keychain` (CLI and desktop only) |
@@ -387,7 +440,7 @@ begin (short transaction)     no transaction              finish (short transact
 | A-8 | **Check first.** A date sent as a number is midnight in Prague. | Booking days, and so "paid on", are a day off without any error. |
 | A-9 | The end day of a period is included, and a period from today to today is valid (used by the check of the connection). | Today's payments come a day later (the overlap reads them); the check asks for an empty period or fails. |
 | A-10 | A booked movement never changes its amount or currency. | `bank_movement_changed`, see [above](#when-the-bank-changes-a-movement). |
-| A-11 | A reversal always carries the *ID pokynu* of the payment. | It is not recognised; the invoice stays paid without a warning. |
+| A-11 | A reversal always carries the *ID pokynu* of the payment. | It is not recognised; the payment still counts as income, without a warning. |
 
 Before a release: save a new read-only token, verify, sync, sync again after
 31 seconds (it must add nothing), then compare the number and sum of incoming
