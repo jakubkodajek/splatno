@@ -17,6 +17,7 @@ use splatno_core::error::{Issue, IssueCode};
 use splatno_core::export;
 use splatno_core::money::{Amount, Currency};
 use splatno_core::service;
+use splatno_core::service::bank::InvoiceCandidate;
 use splatno_core::service::overview::Dashboard;
 use uuid::Uuid;
 
@@ -148,6 +149,119 @@ fn a_second_instalment_completes_the_invoice_and_each_month_keeps_its_own() {
     assert_eq!(year_income(&mut bench, 2026), czk("8500"));
     assert_eq!(unpaid(&mut bench), Amount::ZERO);
     assert_eq!(settled(&mut bench, invoice.id), json!([850_000, 0, false]));
+}
+
+/// The candidate of a movement as a screen shows it.
+fn shown(bench: &mut Bench, bank_ref: u64) -> InvoiceCandidate {
+    let movement = bench.movement(bank_ref);
+    let overview = bench.overview();
+    let suggestion = overview
+        .suggestions
+        .iter()
+        .find(|s| s.movement.id == movement)
+        .expect("suggested");
+    suggestion.candidates[0].clone()
+}
+
+/// The box said "part paid, 50 remains". Meanwhile another payment came in,
+/// so the same click would now mark the invoice paid for good.
+#[test]
+fn a_part_payment_that_would_now_complete_the_invoice_is_refused() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("100.00", issued_on());
+    bench.sync(&[
+        row(1, "2026-11-20", "50.00").vs(&vs(&invoice)),
+        row(2, "2026-11-21", "60.00").vs(&vs(&invoice)),
+    ]);
+    let seen = shown(&mut bench, 1);
+    let other = shown(&mut bench, 2);
+    bench.confirm_seen(2, &other).expect("nothing changed yet");
+    let err = bench.confirm_seen(1, &seen).expect_err("stale");
+    assert_eq!(err.code(), "bank_match_changed");
+    assert_eq!(bench.count("bank_payment_links"), 1);
+    assert_eq!(
+        bench.invoice(invoice.id).status,
+        InvoiceStatus::PartiallyPaid
+    );
+
+    let seen = shown(&mut bench, 1);
+    bench.confirm_seen(1, &seen).expect("seen again");
+    assert_eq!(bench.invoice(invoice.id).status, InvoiceStatus::Paid);
+}
+
+/// The user marked the invoice paid while the list was open: the payment
+/// would only be linked, not mark it paid as the screen said.
+#[test]
+fn an_invoice_marked_paid_meanwhile_is_refused() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("100.00", issued_on());
+    bench.sync(&[row(1, "2026-11-20", "50.00")]);
+    let movement = bench.movement(1);
+    let seen = service::bank::assignable_invoices(&mut bench.db, Actor::Gui, movement)
+        .expect("assignable")
+        .remove(0);
+    mark_paid(&mut bench, invoice.id, date(2026, 12, 1));
+    let err = bench.confirm_seen(1, &seen).expect_err("stale");
+    assert_eq!(err.code(), "bank_match_changed");
+    assert_eq!(bench.count("bank_payment_links"), 0);
+}
+
+#[test]
+fn a_second_part_payment_can_leave_a_rest() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("100.00", issued_on());
+    let payment = |id, day, amount| row(id, day, amount).vs(&vs(&invoice));
+    bench.sync(&[
+        payment(1, "2026-11-20", "30.00"),
+        payment(2, "2026-11-25", "31.00"),
+        payment(3, "2026-12-05", "39.00"),
+    ]);
+    for (bank_ref, kind, status, settled_now) in [
+        (
+            1,
+            MatchKind::VsOnly,
+            InvoiceStatus::PartiallyPaid,
+            json!([3_000, 7_000, false]),
+        ),
+        (
+            2,
+            MatchKind::VsOnly,
+            InvoiceStatus::PartiallyPaid,
+            json!([6_100, 3_900, false]),
+        ),
+        (
+            3,
+            MatchKind::Exact,
+            InvoiceStatus::Paid,
+            json!([10_000, 0, false]),
+        ),
+    ] {
+        bench.confirm(bank_ref, invoice.id, kind).expect("confirm");
+        assert_eq!(bench.invoice(invoice.id).status, status, "{bank_ref}");
+        assert_eq!(settled(&mut bench, invoice.id), settled_now, "{bank_ref}");
+    }
+    assert_eq!(bench.invoice(invoice.id).paid_at, Some(date(2026, 12, 5)));
+}
+
+/// A payment the bank took back does not set the day the invoice was paid.
+#[test]
+fn a_reversed_later_part_does_not_set_the_payment_day() {
+    let mut bench = Bench::connected();
+    let invoice = bench.issue("100.00", issued_on());
+    let late = row(1, "2026-12-10", "40.00").vs(&vs(&invoice)).order(500);
+    bench.sync(std::slice::from_ref(&late));
+    bench
+        .confirm(1, invoice.id, MatchKind::VsOnly)
+        .expect("part");
+    bench.sync(&[
+        late,
+        row(2, "2026-12-11", "-40.00").order(500),
+        row(3, "2026-12-05", "100.00").vs(&vs(&invoice)),
+    ]);
+    bench
+        .confirm(3, invoice.id, MatchKind::Exact)
+        .expect("whole");
+    assert_eq!(bench.invoice(invoice.id).paid_at, Some(date(2026, 12, 5)));
 }
 
 #[test]

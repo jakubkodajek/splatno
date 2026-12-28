@@ -265,15 +265,15 @@ fn two_instalments_end_with_one_payment_date() {
     let open = bench.invoice(invoice.id);
     assert_eq!(open.status, InvoiceStatus::PartiallyPaid);
     assert_eq!(open.paid_at, None);
-    // The other one is now exactly the rest. Confirming it pays the invoice
-    // on its own booking day, although it came first.
+    // The other one is now exactly the rest. It came first, so the invoice is
+    // paid on the day of the later one.
     assert_eq!(only_kind(&mut bench, 1), Some(MatchKind::Exact));
     bench
         .confirm(1, invoice.id, MatchKind::Exact)
         .expect("confirm the rest");
     let paid = bench.invoice(invoice.id);
     assert_eq!(paid.status, InvoiceStatus::Paid);
-    assert_eq!(paid.paid_at, Some(date(2026, 12, 8)));
+    assert_eq!(paid.paid_at, Some(date(2026, 12, 12)));
     let payments = bank::invoice_payments(&mut bench.db, Actor::Gui, invoice.id).expect("payments");
     assert_eq!(payments.linked.len(), 2);
 }
