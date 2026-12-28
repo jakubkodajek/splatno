@@ -232,7 +232,7 @@
                 <td class="warning nowrap">
                   {row.due_date === alerts.today ? m.dueToday : m.dueTomorrow}
                 </td>
-                <td class="num">{money(row.total, row.currency)}</td>
+                <td class="num">{money(row.outstanding, row.currency)}</td>
               </tr>
             {/each}
           </tbody>
@@ -253,7 +253,7 @@
                   <td class="mono">{row.number}</td>
                   <td class="customer">{row.customer_name}</td>
                   <td class="negative nowrap">{date(row.due_date)}</td>
-                  <td class="num">{money(row.total, row.currency)}</td>
+                  <td class="num">{money(row.outstanding, row.currency)}</td>
                 </tr>
               {/each}
             </tbody>

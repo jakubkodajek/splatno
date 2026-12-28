@@ -52,6 +52,9 @@ fn conflict(code: &str) -> Option<&'static str> {
         "bank_movement_assigned" => "the payment already belongs to an invoice",
         "bank_movement_dismissed" => "the payment was set aside; put it back first",
         "bank_movement_not_incoming" => "the movement is not an incoming payment",
+        "bank_movement_other_currency" => {
+            "the payment is in another currency than the invoice, so it cannot be linked"
+        }
         "bank_movement_reversed" => "the bank took this payment back",
         "bank_not_connected" => "the account is not connected to a bank",
         "bank_provider_unavailable" => "Splatno cannot connect to this bank yet",

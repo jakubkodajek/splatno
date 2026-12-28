@@ -19,11 +19,12 @@ use uuid::Uuid;
 
 use super::ExportData;
 use crate::backup::files;
+use crate::domain::received::{BankPayments, Billed};
 use crate::error::Result;
 
-pub(super) fn write_all(dir: &Path, data: &ExportData) -> Result<()> {
+pub(super) fn write_all(dir: &Path, data: &ExportData, payments: &BankPayments) -> Result<()> {
     write(dir, "contacts.csv", contacts(data)?)?;
-    write(dir, "invoices.csv", invoices(data)?)?;
+    write(dir, "invoices.csv", invoices(data, payments)?)?;
     write(dir, "invoice_lines.csv", invoice_lines(data)?)?;
     write(dir, "bank_movements.csv", bank_movements(data)?)?;
     write(dir, "audit_log.csv", audit_log(data)?)?;
@@ -107,7 +108,9 @@ fn contacts(data: &ExportData) -> Result<Vec<u8>> {
     finish(w)
 }
 
-fn invoices(data: &ExportData) -> Result<Vec<u8>> {
+/// `received` is computed, not stored: the JSON file has what it follows from
+/// (status, `paid_at`, the bank movements and links).
+fn invoices(data: &ExportData, payments: &BankPayments) -> Result<Vec<u8>> {
     let mut w = csv::Writer::from_writer(Vec::new());
     w.write_record([
         "id",
@@ -138,6 +141,7 @@ fn invoices(data: &ExportData) -> Result<Vec<u8>> {
         "due_from_delivery",
         "delivered_on",
         "email_note",
+        "received",
     ])
     .map_err(csv_error)?;
     for i in &data.invoices {
@@ -175,6 +179,7 @@ fn invoices(data: &ExportData) -> Result<Vec<u8>> {
             i.due_from_delivery.to_string(),
             opt(i.delivered_on),
             text(&i.email_note),
+            payments.received(i.id, Billed::from(i)).total().to_string(),
         ])
         .map_err(csv_error)?;
     }

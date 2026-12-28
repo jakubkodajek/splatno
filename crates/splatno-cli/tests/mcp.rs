@@ -7,17 +7,21 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeZone, Utc};
 use serde_json::{Value, json};
 use splatno_core::Database;
+use splatno_core::bank::fio::FioRequest;
+use splatno_core::bank::{MemorySecretStore, Reply, Transport, TransportFailure};
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::address::Address;
+use splatno_core::domain::bank_movement::BankProvider;
 use splatno_core::domain::contact::{Contact, ContactData};
 use splatno_core::domain::invoice::{DraftInput, InvoiceStatus, LineInput};
 use splatno_core::domain::pending::PendingState;
 use splatno_core::domain::profile::{NewBankAccount, Profile};
 use splatno_core::money::{Amount, Currency};
 use splatno_core::service;
+use splatno_core::service::bank::{self, PaymentSuggestion};
 
 const TODAY: &str = "2026-11-28";
 
@@ -417,6 +421,153 @@ fn issue_demo_invoice(db: &mut Database, customer: &Contact, issue_date: &str) -
     let issued = service::issuing::issue_invoice(db, Actor::Gui, draft.id, today()).expect("issue");
     assert_eq!(issued.status, InvoiceStatus::Issued);
     issued.number.expect("number")
+}
+
+/// A bank with one prepared answer.
+struct FakeBank(String);
+
+impl Transport for FakeBank {
+    fn get(&self, _request: &FioRequest) -> Result<Reply, TransportFailure> {
+        Ok(Reply {
+            status: 200,
+            body: self.0.clone().into_bytes(),
+        })
+    }
+}
+
+/// Name of the made-up payer; it must never reach an AI client.
+const PAYER: &str = "Utajený Plátce";
+
+/// Downloads movements (id, booking day, crowns, variable symbol). The order
+/// is the amount, so opposite amounts are a payment and its reversal.
+fn download(db: &mut Database, hour: u32, movements: &[(u32, &str, i64, &str)]) {
+    let rows: Vec<Value> = movements
+        .iter()
+        .map(|(id, day, amount, symbol)| {
+            json!({
+                "column22": { "value": id },
+                "column0": { "value": format!("{day}+0100") },
+                "column1": { "value": amount },
+                "column14": { "value": "CZK" },
+                "column5": { "value": symbol },
+                "column10": { "value": PAYER },
+                "column17": { "value": amount.abs() },
+            })
+        })
+        .collect();
+    let answer = json!({ "accountStatement": {
+        "info": { "accountId": "1000000005", "bankId": "2010", "currency": "CZK",
+                  "iban": "CZ8920100000001000000005" },
+        "transactionList": { "transaction": rows },
+    } });
+    let account = service::queries::settings(db)
+        .expect("settings")
+        .bank_accounts[0]
+        .id;
+    let secrets = MemorySecretStore::new();
+    let token = "FakeToken".repeat(8)[..64].to_owned();
+    bank::set_provider(db, Actor::Gui, account, BankProvider::Fio, &secrets).expect("Fio");
+    bank::save_token(db, Actor::Gui, account, &token, &secrets).expect("token");
+    let now = Utc
+        .with_ymd_and_hms(2026, 11, 28, hour, 0, 0)
+        .single()
+        .expect("time");
+    bank::sync(
+        db,
+        Actor::Gui,
+        account,
+        &secrets,
+        &FakeBank(answer.to_string()),
+        &|| now,
+    )
+    .expect("sync");
+}
+
+/// Confirms the only candidate of a suggestion, as the desktop app does.
+fn confirm(db: &mut Database, suggestion: &PaymentSuggestion) {
+    let [candidate] = suggestion.candidates.as_slice() else {
+        panic!("one candidate expected: {suggestion:?}");
+    };
+    bank::confirm_payment(
+        db,
+        Actor::Gui,
+        suggestion.movement.id,
+        candidate.invoice_id,
+        &candidate.into(),
+        today(),
+    )
+    .expect("confirm");
+}
+
+/// AI clients see what is still owed, the same everywhere, and nothing else
+/// from the bank.
+#[test]
+fn outstanding_amounts_are_shown_without_bank_detail() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (mut db, customer) = ready_db(&path);
+    let part_paid = issue_demo_invoice(&mut db, &customer, "2026-10-01");
+    let reversed = issue_demo_invoice(&mut db, &customer, "2026-10-01");
+    let payments = [
+        (1, "2026-11-10", 400, part_paid.as_str()),
+        (2, "2026-11-11", 1000, reversed.as_str()),
+    ];
+    download(&mut db, 9, &payments);
+    let suggestions = bank::overview(&mut db, Actor::Gui)
+        .expect("overview")
+        .suggestions;
+    assert_eq!(suggestions.len(), 2);
+    for suggestion in &suggestions {
+        confirm(&mut db, suggestion);
+    }
+    let [first, second] = payments;
+    download(
+        &mut db,
+        10,
+        &[first, second, (3, "2026-11-20", -1000, reversed.as_str())],
+    );
+    drop(db);
+
+    let (_, listed) = call_one(&path, "list_invoices", json!({}));
+    let (_, overview) = call_one(&path, "get_overview", json!({}));
+    let (_, alerts) = call_one(&path, "list_overdue_invoices", json!({}));
+    let mut answers = vec![listed.clone(), overview.clone(), alerts.clone()];
+    for (number, status, owed) in [
+        (&part_paid, "partially_paid", 60_000),
+        (&reversed, "paid", 100_000),
+    ] {
+        let row = listed["invoices"]
+            .as_array()
+            .expect("list")
+            .iter()
+            .find(|row| row["number"] == number.as_str())
+            .expect("listed");
+        let (_, detail) = call_one(&path, "get_invoice", json!({ "invoice": number }));
+        assert_eq!(row["status"], status);
+        assert_eq!(detail["invoice"]["status"], status);
+        for invoice in [row, &detail] {
+            assert_eq!(invoice["outstanding"], owed, "{invoice}");
+        }
+        answers.push(detail);
+    }
+    // Overdue goes by the status, so the reversed one is not there.
+    for overdue in [&overview["overdue"], &alerts["overdue"]] {
+        assert_eq!(overdue.as_array().map(Vec::len), Some(1), "{overdue}");
+        assert_eq!(overdue[0]["number"], part_paid.as_str());
+        assert_eq!(overdue[0]["outstanding"], 60_000, "{overdue}");
+    }
+    assert_eq!(overview["outstanding"]["unpaid"], 160_000);
+    let (_, reminder) = call_one(&path, "get_reminder_text", json!({ "invoice": part_paid }));
+    let body = reminder["body"].as_str().expect("body");
+    assert!(body.contains("600,00 Kč"), "{body}");
+    answers.push(reminder);
+
+    for answer in answers {
+        let text = answer.to_string();
+        for hidden in ["payment_reversed", "\"received\"", PAYER, "2026-11-20"] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+    }
 }
 
 /// Writes raw bytes to the server and returns the parsed reply lines.

@@ -3,6 +3,7 @@
   import ErrorBox from "./ErrorBox.svelte";
   import PaymentConfirm from "./PaymentConfirm.svelte";
   import { api } from "../lib/api";
+  import { showsRest } from "../lib/bank";
   import { date, money } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
   import type { CommandError, InvoiceCandidate, MovementView } from "../lib/types";
@@ -81,7 +82,14 @@
                     date(invoice.due_date),
                   )}{/if}
               </td>
-              <td class="num">{money(invoice.total, invoice.currency)}</td>
+              <td class="num">
+                {money(invoice.total, invoice.currency)}
+                {#if showsRest(invoice)}
+                  <div class="muted small">
+                    {i18n.m.owed.restOf(money(invoice.outstanding, invoice.currency))}
+                  </div>
+                {/if}
+              </td>
               <td class="num">
                 <button
                   disabled={busy}

@@ -197,7 +197,8 @@ hope.
   payments, never the token);
 - `contacts.csv`, `invoices.csv`, `invoice_lines.csv`, `bank_movements.csv`
   and `audit_log.csv`: UTF-8, comma-separated, amounts like `1234.50`, for
-  spreadsheets;
+  spreadsheets. `received` in `invoices.csv` is the money received so far
+  ([how income is counted](bank-sync.md#how-income-is-counted));
 - `documents/`: every issued PDF and ISDOC file;
 - `designs/`: every invoice design as a file that can be imported again.
 

@@ -19,6 +19,7 @@ pub mod payment_match;
 pub mod pending;
 pub mod prague_time;
 pub mod profile;
+pub mod received;
 pub mod recurring;
 pub mod send_deadline;
 pub mod tag;

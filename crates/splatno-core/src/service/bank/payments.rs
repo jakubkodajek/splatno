@@ -14,13 +14,13 @@ use uuid::Uuid;
 use super::download::count;
 use super::{
     BankOverview, InvoiceCandidate, InvoiceHint, InvoicePayments, LinkedPayment, MovementView,
-    PaymentSuggestion, ReversedPayment, UnmatchedMovement,
+    PaymentSuggestion, ReversedPayment, SeenMatch, UnmatchedMovement,
 };
 use crate::db::bank::MatchData;
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
 use crate::domain::bank_movement::{BankMovement, BankProvider};
-use crate::domain::payment_match::{Candidate, CheckReason, MatchInvoice, MatchKind, Matcher};
+use crate::domain::payment_match::{Candidate, MatchInvoice, MatchKind, Matcher};
 use crate::error::{Error, Result};
 use crate::money::Amount;
 use crate::service::{invoices, require_gui, require_not_mcp};
@@ -157,19 +157,20 @@ pub fn assignable_invoices(
     Ok(listed.into_iter().map(candidate_view).collect())
 }
 
-/// Links a movement to an invoice and, if the invoice is open, marks it paid
-/// on the booking day. `expected` and `expected_reasons` are the kind and the
-/// reasons the user saw; if either changed since, nothing happens
-/// (`bank_match_changed`). A booking day after `today` is refused for an open
-/// invoice, as in [`invoices::mark_paid`]. A confirmed payment cannot be taken
-/// back.
+/// Links a movement to an invoice. An open invoice becomes paid if the movement
+/// covers what is still owed, otherwise partially paid. It is paid on the
+/// latest booking day of its valid payments, whatever order they were
+/// confirmed in. Money in another currency than the invoice's is refused,
+/// because the two cannot be added up. `seen` is the match as the user saw it;
+/// if it changed since, nothing happens (`bank_match_changed`). A day after
+/// `today` is refused for an open invoice, as in [`invoices::mark_paid`]. A
+/// confirmed payment cannot be taken back.
 pub fn confirm_payment(
     db: &mut Database,
     actor: Actor,
     movement_id: i64,
     invoice_id: Uuid,
-    expected: MatchKind,
-    expected_reasons: &[CheckReason],
+    seen: &SeenMatch,
     today: NaiveDate,
 ) -> Result<()> {
     require_gui(actor, "confirm_bank_payment")?;
@@ -195,6 +196,9 @@ pub fn confirm_payment(
         let invoice = find_invoice(&data, invoice_id)
             .filter(|invoice| invoice.is_open() || invoice.is_paid())
             .ok_or(Error::Conflict("invoice_not_payable"))?;
+        if movement.data.currency != invoice.currency.as_str() {
+            return Err(Error::Conflict("bank_movement_other_currency"));
+        }
         let (kind, reasons) = matcher
             .candidates(movement)
             .into_iter()
@@ -202,13 +206,23 @@ pub fn confirm_payment(
             .map_or((MatchKind::Manual, Vec::new()), |candidate| {
                 (candidate.kind, candidate.reasons)
             });
-        if kind != expected || reasons != expected_reasons {
+        let now = SeenMatch {
+            kind,
+            reasons,
+            status: invoice.status,
+            expected: invoice.expected,
+            last_payment_on: invoice.last_payment_on,
+        };
+        if now != *seen {
             return Err(Error::Conflict("bank_match_changed"));
         }
 
         db::bank::insert_link(tx, movement_id, invoice_id, kind, actor)?;
-        if invoice.is_open() {
-            let paid_on = movement.data.booked_on;
+        let booked_on = movement.data.booked_on;
+        if invoice.is_open() && movement.data.amount >= invoice.expected {
+            let paid_on = invoice
+                .last_payment_on
+                .map_or(booked_on, |last| last.max(booked_on));
             invoices::mark_paid_in(
                 tx,
                 actor,
@@ -216,6 +230,15 @@ pub fn confirm_payment(
                 paid_on,
                 today,
                 &json!({ "paid_on": paid_on, "source": "bank", "movement_id": movement_id }),
+            )?;
+        } else if invoice.is_open() {
+            invoices::mark_partially_paid_in(
+                tx,
+                actor,
+                invoice_id,
+                booked_on,
+                today,
+                &json!({ "received_on": booked_on, "source": "bank", "movement_id": movement_id }),
             )?;
         }
         audit(
@@ -349,6 +372,9 @@ fn candidate_view(candidate: Candidate<'_>) -> InvoiceCandidate {
         number: invoice.number.clone(),
         customer_name: invoice.customer_name.clone(),
         total: invoice.total,
+        expected: invoice.expected,
+        outstanding: invoice.outstanding,
+        last_payment_on: invoice.last_payment_on,
         currency: invoice.currency,
         status: invoice.status,
         due_date: invoice.due_date,

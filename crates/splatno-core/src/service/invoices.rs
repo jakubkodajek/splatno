@@ -271,7 +271,9 @@ pub fn delete_draft(db: &mut Database, actor: Actor, id: Uuid) -> Result<()> {
 
 /// Marks an issued invoice as paid on `paid_on` (F14, by hand): the day the
 /// money was credited to the account. It may precede the issue date (an
-/// advance payment) but not lie after `today`.
+/// advance payment) but not lie after `today`. If the bank brought a part
+/// already, only the rest counts as received on `paid_on`
+/// ([`crate::domain::received`]).
 pub fn mark_paid(
     db: &mut Database,
     actor: Actor,
@@ -304,22 +306,50 @@ pub(crate) fn mark_paid_in(
     today: NaiveDate,
     diff: &serde_json::Value,
 ) -> Result<()> {
-    // A payment cannot be in the future. Being paid cannot be undone, and
-    // such an invoice would be missing from the unpaid ones and from the
-    // income of the year it was really paid in.
-    if paid_on > today {
+    check_received_on(paid_on, today)?;
+    if !db::invoices::mark_paid(tx, id, paid_on)? {
+        return Err(not_payable(tx, id)?);
+    }
+    db::audit::record(tx, actor, "invoice", &id.to_string(), "mark_paid", diff)
+}
+
+/// Like [`mark_paid_in`] for a payment that does not cover what is owed: the
+/// invoice stays open and gets no payment date. The amount is not written
+/// here; it is the linked movement's.
+pub(crate) fn mark_partially_paid_in(
+    tx: &Connection,
+    actor: Actor,
+    id: Uuid,
+    received_on: NaiveDate,
+    today: NaiveDate,
+    diff: &serde_json::Value,
+) -> Result<()> {
+    check_received_on(received_on, today)?;
+    if !db::invoices::mark_partially_paid(tx, id)? {
+        return Err(not_payable(tx, id)?);
+    }
+    db::audit::record(tx, actor, "invoice", &id.to_string(), "part_payment", diff)
+}
+
+/// A payment cannot be in the future. Being paid cannot be undone, and such
+/// an invoice would be missing from the unpaid ones and from the income of the
+/// year it was really paid in.
+fn check_received_on(day: NaiveDate, today: NaiveDate) -> Result<()> {
+    if day > today {
         return Err(Error::Validation(vec![Issue::new(
             IssueCode::DateOrder,
             "paid_on",
         )]));
     }
-    if !db::invoices::mark_paid(tx, id, paid_on)? {
-        return match db::invoices::get(tx, id)? {
-            None => Err(Error::not_found("invoice", id)),
-            Some(_) => Err(Error::Conflict("invoice_not_payable")),
-        };
-    }
-    db::audit::record(tx, actor, "invoice", &id.to_string(), "mark_paid", diff)
+    Ok(())
+}
+
+/// Why no row changed: there is no such invoice, or it takes no payment.
+fn not_payable(tx: &Connection, id: Uuid) -> Result<Error> {
+    Ok(match db::invoices::get(tx, id)? {
+        None => Error::not_found("invoice", id),
+        Some(_) => Error::Conflict("invoice_not_payable"),
+    })
 }
 
 /// Records the day an issued invoice was delivered to the customer (sent to

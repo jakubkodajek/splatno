@@ -166,6 +166,18 @@ pub fn mark_paid(conn: &Connection, id: Uuid, paid_on: NaiveDate) -> Result<bool
     Ok(changed == 1)
 }
 
+/// Records that a part of an issued invoice was paid. `paid_at` stays empty: it
+/// is the day the whole is paid. Returns `false` if the invoice was not in a
+/// payable state.
+pub fn mark_partially_paid(conn: &Connection, id: Uuid) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE invoices SET status = 'partially_paid', updated_at = ?2
+         WHERE id = ?1 AND status IN ('issued', 'partially_paid')",
+        params![id.to_string(), sql::now()],
+    )?;
+    Ok(changed == 1)
+}
+
 /// Records the day an issued invoice reached the customer, and the moment it
 /// was marked sent if that was not recorded yet. Returns `false` if the
 /// invoice is a draft or cancelled.

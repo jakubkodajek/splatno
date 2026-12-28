@@ -175,6 +175,13 @@ export interface InvoiceRow {
   due_date: IsoDate | null;
   paid_at: IsoDate | null;
   total: Minor;
+  /** Money received so far. */
+  received: Minor;
+  /** What is still owed; 0 for drafts and cancelled invoices. */
+  outstanding: Minor;
+  /** The bank took a linked payment back and money is owed, whatever the
+   *  status says: "paid" cannot be undone. */
+  payment_reversed: boolean;
   currency: Currency;
   created_by: Actor;
   tags: Tag[];
@@ -188,6 +195,13 @@ export interface InvoiceDetail {
   /** When the payment is expected; may be later than the printed due date. */
   payment_due: IsoDate | null;
   charges_vat: boolean;
+  /** Money received so far. */
+  received: Minor;
+  /** What is still owed; 0 for drafts and cancelled invoices. */
+  outstanding: Minor;
+  /** The bank took a linked payment back and money is owed, whatever the
+   *  status says: "paid" cannot be undone. */
+  payment_reversed: boolean;
   tags: Tag[];
 }
 
@@ -370,6 +384,8 @@ export interface OverdueInvoice {
   customer_name: string;
   due_date: IsoDate;
   total: Minor;
+  /** What is still owed: less than `total` after a part payment. */
+  outstanding: Minor;
   currency: Currency;
 }
 
@@ -740,6 +756,13 @@ export interface InvoiceCandidate {
   number: string;
   customer_name: string;
   total: Minor;
+  /** What a payment is compared with: the part of `total` no bank payment
+   *  covers yet. For an open invoice that is what is still owed. */
+  expected: Minor;
+  /** What is still owed; 0 for an invoice marked paid by hand. */
+  outstanding: Minor;
+  /** The latest booking day of its valid payments so far. */
+  last_payment_on: IsoDate | null;
   currency: Currency;
   status: InvoiceStatus;
   due_date: IsoDate | null;

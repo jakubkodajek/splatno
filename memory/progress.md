@@ -284,3 +284,19 @@ Template:
 - Next: Jakub merges PR 9, then the first release from main.
 - Blockers / open questions: installers, a real keychain and the real Fio API
   are still untested; the open decisions are listed in the PR.
+
+## 2026-12-28 - received-income
+- Done: income (dashboard, flat-tax tracker, obligations) counts money
+  received on its day instead of invoice totals; part payments set
+  `partially_paid`; reversed payments drop out and are owed again; matching,
+  unpaid and overdue sums, alerts and the reminder use the outstanding
+  amount; `received` in `invoices.csv`; desktop shows the rest and a warning
+  for a reversed payment. Rules and limits: `docs/bank-sync.md`, "How income
+  is counted".
+- State: implemented on a worktree branch from main 2231ccd, checked locally on
+  Linux; review findings fixed (confirming pins the amount and status shown,
+  the paid day is the latest booking day, MCP shows `outstanding` everywhere).
+- Next: a PR; it must list the changed
+  expectations in `tests/bank_payments.rs` for Jakub (AGENTS.md rule 4).
+- Blockers / open questions: money that replaces a reversed payment outside
+  the connected bank account cannot be recorded.

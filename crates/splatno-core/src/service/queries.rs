@@ -12,6 +12,7 @@ use crate::domain::contact::Contact;
 use crate::domain::invoice::{Invoice, InvoiceStatus};
 use crate::domain::pending::{PendingAction, PendingState};
 use crate::domain::profile::{BankAccount, Profile, VatModeChange};
+use crate::domain::received::{Billed, Received};
 use crate::domain::tag::Tag;
 use crate::error::{Error, Result};
 use crate::money::{Amount, Currency};
@@ -34,6 +35,13 @@ pub struct InvoiceSummary {
     pub due_date: Option<NaiveDate>,
     pub paid_at: Option<NaiveDate>,
     pub total: Amount,
+    /// Money received so far ([`crate::domain::received`]).
+    pub received: Amount,
+    /// What is still owed; zero for drafts and cancelled invoices.
+    pub outstanding: Amount,
+    /// The bank took a linked payment back and money is owed. The status can
+    /// still be "paid", because it only moves forward.
+    pub payment_reversed: bool,
     pub currency: Currency,
     pub created_by: Actor,
     /// The invoice's tags, by name.
@@ -47,6 +55,7 @@ pub fn invoice_summaries(
     today: NaiveDate,
 ) -> Result<Vec<InvoiceSummary>> {
     db.read(|tx| {
+        let payments = db::bank::linked_payments(tx)?;
         db::invoices::list(tx, filter)?
             .into_iter()
             .map(|mut invoice| {
@@ -64,7 +73,11 @@ pub fn invoice_summaries(
                         .unwrap_or_default(),
                     (None, None) => String::new(),
                 };
+                let received = payments.received(invoice.id, Billed::from(&invoice));
                 Ok(InvoiceSummary {
+                    received: received.total(),
+                    outstanding: received.outstanding,
+                    payment_reversed: received.payment_reversed,
                     overdue: invoice.is_overdue(today),
                     due_date: invoice.payment_due(),
                     id: invoice.id,
@@ -96,6 +109,10 @@ pub struct InvoiceDetail {
     /// Whether lines carry a VAT rate in the VAT mode that applies on the
     /// invoice's issue date (or `today` for an undated draft).
     pub charges_vat: bool,
+    /// As in [`InvoiceSummary`].
+    pub received: Amount,
+    pub outstanding: Amount,
+    pub payment_reversed: bool,
     /// The invoice's tags, by name. Never printed.
     pub tags: Vec<Tag>,
 }
@@ -116,7 +133,16 @@ fn detail_in(conn: &rusqlite::Connection, id: Uuid, today: NaiveDate) -> Result<
         None => db::profile::vat_mode_on(conn, invoice.issue_date.unwrap_or(today))?,
     };
     drop_stale_vat(&mut invoice, mode)?;
+    // Nothing is paid on a draft, and the approvals list has only drafts.
+    let received = if invoice.is_draft() {
+        Received::default()
+    } else {
+        db::bank::linked_payments(conn)?.received(id, Billed::from(&invoice))
+    };
     Ok(InvoiceDetail {
+        received: received.total(),
+        outstanding: received.outstanding,
+        payment_reversed: received.payment_reversed,
         overdue: invoice.is_overdue(today),
         payment_due: invoice.payment_due(),
         requests: db::pending::for_invoice(conn, id)?,

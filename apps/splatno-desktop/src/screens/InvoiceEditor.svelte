@@ -430,6 +430,12 @@
       {/if}
     </div>
 
+    {#if invoice && detail?.payment_reversed}
+      <p class="warning">
+        {i18n.m.owed.reversedDetail(money(detail.outstanding, invoice.currency))}
+      </p>
+    {/if}
+
     {#if detail?.requests.some((r) => r.state === "pending")}
       <p class="warning">
         {m.pendingRequest}
@@ -770,6 +776,16 @@
               <td>{m.total}</td>
               <td class="num">{money(t.total, currency)}</td>
             </tr>
+            {#if detail && detail.outstanding > 0 && (detail.received > 0 || detail.payment_reversed)}
+              <tr>
+                <td>{i18n.m.owed.received}</td>
+                <td class="num">{money(detail.received, currency)}</td>
+              </tr>
+              <tr>
+                <td>{i18n.m.owed.rest}</td>
+                <td class="num">{money(detail.outstanding, currency)}</td>
+              </tr>
+            {/if}
           </tbody>
         </table>
       {/if}

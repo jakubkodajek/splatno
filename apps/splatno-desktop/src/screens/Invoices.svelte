@@ -190,9 +190,21 @@
             </td>
             <td class="nowrap">{date(row.issue_date)}</td>
             <td class="nowrap">{date(row.due_date)}</td>
-            <td><StatusLabel status={row.status} overdue={row.overdue} /></td>
+            <td>
+              <StatusLabel status={row.status} overdue={row.overdue} />
+              {#if row.payment_reversed}
+                <div class="warning small">{i18n.m.owed.reversed}</div>
+              {/if}
+            </td>
             <td class="muted nowrap">{i18n.m.actor[row.created_by]}</td>
-            <td class="num">{money(row.total, row.currency)}</td>
+            <td class="num">
+              {money(row.total, row.currency)}
+              {#if row.outstanding > 0 && (row.received > 0 || row.payment_reversed)}
+                <div class="muted small">
+                  {i18n.m.owed.restOf(money(row.outstanding, row.currency))}
+                </div>
+              {/if}
+            </td>
           </tr>
         {/each}
       </tbody>
@@ -217,6 +229,9 @@
   }
   .customer {
     min-width: 120px;
+  }
+  .warning {
+    color: var(--warning);
   }
   /* Up to three tags (core's limit) in a fixed-width column. Chips wrap
      onto a second line rather than widening the table, and a long name

@@ -196,7 +196,7 @@ pub fn export_all(
 
     let schema_version = db.schema_version()?;
     let mut problems = Vec::new();
-    let data = db.read(|tx| {
+    let (data, payments) = db.read(|tx| {
         let mut documents = Vec::new();
         db::documents::for_each(tx, |doc| {
             let sha256 = files::sha256_hex(&doc.content);
@@ -237,7 +237,8 @@ pub fn export_all(
                 });
             }
         }
-        Ok(ExportData {
+        let payments = db::bank::linked_payments(tx)?;
+        let data = ExportData {
             format: EXPORT_FORMAT_VERSION,
             exported_at: now,
             splatno_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -269,13 +270,14 @@ pub fn export_all(
             number_sequences: db::numbering::all(tx)?,
             backup_settings: db::backup_settings::stored(tx)?,
             obligation_settings: db::obligation_settings::stored(tx)?,
-        })
+        };
+        Ok((data, payments))
     })?;
 
     let mut json = serde_json::to_vec_pretty(&data)?;
     json.push(b'\n');
     files::write_atomic(&tmp_dir.join(JSON_FILE), &json)?;
-    csv_tables::write_all(tmp_dir, &data)?;
+    csv_tables::write_all(tmp_dir, &data, &payments)?;
     if !unfinished.finish(&final_dir)? {
         return Err(Error::Conflict("export_exists"));
     }

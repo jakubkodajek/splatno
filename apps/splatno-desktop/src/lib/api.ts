@@ -217,8 +217,13 @@ export const api = {
     call<void>("confirm_bank_payment", {
       movement_id: movementId,
       invoice_id: shown.invoice_id,
-      expected: shown.kind,
-      expected_reasons: [...shown.reasons],
+      shown: {
+        kind: shown.kind,
+        reasons: [...shown.reasons],
+        status: shown.status,
+        expected: shown.expected,
+        last_payment_on: shown.last_payment_on,
+      },
     }),
   rejectBankMatch: (movementId: number, invoiceId: Uuid) =>
     call<void>("reject_bank_match", { movement_id: movementId, invoice_id: invoiceId }),

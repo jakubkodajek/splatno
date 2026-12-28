@@ -124,7 +124,8 @@ pub fn send_deadlines_in(tx: &rusqlite::Connection, today: NaiveDate) -> Result<
     Ok(open)
 }
 
-/// Invoiced (by issue date) and received (by payment date) in a period.
+/// Invoiced (by issue date) and received (by the day the money arrived, see
+/// [`crate::domain::received`]) in a period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct PeriodTotals {
     pub from: NaiveDate,
@@ -165,16 +166,18 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
     // To the last day, as the year: an invoice may be dated ahead.
     let month_end = last_of_month(today);
     db.read(|tx| {
+        let payments = db::bank::linked_payments(tx)?;
+        let ledger = q::ledger(tx, &payments, BASE_CURRENCY)?;
         let period = |from, to| -> Result<PeriodTotals> {
             Ok(PeriodTotals {
                 from,
                 to,
                 invoiced: q::invoiced_between(tx, BASE_CURRENCY, from, to)?,
-                paid: q::paid_between(tx, BASE_CURRENCY, from, to)?,
+                paid: q::received_between(&ledger, from, to),
                 other_currency_count: q::other_currency_count(tx, BASE_CURRENCY, from, to)?,
             })
         };
-        let income = q::paid_between(tx, BASE_CURRENCY, year_start, year_end)?;
+        let income = q::received_between(&ledger, year_start, year_end);
         let expense_rate = db::profile::get(tx)?
             .map(|profile| profile.expense_rate)
             .unwrap_or_default();
@@ -184,8 +187,8 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
             currency: BASE_CURRENCY,
             month: period(month_start, month_end)?,
             year: period(year_start, year_end)?,
-            outstanding: q::outstanding(tx, BASE_CURRENCY, today)?,
-            overdue: q::overdue_invoices(tx, today, OVERDUE_LIST_LIMIT)?,
+            outstanding: q::outstanding(&ledger, today),
+            overdue: q::overdue_invoices(tx, &payments, today, OVERDUE_LIST_LIMIT)?,
             clients: q::income_per_client(tx, BASE_CURRENCY, year_start, year_end)?,
             vat: VatTracker {
                 mode: db::profile::vat_mode_on(tx, today)?,
@@ -232,10 +235,17 @@ const ALERT_LIST_LIMIT: u32 = 50;
 pub fn payment_alerts(db: &mut Database, today: NaiveDate) -> Result<PaymentAlerts> {
     let tomorrow = today.succ_opt().unwrap_or(today);
     db.read(|tx| {
+        let payments = db::bank::linked_payments(tx)?;
         Ok(PaymentAlerts {
             today,
-            overdue: q::overdue_invoices(tx, today, ALERT_LIST_LIMIT)?,
-            due_soon: q::open_invoices_due_between(tx, today, tomorrow, ALERT_LIST_LIMIT)?,
+            overdue: q::overdue_invoices(tx, &payments, today, ALERT_LIST_LIMIT)?,
+            due_soon: q::open_invoices_due_between(
+                tx,
+                &payments,
+                today,
+                tomorrow,
+                ALERT_LIST_LIMIT,
+            )?,
             send_deadlines: send_deadlines_in(tx, today)?,
         })
     })

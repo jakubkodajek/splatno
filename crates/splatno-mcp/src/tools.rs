@@ -79,8 +79,10 @@ const TOOLS: &[Tool] = &[
         name: "list_invoices",
         title: "List invoices",
         description: "Invoices newest first, one page. Each row has id, number (none for \
-            drafts), status, overdue, customer_name, issue_date, due_date, paid_at, total \
-            (minor units) and currency. Unpaid issued invoices have status 'issued'.",
+            drafts), status, overdue, customer_name, issue_date, due_date, paid_at, total, \
+            outstanding (minor units) and currency. Unpaid issued invoices have \
+            status 'issued', partly paid ones 'partially_paid'; `outstanding` is what is \
+            still owed.",
         schema: list_invoices_schema,
         read_only: true,
         open_world: false,
@@ -91,7 +93,8 @@ const TOOLS: &[Tool] = &[
         title: "List overdue invoices",
         description: "Issued, unpaid invoices whose due date has passed (`overdue`, oldest \
             due date first, with days_overdue) and those due today or tomorrow \
-            (`due_soon`). Use it to decide whom to remind; get_reminder_text drafts the \
+            (`due_soon`). `total` is the invoiced amount, `outstanding` what is still \
+            owed. Use it to decide whom to remind; get_reminder_text drafts the \
             e-mail.",
         schema: no_arguments,
         read_only: true,
@@ -519,6 +522,10 @@ fn list_invoices(ctx: &mut Context, arguments: Value) -> Outcome {
     };
     let today = today(ctx)?;
     let invoices = service::queries::invoice_summaries(&mut ctx.db, &filter, today)?;
+    let mut invoices = to_json(&invoices)?;
+    for row in invoices.as_array_mut().into_iter().flatten() {
+        hide_bank_detail(row);
+    }
     Ok(json!({ "today": today, "invoices": invoices }))
 }
 
@@ -538,6 +545,17 @@ fn list_overdue_invoices(ctx: &mut Context, arguments: Value) -> Outcome {
     Ok(json!({ "today": today, "overdue": overdue, "due_soon": alerts.due_soon }))
 }
 
+/// Removes what only the desktop app shows. AI clients see what is still owed
+/// (`outstanding`, everywhere), but no movement, counterparty or link and no
+/// flag that the bank took a payment back. That is not a secret: they can tell
+/// from an invoice that is `paid` and still has something outstanding.
+fn hide_bank_detail(invoice: &mut Value) {
+    if let Some(fields) = invoice.as_object_mut() {
+        fields.remove("received");
+        fields.remove("payment_reversed");
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InvoiceRef {
@@ -549,7 +567,9 @@ fn get_invoice(ctx: &mut Context, arguments: Value) -> Outcome {
     let a: InvoiceRef = args(arguments)?;
     let id = service::invoices::find(&ctx.db, &a.invoice)?.id;
     let today = today(ctx)?;
-    to_json(&service::queries::invoice_detail(&mut ctx.db, id, today)?)
+    let mut detail = to_json(&service::queries::invoice_detail(&mut ctx.db, id, today)?)?;
+    hide_bank_detail(&mut detail);
+    Ok(detail)
 }
 
 fn get_invoice_email_text(ctx: &mut Context, arguments: Value) -> Outcome {
