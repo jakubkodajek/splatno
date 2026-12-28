@@ -60,6 +60,7 @@
   let email = $state<EmailText | null>(null);
   let allTags = $state<Tag[]>([]);
   let tagError = $state<CommandError | null>(null);
+  let tagErrorBox: ErrorBox | undefined = $state();
   let savingTags = $state(false);
   let reminder = $state<EmailText | null>(null);
   let deliveredOn = $state(localToday());
@@ -68,6 +69,7 @@
   let paymentsError = $state<CommandError | null>(null);
   let trip = $state<TripForm | null>(null);
   let tripError = $state<CommandError | null>(null);
+  let tripErrorBox: ErrorBox | undefined = $state();
 
   const m = $derived(i18n.m.editor);
   const invoice = $derived(detail?.invoice ?? null);
@@ -152,6 +154,8 @@
       refresh.bump();
     } catch (e) {
       tagError = e as CommandError;
+      await tick();
+      tagErrorBox?.focus();
     } finally {
       savingTags = false;
     }
@@ -222,6 +226,11 @@
       waiting = null;
       // Asks again if something is still unsaved.
       if (next) router.leave(next);
+      else if (error) {
+        // The box is above the form, the buttons are below it.
+        await tick();
+        errorBox?.focus();
+      }
     }
   }
 
@@ -377,6 +386,8 @@
       touch();
     } catch (e) {
       tripError = e as CommandError;
+      await tick();
+      tripErrorBox?.focus();
     }
   }
 
@@ -456,7 +467,7 @@
           {i18n.m.tags.manage}
         </button>
       </div>
-      <ErrorBox error={tagError} />
+      <ErrorBox error={tagError} bind:this={tagErrorBox} />
     {/if}
 
     {#if invoice && form && isDraft}
@@ -631,7 +642,7 @@
             {:else if formContact?.mileage_rate}
               <p class="hint">{m.tripHint(money(formContact.mileage_rate, "CZK"))}</p>
             {/if}
-            <ErrorBox error={tripError} />
+            <ErrorBox error={tripError} bind:this={tripErrorBox} />
             <div class="form-grid">
               <label class="field">
                 {m.tripDate}

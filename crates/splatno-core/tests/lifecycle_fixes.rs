@@ -294,7 +294,14 @@ fn a_paid_invoice_is_not_late_to_send() {
 #[test]
 fn an_invisible_name_is_no_name() {
     let (mut db, customer) = ready_db();
-    for name in ["\u{200B}", "\u{FEFF}", "\u{061C}", "\u{00AD}", "\u{200E}x"] {
+    for name in [
+        "\u{200B}",
+        "\u{FEFF}",
+        "\u{061C}",
+        "\u{00AD}",
+        "\u{200E}x",
+        "\u{E0041}",
+    ] {
         let data = ContactData {
             name: name.into(),
             ..demo_customer()
@@ -306,10 +313,12 @@ fn an_invisible_name_is_no_name() {
 
     // Stored before the check existed: issuing still asks for the name.
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
-    for name in ["\u{200B}", "\u{00AD}"] {
+    for name in ["\u{200B}", "\u{00AD}", "\u{E0041}"] {
         db.conn()
             .execute("UPDATE contacts SET name = ?1", [name])
             .expect("old data");
+        let stored = service::queries::contact(&mut db, customer.id).expect("still loads");
+        assert_eq!(stored.data.name, name);
         let err = service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today())
             .expect_err("no visible name");
         assert_eq!(

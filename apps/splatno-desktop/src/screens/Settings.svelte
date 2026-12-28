@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import AiConnect from "../components/AiConnect.svelte";
   import BackupSection from "../components/BackupSection.svelte";
   import BankConnection from "../components/BankConnection.svelte";
@@ -37,6 +38,7 @@
   let connections = $state<ConnectionView[] | null>(null);
   let obligations = $state<ObligationSettingsForm | null>(null);
   let errors = $state<Record<string, CommandError | null>>({});
+  let errorBoxes = $state<Record<string, ErrorBox | undefined>>({});
   let notices = $state<Record<string, boolean>>({});
 
   function blankAccount(): NewBankAccount {
@@ -119,6 +121,9 @@
     } catch (e) {
       errors[key] = e as CommandError;
       notices[key] = false;
+      // The box is above the form, the button is below it.
+      await tick();
+      errorBoxes[key]?.focus();
     }
   }
 
@@ -185,7 +190,7 @@
   {#if profile}
     <section>
       <h2>{m.profile}</h2>
-      <ErrorBox error={errors.profile ?? null} />
+      <ErrorBox error={errors.profile ?? null} bind:this={errorBoxes.profile} />
       <div class="form-grid">
         <label class="field wide">
           {m.name}
@@ -289,7 +294,7 @@
           </tbody>
         </table>
       {/if}
-      <ErrorBox error={errors.account ?? null} />
+      <ErrorBox error={errors.account ?? null} bind:this={errorBoxes.account} />
       <div class="form-grid">
         <label class="field">
           {m.accountLabel}
@@ -353,7 +358,7 @@
           </tbody>
         </table>
       {/if}
-      <ErrorBox error={errors.vat ?? null} />
+      <ErrorBox error={errors.vat ?? null} bind:this={errorBoxes.vat} />
       <div class="toolbar">
         <label class="field">
           {m.vatMode}
@@ -381,7 +386,7 @@
     <section id="settings-obligations">
       <h2 id="settings-obligations-title" tabindex="-1">{m.obligations}</h2>
       <p class="hint">{m.obligationsIntro}</p>
-      <ErrorBox error={errors.obligations ?? null} />
+      <ErrorBox error={errors.obligations ?? null} bind:this={errorBoxes.obligations} />
       <fieldset>
         <legend>{m.activity}</legend>
         <div class="segmented">

@@ -4,6 +4,7 @@
   // command and settings for any other app. The Rust side
   // (commands/ai.rs, splatno_mcp::assistants) reads and writes the files;
   // this component only draws the result.
+  import { tick } from "svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import Icon from "./Icon.svelte";
   import { api } from "../lib/api";
@@ -15,6 +16,7 @@
   let busy = $state<AiAssistantId | null>(null);
   let connected = $state<AiAssistantId | null>(null);
   let errors = $state<Partial<Record<AiAssistantId, CommandError>>>({});
+  let errorBoxes = $state<Partial<Record<AiAssistantId, ErrorBox>>>({});
   let copied = $state<string | null>(null);
 
   const m = $derived(i18n.m.ai);
@@ -38,6 +40,8 @@
       await load();
     } catch (e) {
       errors[app.id] = e as CommandError;
+      await tick();
+      errorBoxes[app.id]?.focus();
     } finally {
       busy = null;
     }
@@ -100,7 +104,7 @@
           {#if connected === app.id}
             <p class="done" role="status"><Icon name="check" size={16} />{m.restart[app.id]}</p>
           {/if}
-          <ErrorBox error={errors[app.id] ?? null} />
+          <ErrorBox error={errors[app.id] ?? null} bind:this={errorBoxes[app.id]} />
         </li>
       {/each}
     </ul>

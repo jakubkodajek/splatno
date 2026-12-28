@@ -1,6 +1,7 @@
 <script lang="ts">
   // Contact list on the left, the selected or new contact on the right.
   // "Load from ARES" fills the form; nothing is saved until Save.
+  import { tick } from "svelte";
   import DesignPicker from "../components/DesignPicker.svelte";
   import ErrorBox from "../components/ErrorBox.svelte";
   import { api } from "../lib/api";
@@ -35,6 +36,7 @@
   let selectedDesign = $state<number | null>(null);
   let form = $state<ContactForm | null>(null);
   let error = $state<CommandError | null>(null);
+  let errorBox: ErrorBox | undefined = $state();
   let notice = $state<string | null>(null);
   let busy = $state(false);
   /** Counts the forms opened, so a save can tell whether its own is still
@@ -122,6 +124,12 @@
     };
   }
 
+  /** The box is above the form, the pressed button below or disabled. */
+  async function showError(): Promise<void> {
+    await tick();
+    errorBox?.focus();
+  }
+
   async function lookup(): Promise<void> {
     if (!form?.ico) return;
     busy = true;
@@ -142,6 +150,7 @@
     } catch (e) {
       error = e as CommandError;
       notice = null;
+      await showError();
     } finally {
       busy = false;
     }
@@ -177,6 +186,7 @@
       return true;
     } catch (e) {
       error = e as CommandError;
+      await showError();
       return false;
     } finally {
       busy = false;
@@ -214,7 +224,7 @@
   <div class="detail">
     {#if form}
       <h2>{selectedId === null ? m.new : form.name}</h2>
-      <ErrorBox {error} />
+      <ErrorBox {error} bind:this={errorBox} />
       {#if notice}<p class="muted">{notice}</p>{/if}
       <div class="form-grid">
         <div class="ico wide">

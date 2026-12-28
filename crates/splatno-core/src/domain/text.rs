@@ -98,7 +98,8 @@ pub fn sanitize(value: &str, max_chars: usize) -> Option<String> {
 }
 
 /// Characters that show nothing but can reorder or disguise the text around
-/// them: bidirectional controls, zero-width characters, the byte order mark.
+/// them: bidirectional controls, zero-width characters, the byte order mark,
+/// tag characters (U+E0000 block) and the supplementary variation selectors.
 fn is_invisible(c: char) -> bool {
     matches!(
         c,
@@ -108,6 +109,8 @@ fn is_invisible(c: char) -> bool {
             | '\u{2060}'
             | '\u{2066}'..='\u{2069}'
             | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}'
+            | '\u{E0100}'..='\u{E01EF}'
     )
 }
 
@@ -200,6 +203,34 @@ mod tests {
             check_stored("abc\u{202E}fed", MAX_NAME_CHARS, false),
             Some(IssueCode::InvalidFormat)
         );
+    }
+
+    /// Tag characters and the supplementary variation selectors print
+    /// nothing, and can carry a hidden message to an AI client.
+    #[test]
+    fn tags_and_supplementary_selectors_are_invisible() {
+        for c in [
+            '\u{E0000}',
+            '\u{E0041}',
+            '\u{E007F}',
+            '\u{E0100}',
+            '\u{E01EF}',
+        ] {
+            assert!(!has_visible(&c.to_string()), "{c:?}");
+            let text = format!("Odběratel{c}");
+            let refused = Some(IssueCode::UnsupportedCharacter);
+            assert_eq!(check(&text, MAX_NAME_CHARS, false), refused, "{c:?}");
+            assert_eq!(
+                check_printed(&text, MAX_NAME_CHARS, false),
+                refused,
+                "{c:?}"
+            );
+            assert_eq!(check_stored(&text, MAX_NAME_CHARS, false), None, "{c:?}");
+            assert_eq!(
+                sanitize(&text, MAX_NAME_CHARS).as_deref(),
+                Some("Odběratel")
+            );
+        }
     }
 
     #[test]

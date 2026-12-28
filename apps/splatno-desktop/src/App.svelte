@@ -279,6 +279,10 @@
     padding: 0 var(--space-3);
   }
   main {
+    /* Also holds the absolutely positioned inputs of the screens (radio
+       buttons drawn as segments): without it they lengthen the document and
+       the whole window scrolls. */
+    position: relative;
     overflow: auto;
     min-width: 0;
   }

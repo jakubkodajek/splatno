@@ -2,6 +2,7 @@
   // The tag list in Settings: add, edit (name, icon, colour) and delete.
   // Rules (unique names, length, allowed characters) are checked in core;
   // this form only collects the choice and shows core's errors.
+  import { tick } from "svelte";
   import { api } from "../lib/api";
   import { i18n } from "../lib/i18n/index.svelte";
   import { refresh } from "../lib/refresh.svelte";
@@ -16,6 +17,7 @@
   let editingId = $state<number | null>(null);
   let confirmingDelete = $state<number | null>(null);
   let error = $state<CommandError | null>(null);
+  let errorBox: ErrorBox | undefined = $state();
   let loadError = $state<CommandError | null>(null);
   let busy = $state(false);
 
@@ -48,6 +50,9 @@
       refresh.bump();
     } catch (e) {
       error = e as CommandError;
+      // The pressed button may be far from the box: in the list or below.
+      await tick();
+      errorBox?.focus();
     } finally {
       busy = false;
     }
@@ -122,7 +127,7 @@
 
 <div class="tag-form">
   <h3>{editing ? m.editing(editing.name) : m.add}</h3>
-  <ErrorBox {error} />
+  <ErrorBox {error} bind:this={errorBox} />
   <div class="form-grid">
     <label class="field">
       {m.name}

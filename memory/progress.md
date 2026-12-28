@@ -272,3 +272,15 @@ Template:
 - Blockers / open questions: nine old test expectations were corrected to
   the published figures (listed in the PR); AGENTS rule 4 wants Jakub's
   decision recorded there.
+
+## 2026-12-28 - no-errors (release candidate)
+- Done: merged the financial audit fixes and the restyled screens into this
+  branch and ran a final pass on the combination in the real window. Fixed
+  what it found: section links scrolled the whole window, refused actions
+  showed their error outside the visible area, tag characters passed as a
+  visible name.
+- State: branch claude/project-thread-fc24au, PR 9 against main; every check
+  passes locally on Linux and in CI on Linux, Windows and macOS.
+- Next: Jakub merges PR 9, then the first release from main.
+- Blockers / open questions: installers, a real keychain and the real Fio API
+  are still untested; the open decisions are listed in the PR.

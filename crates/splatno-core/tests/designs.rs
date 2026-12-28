@@ -379,8 +379,14 @@ fn database_refuses_replacing_a_design_by_its_hash() {
 /// be exported and corrected; only a new import is refused.
 #[test]
 fn a_design_stored_with_an_invisible_character_still_works() {
+    for hidden in ['\u{200B}', '\u{E0041}', '\u{E0100}'] {
+        stored_design_still_works(hidden);
+    }
+}
+
+fn stored_design_still_works(hidden: char) {
     let (mut db, customer) = ready_db();
-    let file = design_json(Layout::Band, "Děku\u{200B}ji");
+    let file = design_json(Layout::Band, &format!("Děku{hidden}ji"));
     let err = designs::import_design(&mut db, Actor::Gui, &file).expect_err("new input");
     assert_eq!(
         err.issues()[0].to_string(),
@@ -391,16 +397,16 @@ fn a_design_stored_with_an_invisible_character_still_works() {
     db.conn()
         .execute(
             "INSERT INTO invoice_designs (id, name, spec, sha256, created_at)
-             SELECT 90, name, replace(spec, 'Děkuji', 'Děku' || char(0x200B) || 'ji'), 'old',
+             SELECT 90, name, replace(spec, 'Děkuji', 'Děku' || ?2 || 'ji'), 'old',
                     created_at
              FROM invoice_designs WHERE id = ?1",
-            [clean],
+            (clean, hidden.to_string()),
         )
         .expect("an old design");
     let draft = demo_draft(&mut db, Actor::Gui, &customer);
     designs::set_contact_design(&mut db, Actor::Gui, customer.id, Some(90)).expect("assign");
     let stored = designs::design_file(&mut db, Some(90)).expect("file");
-    assert!(stored.contains('\u{200B}'));
+    assert!(stored.contains(hidden));
     service::documents::render_preview(&mut db, draft.id, today()).expect("preview");
     service::approvals::request_issue(&mut db, Actor::Mcp, draft.id, today()).expect("request");
     service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
