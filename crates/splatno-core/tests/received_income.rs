@@ -17,7 +17,7 @@ use splatno_core::error::{Issue, IssueCode};
 use splatno_core::export;
 use splatno_core::money::{Amount, Currency};
 use splatno_core::service;
-use splatno_core::service::bank::InvoiceCandidate;
+use splatno_core::service::bank::{InvoiceCandidate, SeenMatch};
 use splatno_core::service::overview::Dashboard;
 use uuid::Uuid;
 
@@ -338,8 +338,10 @@ fn a_part_payment_booked_in_the_future_is_refused() {
         Actor::Gui,
         movement,
         invoice.id,
-        MatchKind::VsOnly,
-        &[],
+        &SeenMatch {
+            kind: MatchKind::VsOnly,
+            ..exact_match(&invoice)
+        },
         date(2026, 11, 19),
     )
     .expect_err("booked on 20 November");

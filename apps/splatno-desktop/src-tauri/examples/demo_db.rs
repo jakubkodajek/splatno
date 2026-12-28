@@ -359,8 +359,7 @@ fn seed_bank(
                     gui,
                     movement_id,
                     linked.id,
-                    candidate.kind,
-                    &candidate.reasons,
+                    &candidate.into(),
                     today,
                 )?;
             }

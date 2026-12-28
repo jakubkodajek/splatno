@@ -65,6 +65,11 @@ pub struct MatchInvoice {
     /// ([`crate::domain::received::Received::expected_from_bank`]). A payment
     /// that fits has this amount: after a part payment that is the rest.
     pub expected: Amount,
+    /// What is still owed. Unlike `expected`, zero once the invoice was marked
+    /// paid by hand.
+    pub outstanding: Amount,
+    /// The latest booking day of its valid bank payments.
+    pub last_payment_on: Option<NaiveDate>,
     pub currency: Currency,
     pub issue_date: Option<NaiveDate>,
     /// The day the payment is expected

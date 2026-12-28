@@ -60,8 +60,12 @@ pub struct LedgerEntry {
 /// Every issued invoice in `currency` (no drafts, cancelled ones or credit
 /// notes). Received and owed money is summed from it, because a sum in SQL
 /// could not tell which bank payments were reversed.
-pub fn ledger(conn: &Connection, currency: Currency) -> Result<Vec<LedgerEntry>> {
-    let payments = super::bank::linked_payments(conn)?;
+/// `payments` comes from [`super::bank::linked_payments`].
+pub fn ledger(
+    conn: &Connection,
+    payments: &BankPayments,
+    currency: Currency,
+) -> Result<Vec<LedgerEntry>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT id, kind, status, total_minor, currency, paid_at,
                 {PAYMENT_DUE} AS payment_due
@@ -225,16 +229,16 @@ fn due_invoice(row: &Row<'_>, payments: &BankPayments) -> rusqlite::Result<Overd
 /// Overdue invoices, oldest due date first.
 pub fn overdue_invoices(
     conn: &Connection,
+    payments: &BankPayments,
     today: NaiveDate,
     limit: u32,
 ) -> Result<Vec<OverdueInvoice>> {
-    let payments = super::bank::linked_payments(conn)?;
     let mut stmt = conn.prepare(&format!(
         "SELECT {DUE_COLUMNS}, {PAYMENT_DUE} AS payment_due
          FROM invoices WHERE status IN {OPEN} AND {PAYMENT_DUE} < ?1
          ORDER BY payment_due, number LIMIT ?2"
     ))?;
-    let rows = stmt.query_map(params![today, limit], |row| due_invoice(row, &payments))?;
+    let rows = stmt.query_map(params![today, limit], |row| due_invoice(row, payments))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -242,17 +246,17 @@ pub fn overdue_invoices(
 /// earliest due date first.
 pub fn open_invoices_due_between(
     conn: &Connection,
+    payments: &BankPayments,
     from: NaiveDate,
     to: NaiveDate,
     limit: u32,
 ) -> Result<Vec<OverdueInvoice>> {
-    let payments = super::bank::linked_payments(conn)?;
     let mut stmt = conn.prepare(&format!(
         "SELECT {DUE_COLUMNS}, {PAYMENT_DUE} AS payment_due
          FROM invoices WHERE status IN {OPEN} AND {PAYMENT_DUE} BETWEEN ?1 AND ?2
          ORDER BY payment_due, number LIMIT ?3"
     ))?;
-    let rows = stmt.query_map(params![from, to, limit], |row| due_invoice(row, &payments))?;
+    let rows = stmt.query_map(params![from, to, limit], |row| due_invoice(row, payments))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

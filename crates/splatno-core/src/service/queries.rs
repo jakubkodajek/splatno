@@ -12,7 +12,7 @@ use crate::domain::contact::Contact;
 use crate::domain::invoice::{Invoice, InvoiceStatus};
 use crate::domain::pending::{PendingAction, PendingState};
 use crate::domain::profile::{BankAccount, Profile, VatModeChange};
-use crate::domain::received::Billed;
+use crate::domain::received::{Billed, Received};
 use crate::domain::tag::Tag;
 use crate::error::{Error, Result};
 use crate::money::{Amount, Currency};
@@ -133,7 +133,12 @@ fn detail_in(conn: &rusqlite::Connection, id: Uuid, today: NaiveDate) -> Result<
         None => db::profile::vat_mode_on(conn, invoice.issue_date.unwrap_or(today))?,
     };
     drop_stale_vat(&mut invoice, mode)?;
-    let received = db::bank::linked_payments(conn)?.received(id, Billed::from(&invoice));
+    // Nothing is paid on a draft, and the approvals list has only drafts.
+    let received = if invoice.is_draft() {
+        Received::default()
+    } else {
+        db::bank::linked_payments(conn)?.received(id, Billed::from(&invoice))
+    };
     Ok(InvoiceDetail {
         received: received.total(),
         outstanding: received.outstanding,

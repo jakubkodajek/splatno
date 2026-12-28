@@ -544,7 +544,7 @@ export const cs = {
     dismissed: (n: number) => `Skryté platby (${n})`,
     reversed: "Vrácené platby",
     reversedNote:
-      "Banka tyto potvrzené platby později vrátila. Do příjmů se nepočítají a chybějící částka je zase mezi neuhrazenými. Stav faktury zůstává, protože nejde vzít zpět. Zkontrolujte je u odběratele.",
+      "Banka tyto potvrzené platby později vrátila. Do příjmů se nepočítají a chybějící částka je mezi neuhrazenými, dokud k faktuře nepřipojíte novou platbu. Stav faktury zůstává, protože nejde vzít zpět. Zkontrolujte je u odběratele.",
     reversedSeen: "Beru na vědomí",
     reversedSeenNotice: (number: string) =>
       `Upozornění je zavřené. U faktury ${number} zůstává poznámka, že banka platbu vrátila.`,
@@ -588,7 +588,7 @@ export const cs = {
     finalPaid: (when: string) =>
       `Potvrzením se faktura označí jako uhrazená dne ${when}. Nejde to vzít zpět.`,
     finalLinked:
-      "Faktura už je označená jako uhrazená a její datum úhrady se nezmění. Platba se k ní připojí a do příjmů se započítá dnem, kdy přišla. Nejde to vzít zpět.",
+      "Faktura je označená jako uhrazená a její datum úhrady se nezmění. Platba se k ní připojí a do příjmů se započítá dnem, kdy přišla. Nejde to vzít zpět.",
     confirm: "Potvrdit úhradu",
     link: "Připojit platbu",
     review: "Potvrdit…",
@@ -601,7 +601,7 @@ export const cs = {
     willBePartlyPaid: (rest: string) =>
       `Faktura bude označená jako částečně uhrazená a zbude uhradit ${rest}. Nejde to vzít zpět.`,
     willBeLinked:
-      "Faktura už je uhrazená a její datum úhrady se nezmění. Platba se k ní připojí a do příjmů se započítá dnem, kdy přišla. Nejde to vzít zpět.",
+      "Faktura je označená jako uhrazená a její datum úhrady se nezmění. Platba se k ní připojí a do příjmů se započítá dnem, kdy přišla. Nejde to vzít zpět.",
     /** What does not fit. */
     mismatch: {
       currency:

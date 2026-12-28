@@ -759,6 +759,10 @@ export interface InvoiceCandidate {
   /** What a payment is compared with: the part of `total` no bank payment
    *  covers yet. For an open invoice that is what is still owed. */
   expected: Minor;
+  /** What is still owed; 0 for an invoice marked paid by hand. */
+  outstanding: Minor;
+  /** The latest booking day of its valid payments so far. */
+  last_payment_on: IsoDate | null;
   currency: Currency;
   status: InvoiceStatus;
   due_date: IsoDate | null;

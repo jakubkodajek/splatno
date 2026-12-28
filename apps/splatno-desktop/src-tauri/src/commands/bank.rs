@@ -12,11 +12,10 @@ use splatno_core::Database;
 use splatno_core::bank::fio::HttpTransport;
 use splatno_core::domain::actor::Actor;
 use splatno_core::domain::bank_movement::BankProvider;
-use splatno_core::domain::payment_match::{CheckReason, MatchKind};
 use splatno_core::domain::prague_time::prague_day;
 use splatno_core::service::bank::{
     self, BankOverview, ConnectionView, DateGap, Disconnected, InvoiceCandidate, InvoicePayments,
-    SyncReport,
+    SeenMatch, SyncReport,
 };
 use splatno_keychain::OsKeychain;
 use tauri::{AppHandle, Manager, State};
@@ -150,16 +149,14 @@ pub fn assignable_invoices(
     state.with_db(|db| Ok(bank::assignable_invoices(db, Actor::Gui, movement_id)?))
 }
 
-/// Links the movement and marks an open invoice paid. `expected` and
-/// `expected_reasons` are the kind of match and the reasons for a closer look
-/// that the user saw; core refuses if either has changed since.
+/// Links the movement and marks an open invoice paid or partially paid. `shown`
+/// is the match as the user saw it; core refuses if it has changed since.
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn confirm_bank_payment(
     state: State<'_, AppState>,
     movement_id: i64,
     invoice_id: Uuid,
-    expected: MatchKind,
-    expected_reasons: Vec<CheckReason>,
+    shown: SeenMatch,
 ) -> CommandResult<()> {
     state.with_db(|db| {
         Ok(bank::confirm_payment(
@@ -167,8 +164,7 @@ pub fn confirm_bank_payment(
             Actor::Gui,
             movement_id,
             invoice_id,
-            expected,
-            &expected_reasons,
+            &shown,
             // The bank books in Prague days, so "not in the future" is
             // judged by the Prague date, not the computer's time zone.
             prague_day(chrono::Utc::now()),

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The second step for matches that are not certain. It shows both amounts
   // and says that a confirmation is permanent.
-  import { restAfter } from "../lib/bank";
+  import { paidOn, restAfter, showsRest } from "../lib/bank";
   import { date, money } from "../lib/format";
   import { i18n } from "../lib/i18n/index.svelte";
   import type { InvoiceCandidate, MovementView } from "../lib/types";
@@ -69,8 +69,8 @@
 >
   <p><strong>{title}</strong></p>
   <p>
-    {candidate.status === "partially_paid"
-      ? m.amountsRest(paidText, totalText, money(candidate.expected, candidate.currency))
+    {showsRest(candidate)
+      ? m.amountsRest(paidText, totalText, money(candidate.outstanding, candidate.currency))
       : m.amounts(paidText, totalText)}
   </p>
   {#if mismatch}<p class="warning"><strong>{mismatch}</strong></p>{/if}
@@ -80,7 +80,7 @@
         ? m.willBeLinked
         : rest > 0
           ? m.willBePartlyPaid(money(rest, candidate.currency))
-          : m.willBePaid(date(movement.booked_on))}
+          : m.willBePaid(date(paidOn(movement, candidate)))}
     </p>
   {/if}
   <div class="row">

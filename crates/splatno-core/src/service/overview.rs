@@ -166,7 +166,8 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
     // To the last day, as the year: an invoice may be dated ahead.
     let month_end = last_of_month(today);
     db.read(|tx| {
-        let ledger = q::ledger(tx, BASE_CURRENCY)?;
+        let payments = db::bank::linked_payments(tx)?;
+        let ledger = q::ledger(tx, &payments, BASE_CURRENCY)?;
         let period = |from, to| -> Result<PeriodTotals> {
             Ok(PeriodTotals {
                 from,
@@ -187,7 +188,7 @@ pub fn dashboard(db: &mut Database, today: NaiveDate) -> Result<Dashboard> {
             month: period(month_start, month_end)?,
             year: period(year_start, year_end)?,
             outstanding: q::outstanding(&ledger, today),
-            overdue: q::overdue_invoices(tx, today, OVERDUE_LIST_LIMIT)?,
+            overdue: q::overdue_invoices(tx, &payments, today, OVERDUE_LIST_LIMIT)?,
             clients: q::income_per_client(tx, BASE_CURRENCY, year_start, year_end)?,
             vat: VatTracker {
                 mode: db::profile::vat_mode_on(tx, today)?,
@@ -234,10 +235,17 @@ const ALERT_LIST_LIMIT: u32 = 50;
 pub fn payment_alerts(db: &mut Database, today: NaiveDate) -> Result<PaymentAlerts> {
     let tomorrow = today.succ_opt().unwrap_or(today);
     db.read(|tx| {
+        let payments = db::bank::linked_payments(tx)?;
         Ok(PaymentAlerts {
             today,
-            overdue: q::overdue_invoices(tx, today, ALERT_LIST_LIMIT)?,
-            due_soon: q::open_invoices_due_between(tx, today, tomorrow, ALERT_LIST_LIMIT)?,
+            overdue: q::overdue_invoices(tx, &payments, today, ALERT_LIST_LIMIT)?,
+            due_soon: q::open_invoices_due_between(
+                tx,
+                &payments,
+                today,
+                tomorrow,
+                ALERT_LIST_LIMIT,
+            )?,
             send_deadlines: send_deadlines_in(tx, today)?,
         })
     })

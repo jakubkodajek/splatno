@@ -10,6 +10,22 @@ export function restAfter(movement: MovementView, candidate: InvoiceCandidate): 
   return Math.max(0, candidate.expected - movement.amount);
 }
 
+/** The day the invoice counts as paid if this payment completes it: the latest
+ *  booking day of its payments. ISO dates compare as text. */
+export function paidOn(movement: MovementView, candidate: InvoiceCandidate): string {
+  const last = candidate.last_payment_on;
+  return last !== null && last > movement.booked_on ? last : movement.booked_on;
+}
+
+/** Whether to name what is owed next to the total: a part was paid, or the
+ *  invoice is marked paid and the bank took money back. */
+export function showsRest(candidate: InvoiceCandidate): boolean {
+  return (
+    candidate.outstanding > 0 &&
+    (candidate.outstanding !== candidate.total || candidate.status === "paid")
+  );
+}
+
 /** What the window says once the payment is confirmed. */
 export function confirmedNotice(movement: MovementView, candidate: InvoiceCandidate): string {
   const m = i18n.m.payments;
@@ -17,7 +33,7 @@ export function confirmedNotice(movement: MovementView, candidate: InvoiceCandid
   const rest = restAfter(movement, candidate);
   return rest > 0
     ? m.partlyPaid(candidate.number, money(rest, candidate.currency))
-    : m.paid(candidate.number, date(movement.booked_on));
+    : m.paid(candidate.number, date(paidOn(movement, candidate)));
 }
 
 /** Longer waits only come from a clock that was moved back; core ignores

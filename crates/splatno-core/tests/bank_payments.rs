@@ -105,6 +105,8 @@ fn one_full_agreement_is_exact() {
             customer_name: "Odběratel s.r.o.".into(),
             total: invoice.totals.total,
             expected: invoice.totals.total,
+            outstanding: invoice.totals.total,
+            last_payment_on: None,
             currency: Currency::Czk,
             status: InvoiceStatus::Issued,
             due_date: Some(date(2026, 12, 15)),
@@ -661,8 +663,7 @@ fn impossible_confirmations_have_their_codes() {
         Actor::Gui,
         999,
         invoice.id,
-        MatchKind::Exact,
-        &[],
+        &exact_match(&invoice),
         date(2026, 12, 15),
     );
     assert_eq!(conflict(unknown_movement), "not_found");
@@ -767,19 +768,12 @@ fn of_two_simultaneous_confirmations_one_wins() {
     let clicks: Vec<_> = (0..2)
         .map(|_| {
             let (path, start, id) = (path.clone(), Arc::clone(&start), invoice.id);
+            let seen = exact_match(&invoice);
             thread::spawn(move || {
                 let mut db = Database::open(&path).expect("open in thread");
                 start.wait();
-                bank::confirm_payment(
-                    &mut db,
-                    Actor::Gui,
-                    movement,
-                    id,
-                    MatchKind::Exact,
-                    &[],
-                    date(2026, 12, 15),
-                )
-                .map_err(|error| error.code())
+                bank::confirm_payment(&mut db, Actor::Gui, movement, id, &seen, date(2026, 12, 15))
+                    .map_err(|error| error.code())
             })
         })
         .collect();
@@ -918,8 +912,7 @@ fn only_the_desktop_app_confirms_rejects_or_dismisses() {
                 actor,
                 movement,
                 invoice.id,
-                MatchKind::Exact,
-                &[],
+                &exact_match(&invoice),
                 date(2026, 12, 15),
             ),
             bank::reject_match(db, actor, movement, invoice.id),
@@ -1186,8 +1179,7 @@ fn a_booking_day_in_the_future_is_refused() {
             Actor::Gui,
             movement,
             invoice.id,
-            MatchKind::Exact,
-            &[],
+            &exact_match(&invoice),
             today,
         )
     };

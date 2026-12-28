@@ -15,7 +15,7 @@ mod payments;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -141,12 +141,42 @@ pub struct InvoiceCandidate {
     /// The amount a payment is compared with: the part of `total` no bank
     /// payment covers yet. For an open invoice that is what is still owed.
     pub expected: Amount,
+    /// What is still owed; zero for an invoice marked paid by hand.
+    pub outstanding: Amount,
+    /// The latest booking day of the payments linked so far, without reversed
+    /// ones. Completing the total marks the invoice paid on this day or on the
+    /// new payment's, whichever is later.
+    pub last_payment_on: Option<NaiveDate>,
     pub currency: Currency,
     pub status: InvoiceStatus,
     pub due_date: Option<NaiveDate>,
     pub kind: MatchKind,
     /// Filled for [`MatchKind::Check`] only.
     pub reasons: Vec<CheckReason>,
+}
+
+/// What the user saw of an [`InvoiceCandidate`] when confirming it. It decides
+/// what a confirmation does, and that cannot be taken back, so
+/// [`confirm_payment`] refuses if any of it has changed since.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SeenMatch {
+    pub kind: MatchKind,
+    pub reasons: Vec<CheckReason>,
+    pub status: InvoiceStatus,
+    pub expected: Amount,
+    pub last_payment_on: Option<NaiveDate>,
+}
+
+impl From<&InvoiceCandidate> for SeenMatch {
+    fn from(candidate: &InvoiceCandidate) -> Self {
+        SeenMatch {
+            kind: candidate.kind,
+            reasons: candidate.reasons.clone(),
+            status: candidate.status,
+            expected: candidate.expected,
+            last_payment_on: candidate.last_payment_on,
+        }
+    }
 }
 
 /// A movement with the invoices it may belong to, best first.

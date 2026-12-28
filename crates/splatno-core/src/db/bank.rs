@@ -474,6 +474,7 @@ fn match_invoices(conn: &Connection, payments: &BankPayments) -> Result<Vec<Matc
     let rows = stmt.query_map([], |row| {
         let id = sql::uuid(row, "id")?;
         let billed = billed(row)?;
+        let received = payments.received(id, billed);
         Ok(MatchInvoice {
             id,
             kind: billed.kind,
@@ -484,7 +485,9 @@ fn match_invoices(conn: &Connection, payments: &BankPayments) -> Result<Vec<Matc
             status: billed.status,
             variable_symbol: row.get("variable_symbol")?,
             total: billed.total,
-            expected: payments.received(id, billed).expected_from_bank,
+            expected: received.expected_from_bank,
+            outstanding: received.outstanding,
+            last_payment_on: received.last_bank_payment_on,
             currency: billed.currency,
             issue_date: row.get("issue_date")?,
             due_date: row.get("payment_due")?,

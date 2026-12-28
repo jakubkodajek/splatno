@@ -104,6 +104,8 @@ pub struct Received {
     /// `outstanding` where the user marked the invoice paid by hand: that
     /// money may still turn up among the bank's movements.
     pub expected_from_bank: Amount,
+    /// The latest booking day of a valid bank payment.
+    pub last_bank_payment_on: Option<NaiveDate>,
     /// The bank took a linked payment back and money is owed.
     pub payment_reversed: bool,
 }
@@ -135,6 +137,7 @@ impl Received {
             })
             .collect();
         let from_bank: Amount = events.iter().map(|event| event.amount).sum();
+        let last_bank_payment_on = events.iter().map(|event| event.on).max();
         // With the reversed ones: money that came through the bank and went
         // back was never paid in another way, although the status stays paid.
         let linked: Amount = payments().map(|payment| payment.amount).sum();
@@ -154,6 +157,7 @@ impl Received {
             events,
             outstanding,
             expected_from_bank: rest(invoice.total, from_bank),
+            last_bank_payment_on,
             payment_reversed: outstanding > Amount::ZERO
                 && payments().any(|payment| payment.reversed),
         }

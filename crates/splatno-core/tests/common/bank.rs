@@ -17,11 +17,12 @@ use splatno_core::domain::actor::Actor;
 use splatno_core::domain::audit::AuditEntry;
 use splatno_core::domain::bank_movement::BankProvider;
 use splatno_core::domain::contact::Contact;
-use splatno_core::domain::invoice::{DraftInput, Invoice};
+use splatno_core::domain::invoice::{DraftInput, Invoice, InvoiceStatus};
 use splatno_core::domain::payment_match::MatchKind;
 use splatno_core::domain::profile::NewBankAccount;
+use splatno_core::money::Amount;
 use splatno_core::service::bank::{
-    self, BankOverview, ConnectionView, InvoiceCandidate, SyncReport,
+    self, BankOverview, ConnectionView, InvoiceCandidate, SeenMatch, SyncReport,
 };
 use splatno_core::{Database, Result, db, service};
 use uuid::Uuid;
@@ -271,6 +272,26 @@ pub fn answer_for(account: &str, iban: &str, currency: &str, rows: &[Row]) -> St
     )
 }
 
+/// A match with an issued invoice that expects nothing: for calls that are
+/// refused before the match is compared.
+pub fn unseen(kind: MatchKind) -> SeenMatch {
+    SeenMatch {
+        kind,
+        reasons: vec![],
+        status: InvoiceStatus::Issued,
+        expected: Amount::ZERO,
+        last_payment_on: None,
+    }
+}
+
+/// An exact match with an issued invoice of which nothing was paid yet.
+pub fn exact_match(invoice: &Invoice) -> SeenMatch {
+    SeenMatch {
+        expected: invoice.totals.total,
+        ..unseen(MatchKind::Exact)
+    }
+}
+
 /// A database with one connected Fio account, its bank, keychain and clock.
 pub struct Bench {
     pub db: Database,
@@ -403,28 +424,20 @@ impl Bench {
         self.clock.now().date_naive()
     }
 
-    /// Confirms as someone who sees the reasons shown now.
+    /// Confirms as someone who sees everything but the kind as it is now.
     pub fn confirm(&mut self, bank_ref: u64, invoice: Uuid, expected: MatchKind) -> Result<()> {
         let movement = self.movement(bank_ref);
         let today = self.today();
-        let overview = self.overview();
-        let reasons = overview
-            .suggestions
-            .iter()
-            .filter(|suggestion| suggestion.movement.id == movement)
-            .flat_map(|suggestion| &suggestion.candidates)
-            .find(|candidate| candidate.invoice_id == invoice)
-            .map(|candidate| candidate.reasons.clone())
-            .unwrap_or_default();
-        bank::confirm_payment(
-            &mut self.db,
-            Actor::Gui,
-            movement,
-            invoice,
-            expected,
-            &reasons,
-            today,
-        )
+        let shown = bank::assignable_invoices(&mut self.db, Actor::Gui, movement)?
+            .into_iter()
+            .find(|candidate| candidate.invoice_id == invoice);
+        let seen = SeenMatch {
+            kind: expected,
+            ..shown
+                .as_ref()
+                .map_or_else(|| unseen(expected), SeenMatch::from)
+        };
+        bank::confirm_payment(&mut self.db, Actor::Gui, movement, invoice, &seen, today)
     }
 
     /// Confirms a candidate as a screen showed it: everything the user saw goes
@@ -437,8 +450,7 @@ impl Bench {
             Actor::Gui,
             movement,
             seen.invoice_id,
-            seen.kind,
-            &seen.reasons,
+            &seen.into(),
             today,
         )
     }

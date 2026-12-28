@@ -79,7 +79,9 @@ pub fn obligations(db: &mut Database, today: NaiveDate, year: i32) -> Result<Obl
         let expense_rate = db::profile::get(tx)?
             .map(|profile| profile.expense_rate)
             .unwrap_or_default();
-        let income = q::received_between(&q::ledger(tx, BASE_CURRENCY)?, year_start, year_end);
+        let payments = db::bank::linked_payments(tx)?;
+        let ledger = q::ledger(tx, &payments, BASE_CURRENCY)?;
+        let income = q::received_between(&ledger, year_start, year_end);
         let mut estimate = calc::estimate(&settings, expense_rate, income, year, lookup.params)?;
         if today <= year_end {
             estimate = estimate.for_unfinished_year();
