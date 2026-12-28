@@ -307,13 +307,17 @@ Template:
   in `state.rs`, five commands, Nastavení > Aktualizace, the notice in the
   sidebar. Release workflow: jobs `sign` (environment `release`) and a
   verifying `publish`, nine files, tested by `scripts/test_release.py`.
-- State: branch claude/project-thread-r2rj1i, not pushed. The macOS and
+- State: branch claude/project-thread-r2rj1i. The macOS and
   Windows installs, the job `build` and a real update have not run.
 - Next: Jakub does the one-time setup in `docs/releasing.md` (key,
   environment `release`, tag ruleset) before the tag v0.2.0; then a small
   0.2.1 to try a real update on the Mac first.
+- Review round 1 fixed: the window is covered during an install, a blocked
+  installer on Windows no longer hides it, checking again works with a version
+  on offer, a closed database offers the install without a backup at once, a
+  retry keeps the download, `publish` refuses a published release or a moved
+  tag. The docs say which tokens the signing does not stop.
 - Blockers / open questions: the release workflow refuses a tag until the
   public key is in `tauri.release.conf.json`. `features.json` has no item for
-  updates; Jakub adds items. `AGENTS.md` and `memory/project-context.md` still
-  say that ARES and Fio are the only network calls; the change is proposed to
-  Jakub.
+  updates; Jakub adds items. Whether macOS asks for the keychain again after an
+  update is not known.

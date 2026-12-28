@@ -19,7 +19,7 @@ A release has exactly nine files (V is the version):
 | `Splatno_V_universal.app.tar.gz` | updating on a Mac |
 | three `.sig` files | the signatures of the `.exe`, the `.deb` and the `.app.tar.gz` |
 | `latest.json` | tells installed apps what the newest version is |
-| `SHA256SUMS` | checking a download by hand |
+| `SHA256SUMS` | finding a damaged download |
 
 ## Publish a new version
 
@@ -50,15 +50,28 @@ A release has exactly nine files (V is the version):
    points at, so whoever can push a tag can also push a workflow without
    them.
 4. When the builds are done (about an hour), GitHub mails you that the run
-   waits for approval. Open the run > Review deployments > `release` >
-   Approve and deploy. **Approve only if you pushed that tag yourself.** The
-   approval gives the job `sign` the update key. It can wait 30 days; a
-   waiting run holds up the next release, so reject one you do not want.
+   waits for approval. **Approve only if the run's commit is the one you
+   tagged.** The tag's name is not enough: someone acting as you could move
+   the tag to a commit with a changed workflow, and that run looks the same.
+   In the clone where you made the tag, without fetching tags first:
+
+   ```sh
+   git rev-parse 'v0.2.0^{commit}'
+   gh run list --workflow release.yml --repo jakubkodajek/splatno --json databaseId,headBranch,headSha,status
+   ```
+
+   The `headSha` of the waiting run must be exactly the commit the first
+   command prints. If it is not, or if you did not push the tag, reject the
+   run. Otherwise open the run > Review deployments > `release` > Approve and
+   deploy. The approval gives the job `sign` the update key. It can wait 30
+   days; a waiting run holds up the next release, so reject one you do not
+   want.
 5. The workflow signs the files, checks the signatures as an installed app
    would, and fills the draft. Look at it (Releases > the draft): nine files,
    the right version and notes. Then publish it with **Set as the latest
    release** ticked. Only publishing makes installed apps see it; they never
-   see a draft or a pre-release.
+   see a draft or a pre-release. Do not publish it earlier: the workflow adds
+   nothing to a release that is not a draft any more, or whose tag has moved.
 
 A run that failed can be run again from the Actions tab ("Re-run all
 jobs"); it starts from a fresh draft.
@@ -70,7 +83,7 @@ If a migration in the release breaks an older Splatno that still runs (an AI
 app keeps its `mcp` process), say in the notes that AI apps must be closed
 before the update.
 
-To check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing` on
+To find a damaged download: `shasum -a 256 -c SHA256SUMS --ignore-missing` on
 macOS, `sha256sum -c SHA256SUMS --ignore-missing` on Linux. On Windows, in
 PowerShell in the download folder, compare the printed hash with the file's
 line in `SHA256SUMS` (upper and lower case do not matter):
@@ -78,6 +91,27 @@ line in `SHA256SUMS` (upper and lower case do not matter):
 ```powershell
 Get-FileHash -Algorithm SHA256 *-setup.exe
 ```
+
+The sums do not show who made a file: they come from the same place, so
+whoever replaced one could replace the other. The signature does. macOS and
+Windows apps check it before every update; **on Linux nothing checks it for
+you**, so do it before installing a `.deb`. In a clone of this repository
+(needs `minisign` and `jq`), with the `.deb` and its `.deb.sig` downloaded into
+`~/Downloads`:
+
+```sh
+V=0.2.0
+F=~/Downloads/Splatno_${V}_amd64.deb
+git show origin/main:apps/splatno-desktop/src-tauri/tauri.release.conf.json \
+  | jq -r .plugins.updater.pubkey | base64 -d > /tmp/splatno.pub
+base64 -d "$F.sig" > /tmp/splatno.minisig
+minisign -V -p /tmp/splatno.pub -m "$F" -x /tmp/splatno.minisig
+```
+
+It must print `Signature and comment signature verified`, and the trusted
+comment must name this file and this version (`file:Splatno_0.2.0_amd64.deb`,
+`version:0.2.0`). The version matters: an old signed file is still signed. The
+`.dmg` has no signature; the `.exe` can be checked the same way.
 
 The `.dmg` needs macOS 13 or later (`minimumSystemVersion` in
 `tauri.conf.json`; Tauri's default is 10.13): the frontend is built for Safari
@@ -104,7 +138,10 @@ The updater is the official Tauri plugin, called from Rust only
   not signed.
 - After the download it backs up, if a backup folder is set. If that fails it
   stops and asks. Then it waits until no command works with the database,
-  installs and starts again.
+  installs and starts again. From the press to the end the window shows only
+  the progress, because the restart would drop anything typed meanwhile.
+- When the database cannot be opened no backup can be made, so the button says
+  "Stáhnout a nainstalovat bez zálohy".
 - Data are outside the installed program on every system, and an update runs
   no uninstaller.
 - **Linux** gets a notice and a link to the release page, no installation:
@@ -118,7 +155,8 @@ on macOS and Linux until the AI app restarts. On Windows the installer ends
 it, and the AI app has to be restarted. The app says so before the button.
 
 The macOS app is only ad-hoc signed, so after an update the keychain may ask
-again whether Splatno may read the Fio token. This, and an update on a real Mac
+again whether Splatno may read the Fio token (unverified; the app does not
+announce it). This, and an update on a real Mac
 or Windows computer, can be tried only with the release after the first
 one: make a small second release soon after it, and try it before relying on
 updates.
@@ -196,10 +234,39 @@ shell steps of `prepare`, `sign` and `publish` with a fake GitHub and real
 signatures, and checks what they refuse. The job `build` and GitHub itself are
 not covered.
 
+## What protects the updates from a stolen token
+
+- **The workflow's own token, and any token that may neither approve
+  deployments nor administer the repository,** cannot get at the key by
+  itself: not read it, not approve the signing, not change the rules of the
+  environment. Files it puts into a release have no valid signature, so
+  installed apps on macOS and Windows refuse them.
+- **A token that acts as you with those rights is not stopped.** That is your
+  own `gh auth login`, a classic token with the scope `repo`, a fine-grained
+  one with Deployments or Administration (write), or an AI session that works
+  under your login. Through GitHub's API it can approve a waiting run or
+  remove the environment's rules, and so get its own code signed. Unticking
+  the administrators' bypass does not prevent this, because an administrator
+  may edit the rules themselves ([GitHub docs: REST API for deployment
+  environments](https://docs.github.com/en/rest/deployments/environments),
+  [review pending
+  deployments](https://docs.github.com/en/rest/actions/workflow-runs#review-pending-deployments-for-a-workflow-run)).
+  Nothing in `release.yml` can stop it either. What helps is not handing such
+  a token out (step 8 of the setup) and two-factor sign-in on the account.
+- **The first installation, and every one by hand,** trusts what the release
+  page offers. So does every `.deb`, unless you check its signature as above.
+- **A freeze:** whoever can write to releases can mark an older one as the
+  latest or delete the newest. Installed apps then say they are up to date.
+  They never go back to an older version.
+
+This follows from GitHub's documentation (which permission each request needs is
+in the REST API pages above); it was not tried against GitHub.
+
 ## The update key
 
 The private key and its password exist in two places: the GitHub environment
-`release`, and your password manager with an offline copy.
+`release`, and your password manager with an offline copy. Nowhere else; the
+file the key was made in is deleted at the end of the setup.
 
 - **Lost:** no installed app can be updated again. Make a new key, put its
   public half into `tauri.release.conf.json`, release, and install that
@@ -251,11 +318,15 @@ into a chat, a file of the repository or a log.
    npm run tauri -- signer generate -w ~/.tauri/splatno.key
    ```
 
-   Enter a new, strong password when asked. Do not leave out `-w` (the key
+   Enter a new password when asked, one your password manager generated with
+   20 characters or more. Do not leave out `-w` (the key
    would be printed), and do not pass the password with `-p` (it would stay in
-   the shell history).
-2. Keep `~/.tauri/splatno.key` **and** the password in the password manager,
-   plus one offline copy.
+   the shell history). From now until step 6 build nothing on this computer
+   and start no AI session on it: the file could be copied.
+2. Keep the content of `~/.tauri/splatno.key` **and** the password in the
+   password manager, plus one offline copy (a USB stick in a drawer, say).
+   `pbcopy < ~/.tauri/splatno.key` puts the content into the clipboard of a
+   Mac.
 3. Print the public half with `cat ~/.tauri/splatno.key.pub`. This one line
    is safe to share. Put it into `pubkey` in
    `apps/splatno-desktop/src-tauri/tauri.release.conf.json` with a normal
@@ -278,9 +349,43 @@ into a chat, a file of the repository or a log.
 
    The second command asks for the value. The web form (Environments >
    `release` > Add environment secret) works too.
-6. Restrict who can make version tags: Settings > Rules > Rulesets > New tag
+6. Delete the key file, once both copies are checked. Copy the key out of the
+   password manager into the clipboard, then on a Mac:
+
+   ```sh
+   [ "$(pbpaste)" = "$(cat ~/.tauri/splatno.key)" ] && echo "password manager: same"
+   cmp ~/.tauri/splatno.key /Volumes/USB/splatno.key && echo "offline copy: same"
+   ```
+
+   Only if both say "same" (put the real path of the offline copy in):
+
+   ```sh
+   rm ~/.tauri/splatno.key
+   pbcopy < /dev/null
+   ```
+
+   A backup of this computer (Time Machine) made meanwhile may still hold the
+   file. The password protects it there. The public half,
+   `~/.tauri/splatno.key.pub`, may stay.
+7. Restrict who can make version tags: Settings > Rules > Rulesets > New tag
    ruleset, target `v*`, with Restrict creations, Restrict updates and
    Restrict deletions, bypass: Repository admin ([GitHub docs: About
    rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)).
-   Claude sessions act as you, so the real checks are yours: the approval in
-   step 4 and the draft in step 5 of publishing.
+   This does not stop your own tokens, because you are an administrator.
+8. Give AI sessions and tools a token of their own, never your `gh` login: a
+   fine-grained personal access token for this repository only, **without**
+   the permissions Administration (changes the environment's rules),
+   Deployments (approves a waiting run), Environments and Secrets (replace the
+   key) and Workflows. Contents and Pull requests are enough for normal work.
+   A session that works
+   under your own login can do all you can, so do not run one while a release
+   waits for approval.
+9. Make published releases unchangeable: Settings > General > section
+   "Releases" > **Enable release immutability** ([GitHub docs: Preventing
+   changes to your
+   releases](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes)).
+   Check that the setting is there for this repository; it was not tried.
+   According to the docs it locks the files and the tag of releases published
+   from then on, not their notes nor which one is the latest, and it expects
+   what this workflow does: fill a draft, then publish. After publishing
+   v0.2.0, its page should say "Immutable".

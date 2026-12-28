@@ -36,7 +36,9 @@ We choose **option 1**, and option 2 on Linux.
   per start (can be turned off) and on a button. It never installs by itself.
 - `requireSignedVersion` is on, so an old release cannot be offered as new. The
   app also accepts download addresses of this repository only.
-- Before installing it backs up, and it waits until no database work runs.
+- Before installing it backs up if a backup folder is set, and it waits until
+  no database work runs. The window is covered from the press to the end,
+  because the restart would drop what was typed meanwhile.
 - The plugin is used from Rust. The window gets five commands of our own, no
   plugin permission, and the CSP stays as it is.
 - The public key is in `tauri.release.conf.json` only. While it is empty, the
@@ -51,9 +53,17 @@ We choose **option 1**, and option 2 on Linux.
   dependencies.
 
 ## Consequences
-- Positive: fixes reach installed apps with one click; a stolen GitHub token
-  alone cannot produce an update the apps accept.
+- Positive: fixes reach installed apps with one click; the workflow's own
+  token, or another one that may neither approve deployments nor administer
+  the repository, cannot by itself produce an update that the macOS and
+  Windows apps accept.
 - Negative / risks: a third network call, to GitHub, which sees the IP address.
+  A stolen token **with** those rights (Jakub's own `gh` login, a session
+  acting as him) can approve the signing or change the environment's
+  rules, so it can produce such an update; only signing on Jakub's own
+  computer would prevent that. On Linux the app does not check the `.deb`,
+  the user has to (`docs/releasing.md`). A write token can hold updates back
+  by marking an older release as the latest.
   A lost key means a manual reinstall. The signature proves where a file came
   from, not that its dependencies are harmless. The first real update can be
   tried only with the release after 0.2.0.
@@ -70,3 +80,6 @@ We choose **option 1**, and option 2 on Linux.
   https://github.com/jakubkodajek/Buzzdome/blob/main/docs/releasing.md
 - GitHub environments and required reviewers:
   https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments
+- GitHub's API for the environment's rules and for approving a waiting run:
+  https://docs.github.com/en/rest/deployments/environments,
+  https://docs.github.com/en/rest/actions/workflow-runs#review-pending-deployments-for-a-workflow-run
