@@ -7,7 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
-use super::overview::PAYMENT_DUE;
+use super::overview::{PAYMENT_DUE, billed};
 use super::sql;
 use crate::domain::actor::Actor;
 use crate::domain::bank_movement::{
@@ -15,6 +15,7 @@ use crate::domain::bank_movement::{
     NewMovement, PaymentLink,
 };
 use crate::domain::payment_match::{MatchInvoice, MatchKind};
+use crate::domain::received::BankPayments;
 use crate::error::Result;
 use crate::money::Amount;
 
@@ -430,13 +431,12 @@ pub struct MatchData {
 }
 
 pub fn match_data(conn: &Connection) -> Result<MatchData> {
-    let paid_by: HashMap<i64, Uuid> = links(conn)?
-        .into_iter()
-        .map(|link| (link.movement_id, link.invoice_id))
-        .collect();
+    let paid_by = paid_by(conn)?;
+    let movements = movements(conn)?;
+    let payments = BankPayments::new(&movements, &paid_by);
     Ok(MatchData {
-        movements: movements(conn)?,
-        invoices: match_invoices(conn)?,
+        movements,
+        invoices: match_invoices(conn, &payments)?,
         linked: paid_by.keys().copied().collect(),
         paid_by,
         rejected: rejections(conn)?
@@ -446,31 +446,48 @@ pub fn match_data(conn: &Connection) -> Result<MatchData> {
     })
 }
 
-fn match_invoices(conn: &Connection) -> Result<Vec<MatchInvoice>> {
+fn paid_by(conn: &Connection) -> Result<HashMap<i64, Uuid>> {
+    Ok(links(conn)?
+        .into_iter()
+        .map(|link| (link.movement_id, link.invoice_id))
+        .collect())
+}
+
+/// The movements linked to each invoice, for
+/// [`crate::domain::received::Received`].
+pub fn linked_payments(conn: &Connection) -> Result<BankPayments> {
+    let paid_by = paid_by(conn)?;
+    if paid_by.is_empty() {
+        return Ok(BankPayments::default());
+    }
+    Ok(BankPayments::new(&movements(conn)?, &paid_by))
+}
+
+fn match_invoices(conn: &Connection, payments: &BankPayments) -> Result<Vec<MatchInvoice>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT id, kind, number, json_extract(customer_snapshot, '$.name') AS customer_name,
                 status, variable_symbol, total_minor, currency, issue_date,
-                {PAYMENT_DUE} AS payment_due,
-                EXISTS (SELECT 1 FROM bank_payment_links
-                        WHERE bank_payment_links.invoice_id = invoices.id) AS linked
+                paid_at, {PAYMENT_DUE} AS payment_due
          FROM invoices WHERE status <> 'draft'
          ORDER BY kind = 'credit_note', number"
     ))?;
     let rows = stmt.query_map([], |row| {
+        let id = sql::uuid(row, "id")?;
+        let billed = billed(row)?;
         Ok(MatchInvoice {
-            id: sql::uuid(row, "id")?,
-            kind: sql::parse(row, "kind")?,
+            id,
+            kind: billed.kind,
             number: row.get("number")?,
             customer_name: row
                 .get::<_, Option<String>>("customer_name")?
                 .unwrap_or_default(),
-            status: sql::parse(row, "status")?,
+            status: billed.status,
             variable_symbol: row.get("variable_symbol")?,
-            total: Amount::from_minor(row.get("total_minor")?),
-            currency: sql::parse(row, "currency")?,
+            total: billed.total,
+            expected: payments.received(id, billed).expected_from_bank,
+            currency: billed.currency,
             issue_date: row.get("issue_date")?,
             due_date: row.get("payment_due")?,
-            linked: row.get("linked")?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

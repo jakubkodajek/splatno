@@ -14,6 +14,7 @@ use crate::db::documents::{self, DocumentKind};
 use crate::db::{self, Database};
 use crate::domain::actor::Actor;
 use crate::domain::language::Language;
+use crate::domain::received::Billed;
 use crate::error::{Error, Result};
 use crate::output::email::{self, EmailText};
 use crate::output::isdoc;
@@ -156,15 +157,21 @@ pub fn email_text(db: &mut Database, invoice_id: Uuid) -> Result<EmailText> {
 }
 
 /// Ready-to-copy payment reminder for an issued invoice that is still open
-/// (issued or partially paid) and past its due date on `today`.
+/// (issued or partially paid) and past its due date on `today`. It asks for
+/// what is still owed.
 pub fn reminder_text(db: &mut Database, invoice_id: Uuid, today: NaiveDate) -> Result<EmailText> {
-    let invoice = db.read(|tx| {
-        db::invoices::get(tx, invoice_id)?.ok_or_else(|| Error::not_found("invoice", invoice_id))
+    let (invoice, received) = db.read(|tx| {
+        let invoice = db::invoices::get(tx, invoice_id)?
+            .ok_or_else(|| Error::not_found("invoice", invoice_id))?;
+        let payments = db::bank::linked_payments(tx)?;
+        let received = payments.received(invoice_id, Billed::from(&invoice));
+        Ok((invoice, received))
     })?;
     if !invoice.is_overdue(today) {
         return Err(Error::Conflict("invoice_not_overdue"));
     }
-    email::reminder_text(&invoice).ok_or(Error::Conflict("invoice_not_overdue"))
+    email::reminder_for(&invoice, received.outstanding)
+        .ok_or(Error::Conflict("invoice_not_overdue"))
 }
 
 /// Suggested file name for an exported ISDOC, e.g. `faktura-20260001.isdoc`.

@@ -104,6 +104,7 @@ fn one_full_agreement_is_exact() {
             number: "20260001".into(),
             customer_name: "Odběratel s.r.o.".into(),
             total: invoice.totals.total,
+            expected: invoice.totals.total,
             currency: Currency::Czk,
             status: InvoiceStatus::Issued,
             due_date: Some(date(2026, 12, 15)),
@@ -257,18 +258,22 @@ fn two_instalments_end_with_one_payment_date() {
     assert_eq!(only_kind(&mut bench, 1), Some(MatchKind::VsOnly));
     assert_eq!(only_kind(&mut bench, 2), Some(MatchKind::VsOnly));
 
-    // The second one completes the sum.
+    // One of them is a part payment.
     bench
         .confirm(2, invoice.id, MatchKind::VsOnly)
         .expect("confirm");
-    let paid = bench.invoice(invoice.id);
-    assert_eq!(paid.paid_at, Some(date(2026, 12, 12)));
-    // The first one can still be linked by hand.
-    unmatched(&mut bench, 1);
+    let open = bench.invoice(invoice.id);
+    assert_eq!(open.status, InvoiceStatus::PartiallyPaid);
+    assert_eq!(open.paid_at, None);
+    // The other one is now exactly the rest. Confirming it pays the invoice
+    // on its own booking day, although it came first.
+    assert_eq!(only_kind(&mut bench, 1), Some(MatchKind::Exact));
     bench
-        .confirm(1, invoice.id, MatchKind::Manual)
-        .expect("link");
-    assert_eq!(bench.invoice(invoice.id), paid);
+        .confirm(1, invoice.id, MatchKind::Exact)
+        .expect("confirm the rest");
+    let paid = bench.invoice(invoice.id);
+    assert_eq!(paid.status, InvoiceStatus::Paid);
+    assert_eq!(paid.paid_at, Some(date(2026, 12, 8)));
     let payments = bank::invoice_payments(&mut bench.db, Actor::Gui, invoice.id).expect("payments");
     assert_eq!(payments.linked.len(), 2);
 }
@@ -1078,7 +1083,7 @@ fn a_closed_notice_does_not_hide_a_later_reversal() {
     let late = row(1, "2026-12-09", "8500.00").vs(&symbol).order(500);
     bench.sync(&[late.clone(), first.clone(), back.clone()]);
     bench
-        .confirm(1, invoice.id, MatchKind::Manual)
+        .confirm(1, invoice.id, MatchKind::AlreadyPaid)
         .expect("the late payment is not the reversed one");
     assert!(bench.overview().reversed_payments.is_empty());
 

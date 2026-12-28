@@ -105,7 +105,7 @@ fn text(alerts: &PaymentAlerts) -> Option<(String, String)> {
             "{} {}, {}",
             inv.number,
             inv.customer_name,
-            format::money(inv.total, inv.currency, Language::Czech)
+            format::money(inv.outstanding, inv.currency, Language::Czech)
         )
     };
     let deadline = |d: &SendDeadline| {
@@ -168,6 +168,7 @@ mod tests {
             customer_name: "Odběratel s.r.o.".into(),
             due_date: NaiveDate::from_ymd_opt(2026, 11, 1).unwrap_or_default(),
             total: Amount::from_minor(15_200_000),
+            outstanding: Amount::from_minor(15_200_000),
             currency: Currency::Czk,
         }
     }
@@ -196,6 +197,18 @@ mod tests {
         assert_eq!(title, "Po splatnosti: 1, splatné brzy: 1");
         assert!(body.contains("20260003 Odběratel s.r.o."), "{body}");
         assert!(body.contains("20260004"), "{body}");
+    }
+
+    /// After a part payment the notification names what is still owed.
+    #[test]
+    fn a_partly_paid_invoice_is_listed_with_the_rest() {
+        let mut partly_paid = invoice("20260003");
+        partly_paid.outstanding = Amount::from_minor(350_000);
+        let (_, body) = text(&alerts(vec![partly_paid], vec![])).unwrap_or_default();
+        assert_eq!(
+            body.replace('\u{a0}', " "),
+            "20260003 Odběratel s.r.o., 3 500,00 Kč"
+        );
     }
 
     #[test]

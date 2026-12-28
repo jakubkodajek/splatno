@@ -157,8 +157,10 @@ pub fn assignable_invoices(
     Ok(listed.into_iter().map(candidate_view).collect())
 }
 
-/// Links a movement to an invoice and, if the invoice is open, marks it paid
-/// on the booking day. `expected` and `expected_reasons` are the kind and the
+/// Links a movement to an invoice. An open invoice becomes paid on the booking
+/// day if the movement covers what is still owed, otherwise partially paid.
+/// Money in another currency than the invoice's is refused, because the two
+/// cannot be added up. `expected` and `expected_reasons` are the kind and the
 /// reasons the user saw; if either changed since, nothing happens
 /// (`bank_match_changed`). A booking day after `today` is refused for an open
 /// invoice, as in [`invoices::mark_paid`]. A confirmed payment cannot be taken
@@ -195,6 +197,9 @@ pub fn confirm_payment(
         let invoice = find_invoice(&data, invoice_id)
             .filter(|invoice| invoice.is_open() || invoice.is_paid())
             .ok_or(Error::Conflict("invoice_not_payable"))?;
+        if movement.data.currency != invoice.currency.as_str() {
+            return Err(Error::Conflict("bank_movement_other_currency"));
+        }
         let (kind, reasons) = matcher
             .candidates(movement)
             .into_iter()
@@ -207,15 +212,24 @@ pub fn confirm_payment(
         }
 
         db::bank::insert_link(tx, movement_id, invoice_id, kind, actor)?;
-        if invoice.is_open() {
-            let paid_on = movement.data.booked_on;
+        let booked_on = movement.data.booked_on;
+        if invoice.is_open() && movement.data.amount >= invoice.expected {
             invoices::mark_paid_in(
                 tx,
                 actor,
                 invoice_id,
-                paid_on,
+                booked_on,
                 today,
-                &json!({ "paid_on": paid_on, "source": "bank", "movement_id": movement_id }),
+                &json!({ "paid_on": booked_on, "source": "bank", "movement_id": movement_id }),
+            )?;
+        } else if invoice.is_open() {
+            invoices::mark_partially_paid_in(
+                tx,
+                actor,
+                invoice_id,
+                booked_on,
+                today,
+                &json!({ "received_on": booked_on, "source": "bank", "movement_id": movement_id }),
             )?;
         }
         audit(
@@ -349,6 +363,7 @@ fn candidate_view(candidate: Candidate<'_>) -> InvoiceCandidate {
         number: invoice.number.clone(),
         customer_name: invoice.customer_name.clone(),
         total: invoice.total,
+        expected: invoice.expected,
         currency: invoice.currency,
         status: invoice.status,
         due_date: invoice.due_date,

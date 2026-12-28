@@ -419,6 +419,31 @@ fn issue_demo_invoice(db: &mut Database, customer: &Contact, issue_date: &str) -
     issued.number.expect("number")
 }
 
+/// What was received is shown only next to `paid_at`, and bank reversals are
+/// never shown.
+#[test]
+fn received_amounts_are_shown_without_bank_detail() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("splatno.db");
+    let (mut db, customer) = ready_db(&path);
+    let number = issue_demo_invoice(&mut db, &customer, "2026-10-01");
+    drop(db);
+
+    let (_, listed) = call_one(&path, "list_invoices", json!({}));
+    let (_, detail) = call_one(&path, "get_invoice", json!({ "invoice": number }));
+    for invoice in [&listed["invoices"][0], &detail] {
+        assert_eq!(invoice["received"], 0, "{invoice}");
+        assert_eq!(invoice["outstanding"], 100_000, "{invoice}");
+        assert!(invoice.get("payment_reversed").is_none(), "{invoice}");
+    }
+    let (_, overview) = call_one(&path, "get_overview", json!({}));
+    let (_, alerts) = call_one(&path, "list_overdue_invoices", json!({}));
+    for overdue in [&overview["overdue"][0], &alerts["overdue"][0]] {
+        assert_eq!(overdue["number"], number.as_str());
+        assert!(overdue.get("outstanding").is_none(), "{overdue}");
+    }
+}
+
 /// Writes raw bytes to the server and returns the parsed reply lines.
 fn raw_session(db: &Path, input: &[u8]) -> Vec<Value> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_splatno"))

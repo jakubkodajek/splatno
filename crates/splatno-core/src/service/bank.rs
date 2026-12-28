@@ -138,6 +138,9 @@ pub struct InvoiceCandidate {
     pub number: String,
     pub customer_name: String,
     pub total: Amount,
+    /// The amount a payment is compared with: the part of `total` no bank
+    /// payment covers yet. For an open invoice that is what is still owed.
+    pub expected: Amount,
     pub currency: Currency,
     pub status: InvoiceStatus,
     pub due_date: Option<NaiveDate>,

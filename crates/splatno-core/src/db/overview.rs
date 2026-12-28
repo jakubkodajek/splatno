@@ -5,10 +5,12 @@
 //! them yet (deferred from the legal review).
 
 use chrono::NaiveDate;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, params};
 use uuid::Uuid;
 
 use crate::db::sql;
+use crate::domain::invoice::InvoiceStatus;
+use crate::domain::received::{BankPayments, Billed, Received};
 use crate::error::Result;
 use crate::money::{Amount, Currency};
 
@@ -46,23 +48,56 @@ pub fn invoiced_between(
     )
 }
 
-/// Sum of `total_minor` of invoices in `currency` marked paid in `from..=to`
-/// (cash basis: the day the money arrived, not the issue date).
-pub fn paid_between(
-    conn: &Connection,
-    currency: Currency,
-    from: NaiveDate,
-    to: NaiveDate,
-) -> Result<Amount> {
-    sum(
-        conn,
-        "SELECT COALESCE(SUM(total_minor), 0) FROM invoices
-         WHERE status = 'paid' AND currency = ?1
-           AND paid_at BETWEEN ?2 AND ?3",
-        currency,
-        from,
-        to,
-    )
+/// One issued invoice with what was received on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerEntry {
+    pub invoice: Billed,
+    /// The day the payment is due (see `PAYMENT_DUE`).
+    pub payment_due: Option<NaiveDate>,
+    pub received: Received,
+}
+
+/// Every issued invoice in `currency` (no drafts, cancelled ones or credit
+/// notes). Received and owed money is summed from it, because a sum in SQL
+/// could not tell which bank payments were reversed.
+pub fn ledger(conn: &Connection, currency: Currency) -> Result<Vec<LedgerEntry>> {
+    let payments = super::bank::linked_payments(conn)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, kind, status, total_minor, currency, paid_at,
+                {PAYMENT_DUE} AS payment_due
+         FROM invoices
+         WHERE status IN {ISSUED} AND kind = 'invoice' AND currency = ?1"
+    ))?;
+    let rows = stmt.query_map(params![currency.as_str()], |row| {
+        let invoice = billed(row)?;
+        Ok(LedgerEntry {
+            invoice,
+            payment_due: row.get("payment_due")?,
+            received: payments.received(sql::uuid(row, "id")?, invoice),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Reads the columns `kind`, `status`, `total_minor`, `currency` and
+/// `paid_at`.
+pub(super) fn billed(row: &Row<'_>) -> rusqlite::Result<Billed> {
+    Ok(Billed {
+        kind: sql::parse(row, "kind")?,
+        status: sql::parse(row, "status")?,
+        total: Amount::from_minor(row.get("total_minor")?),
+        currency: sql::parse(row, "currency")?,
+        paid_at: row.get("paid_at")?,
+    })
+}
+
+/// Money received in `from..=to` (cash basis: the day it arrived, not the
+/// issue date).
+pub fn received_between(ledger: &[LedgerEntry], from: NaiveDate, to: NaiveDate) -> Amount {
+    ledger
+        .iter()
+        .map(|entry| entry.received.between(from, to))
+        .sum()
 }
 
 /// Sum of the VAT base (`total_base_minor`) of issued invoices in `currency`
@@ -119,26 +154,29 @@ pub fn other_currency_count(
     )?)
 }
 
-/// Total still unpaid and the part of it past its due date, in `currency`.
-pub fn outstanding(conn: &Connection, currency: Currency, today: NaiveDate) -> Result<Outstanding> {
-    Ok(conn.query_row(
-        &format!(
-            "SELECT COALESCE(SUM(total_minor), 0),
-                    COALESCE(SUM(CASE WHEN {PAYMENT_DUE} < ?2 THEN total_minor END), 0),
-                    COUNT(*),
-                    COUNT(CASE WHEN {PAYMENT_DUE} < ?2 THEN 1 END)
-             FROM invoices WHERE status IN {OPEN} AND currency = ?1"
-        ),
-        params![currency.as_str(), today],
-        |row| {
-            Ok(Outstanding {
-                unpaid: Amount::from_minor(row.get(0)?),
-                overdue: Amount::from_minor(row.get(1)?),
-                unpaid_count: row.get(2)?,
-                overdue_count: row.get(3)?,
-            })
-        },
-    )?)
+/// Money still owed and the part of it past its due date. An invoice that is
+/// stored as paid is owed again after the bank took its payment back; it does
+/// not count as overdue, as in [`overdue_invoices`], which goes by the status.
+pub fn outstanding(ledger: &[LedgerEntry], today: NaiveDate) -> Outstanding {
+    let mut sums = Outstanding {
+        unpaid: Amount::ZERO,
+        overdue: Amount::ZERO,
+        unpaid_count: 0,
+        overdue_count: 0,
+    };
+    for entry in ledger {
+        let owed = entry.received.outstanding;
+        let open = entry.invoice.status != InvoiceStatus::Paid;
+        if open || owed > Amount::ZERO {
+            sums.unpaid += owed;
+            sums.unpaid_count += 1;
+        }
+        if open && entry.payment_due.is_some_and(|due| due < today) {
+            sums.overdue += owed;
+            sums.overdue_count += 1;
+        }
+    }
+    sums
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -159,7 +197,29 @@ pub struct OverdueInvoice {
     /// than the printed due date.
     pub due_date: NaiveDate,
     pub total: Amount,
+    /// What is still owed: less than `total` after a part payment.
+    pub outstanding: Amount,
     pub currency: Currency,
+}
+
+/// The columns [`due_invoice`] reads.
+const DUE_COLUMNS: &str = "id, number, json_extract(customer_snapshot, '$.name') AS customer_name,
+                kind, status, total_minor, currency, paid_at";
+
+fn due_invoice(row: &Row<'_>, payments: &BankPayments) -> rusqlite::Result<OverdueInvoice> {
+    let id = sql::uuid(row, "id")?;
+    let invoice = billed(row)?;
+    Ok(OverdueInvoice {
+        id,
+        number: row.get("number")?,
+        customer_name: row
+            .get::<_, Option<String>>("customer_name")?
+            .unwrap_or_default(),
+        due_date: row.get("payment_due")?,
+        total: invoice.total,
+        outstanding: payments.received(id, invoice).outstanding,
+        currency: invoice.currency,
+    })
 }
 
 /// Overdue invoices, oldest due date first.
@@ -168,24 +228,13 @@ pub fn overdue_invoices(
     today: NaiveDate,
     limit: u32,
 ) -> Result<Vec<OverdueInvoice>> {
+    let payments = super::bank::linked_payments(conn)?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, number, json_extract(customer_snapshot, '$.name') AS customer_name,
-                {PAYMENT_DUE} AS payment_due, total_minor, currency
+        "SELECT {DUE_COLUMNS}, {PAYMENT_DUE} AS payment_due
          FROM invoices WHERE status IN {OPEN} AND {PAYMENT_DUE} < ?1
          ORDER BY payment_due, number LIMIT ?2"
     ))?;
-    let rows = stmt.query_map(params![today, limit], |row| {
-        Ok(OverdueInvoice {
-            id: sql::uuid(row, "id")?,
-            number: row.get("number")?,
-            customer_name: row
-                .get::<_, Option<String>>("customer_name")?
-                .unwrap_or_default(),
-            due_date: row.get("payment_due")?,
-            total: Amount::from_minor(row.get("total_minor")?),
-            currency: sql::parse(row, "currency")?,
-        })
-    })?;
+    let rows = stmt.query_map(params![today, limit], |row| due_invoice(row, &payments))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -197,24 +246,13 @@ pub fn open_invoices_due_between(
     to: NaiveDate,
     limit: u32,
 ) -> Result<Vec<OverdueInvoice>> {
+    let payments = super::bank::linked_payments(conn)?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, number, json_extract(customer_snapshot, '$.name') AS customer_name,
-                {PAYMENT_DUE} AS payment_due, total_minor, currency
+        "SELECT {DUE_COLUMNS}, {PAYMENT_DUE} AS payment_due
          FROM invoices WHERE status IN {OPEN} AND {PAYMENT_DUE} BETWEEN ?1 AND ?2
          ORDER BY payment_due, number LIMIT ?3"
     ))?;
-    let rows = stmt.query_map(params![from, to, limit], |row| {
-        Ok(OverdueInvoice {
-            id: sql::uuid(row, "id")?,
-            number: row.get("number")?,
-            customer_name: row
-                .get::<_, Option<String>>("customer_name")?
-                .unwrap_or_default(),
-            due_date: row.get("payment_due")?,
-            total: Amount::from_minor(row.get("total_minor")?),
-            currency: sql::parse(row, "currency")?,
-        })
-    })?;
+    let rows = stmt.query_map(params![from, to, limit], |row| due_invoice(row, &payments))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

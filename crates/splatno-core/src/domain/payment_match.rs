@@ -26,8 +26,9 @@ text_enum! {
         VsOnly => "vs_only",
         /// No usable variable symbol; only amount and currency agree.
         AmountOnly => "amount_only",
-        /// Fits an invoice that was marked paid by hand. Confirming only
-        /// links the two.
+        /// Fits what an invoice that is paid already still misses from the
+        /// bank: it was marked paid by hand, or the bank took its payment
+        /// back. Confirming only links the two.
         AlreadyPaid => "already_paid",
         /// No rule suggests the pair; the user chose it.
         Manual => "manual",
@@ -60,14 +61,16 @@ pub struct MatchInvoice {
     pub status: InvoiceStatus,
     pub variable_symbol: Option<String>,
     pub total: Amount,
+    /// The part of `total` no bank payment covers yet
+    /// ([`crate::domain::received::Received::expected_from_bank`]). A payment
+    /// that fits has this amount: after a part payment that is the rest.
+    pub expected: Amount,
     pub currency: Currency,
     pub issue_date: Option<NaiveDate>,
     /// The day the payment is expected
     /// ([`crate::domain::invoice::Invoice::payment_due`]), not always the
     /// printed one.
     pub due_date: Option<NaiveDate>,
-    /// A bank movement is linked to it.
-    pub linked: bool,
 }
 
 impl MatchInvoice {
@@ -86,7 +89,7 @@ impl MatchInvoice {
     }
 
     fn agrees_on_money(&self, movement: &BankMovement) -> bool {
-        self.total == movement.data.amount && self.currency.as_str() == movement.data.currency
+        self.expected == movement.data.amount && self.currency.as_str() == movement.data.currency
     }
 }
 
@@ -119,7 +122,7 @@ pub fn comparable_symbol(raw: Option<&str>) -> Option<&str> {
 /// were stored: a movement that arrives later, whatever its booking day, never
 /// changes an earlier pair, on which the user may have acted. A transfer and
 /// its fee share the order too, but their amounts are not opposite.
-fn find_reversed(movements: &[BankMovement]) -> HashSet<i64> {
+pub(crate) fn reversed_movements(movements: &[BankMovement]) -> HashSet<i64> {
     type Key<'a> = (i64, &'a str, &'a str, u64);
     let mut groups: HashMap<Key<'_>, (Vec<&BankMovement>, Vec<&BankMovement>)> = HashMap::new();
     for movement in movements {
@@ -182,7 +185,7 @@ impl<'a> Matcher<'a> {
             invoices,
             linked,
             rejected,
-            reversed: find_reversed(movements),
+            reversed: reversed_movements(movements),
             competing: HashMap::new(),
             by_symbol,
         };
@@ -247,8 +250,9 @@ impl<'a> Matcher<'a> {
                 .map(|invoice| self.full_agreement(movement, invoice, several_invoices))
                 .collect();
         }
-        // 2. The same, but the invoice was already marked paid by hand.
-        let paid = pick(&|i| i.is_paid() && !i.linked && i.agrees_on_money(movement));
+        // 2. The same, but the invoice is paid already. One the bank paid in
+        // full expects nothing more, so it never agrees.
+        let paid = pick(&|i| i.is_paid() && i.agrees_on_money(movement));
         if !paid.is_empty() {
             return suggest(paid, MatchKind::AlreadyPaid);
         }

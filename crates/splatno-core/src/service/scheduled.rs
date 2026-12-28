@@ -160,7 +160,7 @@ fn list_payments(db: &mut Database, today: NaiveDate, log: &Log<'_>) -> bool {
             inv.number,
             inv.customer_name,
             inv.due_date,
-            money(inv.total, inv.currency)
+            money(inv.outstanding, inv.currency)
         ));
     };
     for inv in &alerts.overdue {

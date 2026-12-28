@@ -37,7 +37,7 @@ pub struct ObligationsReport {
     /// True when `year` has no parameters of its own and another year's
     /// were used; the figures are then rougher than usual.
     pub params_estimated: bool,
-    /// CZK received on invoices in `year`.
+    /// CZK received on invoices in `year` ([`crate::domain::received`]).
     pub income: Amount,
     pub estimate: YearEstimate,
     /// Deadlines from `today` to `today + REPORT_HORIZON_DAYS`.
@@ -79,7 +79,7 @@ pub fn obligations(db: &mut Database, today: NaiveDate, year: i32) -> Result<Obl
         let expense_rate = db::profile::get(tx)?
             .map(|profile| profile.expense_rate)
             .unwrap_or_default();
-        let income = q::paid_between(tx, BASE_CURRENCY, year_start, year_end)?;
+        let income = q::received_between(&q::ledger(tx, BASE_CURRENCY)?, year_start, year_end);
         let mut estimate = calc::estimate(&settings, expense_rate, income, year, lookup.params)?;
         if today <= year_end {
             estimate = estimate.for_unfinished_year();

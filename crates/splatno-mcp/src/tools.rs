@@ -79,8 +79,10 @@ const TOOLS: &[Tool] = &[
         name: "list_invoices",
         title: "List invoices",
         description: "Invoices newest first, one page. Each row has id, number (none for \
-            drafts), status, overdue, customer_name, issue_date, due_date, paid_at, total \
-            (minor units) and currency. Unpaid issued invoices have status 'issued'.",
+            drafts), status, overdue, customer_name, issue_date, due_date, paid_at, total, \
+            received, outstanding (minor units) and currency. Unpaid issued invoices have \
+            status 'issued', partly paid ones 'partially_paid'; `outstanding` is what is \
+            still owed.",
         schema: list_invoices_schema,
         read_only: true,
         open_world: false,
@@ -490,7 +492,9 @@ fn splatno_guide(_ctx: &mut Context, arguments: Value) -> Outcome {
 fn get_overview(ctx: &mut Context, arguments: Value) -> Outcome {
     args::<NoArgs>(arguments)?;
     let today = today(ctx)?;
-    to_json(&service::overview::dashboard(&mut ctx.db, today)?)
+    let mut overview = to_json(&service::overview::dashboard(&mut ctx.db, today)?)?;
+    hide_outstanding(&mut overview["overdue"]);
+    Ok(overview)
 }
 
 #[derive(Debug, Deserialize)]
@@ -519,6 +523,10 @@ fn list_invoices(ctx: &mut Context, arguments: Value) -> Outcome {
     };
     let today = today(ctx)?;
     let invoices = service::queries::invoice_summaries(&mut ctx.db, &filter, today)?;
+    let mut invoices = to_json(&invoices)?;
+    for row in rows(&mut invoices) {
+        hide_reversal(row);
+    }
     Ok(json!({ "today": today, "invoices": invoices }))
 }
 
@@ -535,7 +543,35 @@ fn list_overdue_invoices(ctx: &mut Context, arguments: Value) -> Outcome {
             Ok(row)
         })
         .collect::<Result<_, serde_json::Error>>()?;
-    Ok(json!({ "today": today, "overdue": overdue, "due_soon": alerts.due_soon }))
+    let mut overdue = Value::Array(overdue);
+    let mut due_soon = to_json(&alerts.due_soon)?;
+    hide_outstanding(&mut overdue);
+    hide_outstanding(&mut due_soon);
+    Ok(json!({ "today": today, "overdue": overdue, "due_soon": due_soon }))
+}
+
+// AI clients get no bank detail. What was received on an invoice is shown
+// only next to its `paid_at` (list_invoices, get_invoice), and that the bank
+// took a payment back is never shown.
+
+fn rows(list: &mut Value) -> impl Iterator<Item = &mut Value> {
+    list.as_array_mut().into_iter().flatten()
+}
+
+fn hide_outstanding(invoices: &mut Value) {
+    for row in rows(invoices) {
+        remove(row, "outstanding");
+    }
+}
+
+fn hide_reversal(invoice: &mut Value) {
+    remove(invoice, "payment_reversed");
+}
+
+fn remove(object: &mut Value, key: &str) {
+    if let Some(fields) = object.as_object_mut() {
+        fields.remove(key);
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -549,7 +585,9 @@ fn get_invoice(ctx: &mut Context, arguments: Value) -> Outcome {
     let a: InvoiceRef = args(arguments)?;
     let id = service::invoices::find(&ctx.db, &a.invoice)?.id;
     let today = today(ctx)?;
-    to_json(&service::queries::invoice_detail(&mut ctx.db, id, today)?)
+    let mut detail = to_json(&service::queries::invoice_detail(&mut ctx.db, id, today)?)?;
+    hide_reversal(&mut detail);
+    Ok(detail)
 }
 
 fn get_invoice_email_text(ctx: &mut Context, arguments: Value) -> Outcome {
