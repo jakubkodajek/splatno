@@ -7,13 +7,17 @@
   import Icon from "./components/Icon.svelte";
   import Logo from "./components/Logo.svelte";
   import ThemeSwitch from "./components/ThemeSwitch.svelte";
+  import UpdateProgress from "./components/UpdateProgress.svelte";
+  import UpdateSection from "./components/UpdateSection.svelte";
   import { actionError } from "./lib/actionError.svelte";
   import type { IconName } from "./lib/icons";
   import { api } from "./lib/api";
   import { errorMessage, i18n } from "./lib/i18n/index.svelte";
   import { refresh } from "./lib/refresh.svelte";
   import { router, type Route } from "./lib/router.svelte";
+  import { openSection } from "./lib/settingsSection";
   import type { AppInfo } from "./lib/types";
+  import { updates } from "./lib/updates.svelte";
   import Approvals from "./screens/Approvals.svelte";
   import Contacts from "./screens/Contacts.svelte";
   import Dashboard from "./screens/Dashboard.svelte";
@@ -64,6 +68,8 @@
 
   onMount(async () => {
     info = await api.appInfo();
+    // Follows the check the app makes when it starts.
+    await updates.load();
   });
 
   // Reload the approvals count whenever a screen reports a change.
@@ -97,6 +103,8 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
+    // `inert` below does not stop shortcuts: they are heard on the window.
+    if (updates.installing) return;
     // Without an open database there is no screen to go to.
     if (!info || info.db_error) return;
     const mod = event.ctrlKey || event.metaKey;
@@ -126,15 +134,16 @@
 <svelte:window {onkeydown} />
 
 {#if info?.db_error}
-  <main class="fatal">
+  <main class="fatal" inert={updates.installing}>
     <h1>{i18n.m.app.dbErrorTitle}</h1>
     <p>{errorMessage({ code: info.db_error, issues: [] })}</p>
     {#if info.db_path}
       <p class="muted">{i18n.m.app.dbErrorPath}: <span class="mono">{info.db_path}</span></p>
     {/if}
+    <UpdateSection version={info.version} closed />
   </main>
 {:else if info}
-  <div class="layout">
+  <div class="layout" inert={updates.installing}>
     <nav aria-label={i18n.m.app.name}>
       <div class="brand">
         <Logo />
@@ -158,6 +167,19 @@
         {/each}
       </ul>
       <div class="foot">
+        <!-- Always there: a live region announces only changes. -->
+        <div class="notice" role="status">
+          {#if updates.status?.version}
+            <button class="update" onclick={() => openSection("updates")}>
+              <Icon name="update" size={16} />
+              <span class="label">
+                {updates.status.phase === "failed"
+                  ? i18n.m.updates.noticeFailed
+                  : i18n.m.updates.notice(updates.status.version)}
+              </span>
+            </button>
+          {/if}
+        </div>
         <button class="palette" onclick={() => (paletteOpen = true)}>
           <Icon name="search" size={16} />
           <span class="label">{i18n.m.palette.open}</span>
@@ -191,9 +213,12 @@
       {/if}
     </main>
   </div>
-  {#if paletteOpen}
+  {#if paletteOpen && !updates.installing}
     <CommandPalette {commands} onclose={() => (paletteOpen = false)} />
   {/if}
+{/if}
+{#if updates.installing}
+  <UpdateProgress />
 {/if}
 
 <style>
@@ -270,12 +295,22 @@
     flex-direction: column;
     gap: var(--space-3);
   }
+  /* Without a notice it takes no room, not even the gap. */
+  .notice:empty {
+    margin-bottom: calc(-1 * var(--space-3));
+  }
   .palette {
     width: 100%;
     justify-content: flex-start;
     gap: var(--space-2);
     color: var(--text-muted);
     font-weight: var(--weight-regular);
+    padding: 0 var(--space-3);
+  }
+  .update {
+    width: 100%;
+    justify-content: flex-start;
+    color: var(--accent);
     padding: 0 var(--space-3);
   }
   main {

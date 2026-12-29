@@ -104,6 +104,11 @@ installers contain only the desktop app; there the same command is
 `splatno-desktop run-due`, which opens no window. The app also does this work
 each time it starts.
 
+Installers are on the repository's Releases page. An installed app looks there
+for a new version when it starts (Nastavení > Aktualizace turns that off) and
+installs it on macOS and Windows when you press the button
+([docs/releasing.md](docs/releasing.md)).
+
 A computer that was off catches up on the next run (at most 12 drafts per
 template per run). An occurrence never gets a second draft, even if you
 deleted the first one.

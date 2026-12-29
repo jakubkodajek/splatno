@@ -1,7 +1,8 @@
 //! The open database, shared by all commands.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use splatno_core::backup::{self, DueBackup};
 use splatno_core::bank::fio::HttpTransport;
@@ -30,6 +31,85 @@ pub struct AppState {
     /// background, until one goes well. Settings shows it; without it a
     /// failing daily backup would only be in the log.
     backup_problem: Mutex<Option<&'static str>>,
+    gate: Gate,
+}
+
+/// Lets an install wait until no command works with the database, and keeps
+/// new ones out while it runs: on Windows the installer ends this process,
+/// which would cut a backup or a bank download off in the middle.
+///
+/// It counts instead of locking, because work nests (a bank sync holds its
+/// own connection and uses the shared one). Work may therefore still begin
+/// while an install waits. Other processes (the CLI, `mcp`) are outside; if
+/// one is killed, SQLite rolls its open transaction back.
+#[derive(Debug, Default)]
+struct Gate {
+    work: Mutex<Work>,
+    changed: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct Work {
+    running: usize,
+    installing: bool,
+}
+
+/// One piece of running work; ends when dropped, also by a panic.
+struct Running<'a>(&'a Gate);
+
+/// Reopens the gate when dropped, unless the install succeeded.
+struct Closed<'a> {
+    gate: &'a Gate,
+    installed: bool,
+}
+
+impl Gate {
+    /// The count is right even after a panic, so a poisoned lock is fine.
+    fn lock(&self) -> MutexGuard<'_, Work> {
+        self.work.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn enter(&self) -> CommandResult<Running<'_>> {
+        let mut work = self.lock();
+        if work.installing {
+            return Err(CommandError::code("update_installing"));
+        }
+        work.running += 1;
+        Ok(Running(self))
+    }
+
+    fn close(&self, limit: Duration) -> CommandResult<Closed<'_>> {
+        let (mut work, _) = self
+            .changed
+            .wait_timeout_while(self.lock(), limit, |work| work.running > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        if work.running > 0 {
+            return Err(CommandError::code("update_busy"));
+        }
+        if work.installing {
+            return Err(CommandError::code("update_installing"));
+        }
+        work.installing = true;
+        Ok(Closed {
+            gate: self,
+            installed: false,
+        })
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.lock().running -= 1;
+        self.0.changed.notify_all();
+    }
+}
+
+impl Drop for Closed<'_> {
+    fn drop(&mut self) {
+        if !self.installed {
+            self.gate.lock().installing = false;
+        }
+    }
 }
 
 /// The backup was written, but it holds data that fail their check.
@@ -67,6 +147,7 @@ impl AppState {
             db_path,
             db: Mutex::new(db),
             backup_problem: Mutex::new(None),
+            gate: Gate::default(),
         }
     }
 
@@ -95,6 +176,7 @@ impl AppState {
         &self,
         f: impl FnOnce(&mut Database) -> CommandResult<T>,
     ) -> CommandResult<T> {
+        let _running = self.gate.enter()?;
         let mut guard = self.db.lock().map_err(|_| CommandError::code("internal"))?;
         match guard.as_mut() {
             Ok(db) => f(db),
@@ -111,6 +193,7 @@ impl AppState {
         &self,
         f: impl FnOnce(&mut Database) -> CommandResult<T>,
     ) -> CommandResult<T> {
+        let _running = self.gate.enter()?;
         if let Some(code) = self.open_error() {
             return Err(CommandError::code(&code));
         }
@@ -119,6 +202,21 @@ impl AppState {
             .as_ref()
             .ok_or_else(|| CommandError::code("no_data_dir"))?;
         f(&mut Database::open(path)?)
+    }
+
+    /// Runs `install` once no command works with the database, waiting for
+    /// that up to `limit` (`update_busy`). Meanwhile commands are refused
+    /// with `update_installing`; after a failure they work again, after a
+    /// success they do not, because the app is about to restart.
+    pub fn install_exclusively<T>(
+        &self,
+        limit: Duration,
+        install: impl FnOnce() -> CommandResult<T>,
+    ) -> CommandResult<T> {
+        let mut closed = self.gate.close(limit)?;
+        let result = install();
+        closed.installed = result.is_ok();
+        result
     }
 
     /// Downloads new movements of the connected accounts when the app
@@ -239,7 +337,14 @@ fn due_backup(db: &Database) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     use super::*;
+
+    /// How long an install waits for running work.
+    const SOON: Duration = Duration::from_secs(5);
 
     /// A new folder in the system's temporary folder, removed at the end.
     struct TempFolder(PathBuf);
@@ -329,5 +434,87 @@ mod tests {
         let state = AppState::open(None);
         let error = state.with_own_db(|_| Ok(())).expect_err("no database");
         assert_eq!(error.code, "no_data_dir");
+    }
+
+    #[test]
+    fn during_an_install_no_command_touches_the_database() {
+        let folder = TempFolder::new();
+        let state = AppState::open(Some(folder.0.join("splatno.db")));
+        let failed = state.install_exclusively(SOON, || {
+            let shared = state.with_db(|_| Ok(())).expect_err("shared connection");
+            assert_eq!(shared.code, "update_installing");
+            let own = state.with_own_db(|_| Ok(())).expect_err("own connection");
+            assert_eq!(own.code, "update_installing");
+            Err::<(), _>(CommandError::code("update_install_failed"))
+        });
+        assert_eq!(failed.expect_err("passed on").code, "update_install_failed");
+        // The app goes on after a failure.
+        state.with_db(|_| Ok(())).expect("shared connection");
+        state.with_own_db(|_| Ok(())).expect("own connection");
+    }
+
+    /// A sync holds its own connection and uses the shared one inside. It
+    /// has to finish even when an install is already waiting for it.
+    #[test]
+    fn a_waiting_install_lets_nested_work_finish() {
+        let folder = TempFolder::new();
+        let state = AppState::open(Some(folder.0.join("splatno.db")));
+        let finished = AtomicBool::new(false);
+        let (started, working) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                state
+                    .with_own_db(|_| {
+                        started.send(()).expect("the test waits");
+                        // Time for the install to begin waiting.
+                        std::thread::sleep(Duration::from_millis(200));
+                        state.with_db(|_| Ok(()))?;
+                        finished.store(true, Ordering::SeqCst);
+                        Ok(())
+                    })
+                    .expect("nested work");
+            });
+            working.recv().expect("started");
+            state
+                .install_exclusively(SOON, || {
+                    assert!(finished.load(Ordering::SeqCst), "installed too early");
+                    Ok(())
+                })
+                .expect("free in the end");
+        });
+    }
+
+    #[test]
+    fn an_install_gives_up_when_work_does_not_end() {
+        let folder = TempFolder::new();
+        let state = AppState::open(Some(folder.0.join("splatno.db")));
+        state
+            .with_own_db(|_| {
+                let error = state
+                    .install_exclusively(Duration::from_millis(50), || -> CommandResult<()> {
+                        panic!("installed over running work")
+                    })
+                    .expect_err("busy");
+                assert_eq!(error.code, "update_busy");
+                state.with_db(|_| Ok(()))
+            })
+            .expect("the work goes on");
+    }
+
+    /// Work that failed or panicked counts as ended.
+    #[test]
+    fn failed_work_does_not_block_an_install() {
+        let folder = TempFolder::new();
+        let state = AppState::open(Some(folder.0.join("splatno.db")));
+        state
+            .with_own_db(|_| Err::<(), _>(CommandError::code("internal")))
+            .expect_err("failed");
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = state.with_own_db(|_| -> CommandResult<()> { panic!("on purpose") });
+        }));
+        assert!(panicked.is_err());
+        state
+            .install_exclusively(Duration::from_millis(50), || Ok(()))
+            .expect("nothing runs");
     }
 }

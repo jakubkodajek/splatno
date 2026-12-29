@@ -9,6 +9,7 @@
 //! | profile, VAT mode, bank accounts          | yes | yes | no  |
 //! | backup settings, backup, restore, export  | yes | yes | no  |
 //! | obligation settings                       | yes | yes | no  |
+//! | update settings (check on start)          | yes | yes | no  |
 //! | create / update contacts                  | yes | yes | yes |
 //! | import / delete / assign invoice designs  | yes | yes | no  |
 //! | create / update / duplicate drafts        | yes | yes | yes |

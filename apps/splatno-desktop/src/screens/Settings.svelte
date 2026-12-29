@@ -7,10 +7,12 @@
   import ErrorBox from "../components/ErrorBox.svelte";
   import TagManager from "../components/TagManager.svelte";
   import ThemeSwitch from "../components/ThemeSwitch.svelte";
+  import UpdateSection from "../components/UpdateSection.svelte";
   import { api } from "../lib/api";
   import { date, localToday, minorToInput } from "../lib/format";
   import { i18n, issueMessage } from "../lib/i18n/index.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
+  import { revealSection } from "../lib/settingsSection";
   import type {
     ExpenseRate,
     AppInfo,
@@ -40,6 +42,8 @@
   let errors = $state<Record<string, CommandError | null>>({});
   let errorBoxes = $state<Record<string, ErrorBox | undefined>>({});
   let notices = $state<Record<string, boolean>>({});
+  /** Counts saves of the backup folder, which the update section speaks of. */
+  let backupSaves = $state(0);
 
   function blankAccount(): NewBankAccount {
     return {
@@ -102,12 +106,8 @@
   $effect(() => {
     Promise.all([load(), loadConnections(), loadObligations()]).then(() => {
       if (section) {
-        // Wait for the section to render, bring it into view and move the
-        // keyboard focus to its heading, so Tab continues inside it.
-        requestAnimationFrame(() => {
-          document.getElementById(`settings-${section}`)?.scrollIntoView();
-          document.getElementById(`settings-${section}-title`)?.focus({ preventScroll: true });
-        });
+        // Wait for the section to render.
+        requestAnimationFrame(() => revealSection(section));
       }
     });
   });
@@ -503,7 +503,7 @@
     </section>
   {/if}
   <DesignsSection />
-  <BackupSection />
+  <BackupSection onsaved={() => (backupSaves += 1)} />
 
   <section>
     <h2>{m.appearance}</h2>
@@ -519,6 +519,8 @@
     </div>
     <p class="hint">{m.laterNote}</p>
   </section>
+
+  <UpdateSection version={info.version} {backupSaves} />
 
   <section>
     <h2>{m.data}</h2>

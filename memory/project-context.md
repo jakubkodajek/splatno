@@ -13,7 +13,8 @@
   with PDF/A + QR Platba, mark paid by hand, dashboard, backups, export,
   recurring templates (F16, pulled forward), desktop app, local MCP server
   (`splatno mcp`, stdio; AI drafts and requests, Jakub issues and marks
-  paid), read-only Fio bank sync with payment matching (`docs/bank-sync.md`).
+  paid), read-only Fio bank sync with payment matching (`docs/bank-sync.md`),
+  in-app updates (`docs/releasing.md`, ADR-0004).
 - **Deferred:** Moneta, statement-file import, payment orders.
 - **Not needed now:** expenses (F18).
 - **Later (v1/v2 in code comments):** credit notes (F6), EUR invoices (F7),
@@ -24,7 +25,8 @@
 - Runs on Linux, Windows and macOS; one SQLite file shared by the desktop
   app, the CLI, the MCP server (`splatno mcp`) and the OS scheduler.
 - No server, no listening port, no telemetry; the only network calls are
-  ARES and the Fio API (read-only). The MCP server is a child process of the AI client over stdio.
+  ARES, the Fio API (read-only) and this repository's GitHub releases
+  (updates of the desktop app, Jakub 2026-12-28). The MCP server is a child process of the AI client over stdio.
 - Czech law: fields per VAT mode, gap-free numbering, 10-year retention.
   Sources and the rule table: `.claude/skills/splatno-legal-rules/`.
 - Hand-editable code: plain SQL, small modules, doc comments that say why.

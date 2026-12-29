@@ -37,5 +37,8 @@ splatno-export-*/
 /snapshots/
 /documents/
 
+# Python caches (scripts/)
+__pycache__/
+
 # AI agent scratch space (plans, findings, repros)
 /.work/

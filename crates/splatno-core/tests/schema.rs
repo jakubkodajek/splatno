@@ -665,6 +665,7 @@ fn version_9_file_with_issued_invoices_migrates_to_no_replace() {
              DROP TRIGGER invoice_lines_no_replace_update;
              DROP TRIGGER invoice_documents_no_replace;
              DROP TRIGGER audit_log_no_replace;
+             DROP TABLE IF EXISTS update_settings;
              PRAGMA user_version = 9;",
         )
         .expect("back to version 9");
@@ -717,4 +718,81 @@ fn version_9_file_with_issued_invoices_migrates_to_no_replace() {
     let next = service::issuing::issue_invoice(&mut db, Actor::Gui, open_draft.id, today())
         .expect("issue after the upgrade");
     assert_ne!(next.number, issued.number);
+}
+
+/// The update setting is one row with an on/off value.
+#[test]
+fn update_settings_checks() {
+    let db = Database::open_in_memory().expect("open");
+    let conn = db.conn();
+    conn.execute(
+        "INSERT INTO update_settings (id, updated_at) VALUES (1, '2026-12-28T00:00:00Z')",
+        [],
+    )
+    .expect("valid row");
+    let on: bool = conn
+        .query_row("SELECT check_on_start FROM update_settings", [], |row| {
+            row.get(0)
+        })
+        .expect("read");
+    assert!(on, "on by default");
+    for (sql, why) in [
+        (
+            "UPDATE update_settings SET check_on_start = 2",
+            "not a flag",
+        ),
+        (
+            "UPDATE update_settings SET check_on_start = -1",
+            "not a flag",
+        ),
+        (
+            "UPDATE update_settings SET check_on_start = NULL",
+            "no value",
+        ),
+        (
+            "UPDATE update_settings SET check_on_start = 'yes'",
+            "a text",
+        ),
+        ("UPDATE update_settings SET updated_at = NULL", "no time"),
+        (
+            "INSERT INTO update_settings (id, updated_at) VALUES (2, 'x')",
+            "a second row",
+        ),
+    ] {
+        assert!(conn.execute(sql, []).is_err(), "{why}: {sql}");
+    }
+}
+
+/// A file at version 10 (before the updates) gains the table and keeps its
+/// invoices, still locked.
+#[test]
+fn version_10_file_migrates_to_update_settings() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("splatno.db");
+    let (mut db, customer) = ready_db_at(&path);
+    let draft = demo_draft(&mut db, Actor::Gui, &customer);
+    let issued =
+        service::issuing::issue_invoice(&mut db, Actor::Gui, draft.id, today()).expect("issue");
+    db.conn()
+        .execute_batch("DROP TABLE IF EXISTS update_settings; PRAGMA user_version = 10;")
+        .expect("back to version 10");
+    assert_eq!(
+        db::migrations::schema_of(db.conn()).expect("schema"),
+        db::migrations::expected_schema(10).expect("version 10"),
+    );
+    drop(db);
+
+    let db = Database::open(&path).expect("migrate");
+    assert_eq!(db.schema_version().expect("version"), LATEST_VERSION);
+    let rows: i64 = db
+        .conn()
+        .query_row("SELECT count(*) FROM update_settings", [], |row| row.get(0))
+        .expect("the new table");
+    assert_eq!(rows, 0, "never saved, so the defaults apply");
+    let kept = db::invoices::get(db.conn(), issued.id).expect("get");
+    assert_eq!(kept, Some(issued.clone()));
+    assert_locked(db.conn().execute(
+        "UPDATE invoices SET note = 'x' WHERE id = ?1",
+        params![issued.id.to_string()],
+    ));
 }

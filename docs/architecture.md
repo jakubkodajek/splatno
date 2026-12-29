@@ -119,8 +119,10 @@ transaction, changing no printed field. `Actor::Mcp` is refused everywhere in `s
 | `crates/splatno-core/tests/` | integration tests on real SQLite files | `common/mod.rs` builds a demo profile and contact. |
 | `crates/splatno-cli` | `splatno` binary: `init`, `info`, `export-pdf`, `email-text`, `backup`, `export`, `run-due`, `recurring`, `obligations` (JSON), `design`, `bank` | stdout for output only; `run-due` is for the OS scheduler (`docs/scheduling.md`). |
 | `apps/splatno-desktop/src-tauri` | Tauri 2 commands, one module per screen in `src/commands/`; `forms.rs` parses typed text into core input | Always `Actor::Gui`. A command needs `build.rs`, `generate_handler!` and `permissions/app.toml`. |
+| `apps/splatno-desktop/src-tauri/src/updates.rs` | in-app updates: state, order of an install (download, backup, wait, install), checks of the address, the version and the notes; the Tauri updater plugin behind the trait `Source` | Release builds with a key only; Linux gets a link. An install closes the gate in `state.rs`, so no command works with the database meanwhile. Core keeps only the on/off setting. ADR-0004, `docs/releasing.md`. |
 | `apps/splatno-desktop/src` | Svelte 5 + TypeScript screens; `lib/api.ts` is the only `invoke` caller; `lib/i18n/cs.ts` holds every string and the wording of core error codes | No business logic; colours from `styles/tokens.css`; strict CSP. |
 | `deny.toml` | allowed licences, sources, advisories | `cargo deny check`. |
+| `.github/workflows/release.yml` | builds, signs and drafts a release for a `v*` tag | `docs/releasing.md`; `scripts/test_release.py` runs its shell steps. |
 | `.github/workflows/ci.yml` | fmt, clippy + test on 3 OS, MSRV, cargo-deny; weekly on main | Actions pinned to SHAs; docs-only PRs skip the Rust jobs; only main saves caches. |
 
 ## Invariants (do not break these)
@@ -182,7 +184,8 @@ load skills can read them as plain checklists.
 - Output tests (`tests/documents.rs`): SPAYD strings, QR, the stored PDF
   and its text extracted with `pdf-extract`, preview, export, e-mail text.
 - Desktop frontend: `svelte-check --fail-on-warnings`, the WCAG contrast
-  check of the design tokens, the production build (CI `frontend` job).
+  check of the design tokens, the order of the updater's answers
+  (`scripts/check-updates.mjs`), the production build (CI `frontend` job).
 - CI on every push to main, every PR (except docs-only ones) and weekly:
   rustfmt, clippy with `-D warnings`, tests on Linux, Windows and macOS,
   MSRV check, cargo-deny.
@@ -199,10 +202,11 @@ load skills can read them as plain checklists.
   tools (`tools.rs`) call `service` with `Actor::Mcp`; GUI-only actions are
   neither listed nor allowed by core. ADR-0002 explains why the protocol is
   written by hand.
-- **Network:** two calls only, both off the UI thread and outside any
-  transaction: the ARES lookup (F2, `ares::fetch`) and, for an account the
-  user connected, the Fio API (`bank::fio`). No telemetry, no listening
-  ports.
+- **Network:** three calls only, all off the UI thread and outside any
+  transaction: the ARES lookup (F2, `ares::fetch`), for an account the
+  user connected the Fio API (`bank::fio`), and in a release build of the
+  desktop app this repository's GitHub releases (updates, ADR-0004). No
+  telemetry, no listening ports.
 - **Secrets:** the Fio token lives only in the OS keychain
   (`splatno-keychain`), never in the database, files, logs or errors.
 - **Languages:** UI in Czech and English, invoices in Czech or English

@@ -26,5 +26,6 @@ pub mod tag;
 pub mod tax_ids;
 pub mod text;
 pub mod totals;
+pub mod update_settings;
 pub mod validation;
 pub mod vat;

@@ -43,6 +43,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         json!({ "version": env!("CARGO_PKG_VERSION"), "db_path": db_path.display().to_string(),
                 "db_error": null, "today": today }),
     );
+    // An installed release that has found nothing newer; this example has no
+    // updater. `screenshots.mjs` makes the other states from it.
+    f.insert(
+        "update_status".into(),
+        json!({ "phase": "up_to_date", "version": null, "notes": null,
+                "checked_at": today.and_hms_opt(8, 0, 0).map(|time| time.and_utc()),
+                "error": null, "backup_failed": false, "downloaded": 0, "total": null,
+                "configured": true, "self_install": true,
+                "check_on_start": settings::update_settings(&db)?.check_on_start }),
+    );
     f.insert(
         "get_dashboard".into(),
         serde_json::to_value(overview::dashboard(&mut db, today)?)?,

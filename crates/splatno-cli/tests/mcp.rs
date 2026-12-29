@@ -192,7 +192,18 @@ fn tools_list_has_no_gui_only_actions() {
         );
     }
     for forbidden in [
-        "issue", "approve", "reject", "delete", "paid", "backup", "export",
+        "issue",
+        "approve",
+        "reject",
+        "delete",
+        "paid",
+        "backup",
+        "export",
+        // The updater of the desktop app (ADR-0004).
+        "install",
+        "update_app",
+        "update_check",
+        "for_update",
     ] {
         assert!(
             !names

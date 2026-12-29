@@ -72,6 +72,11 @@ const COMMANDS: &[&str] = &[
     "backup_status",
     "set_backup_folder",
     "back_up_now",
+    "update_status",
+    "check_for_update",
+    "install_update",
+    "set_update_check",
+    "open_update_page",
 ];
 
 fn main() {

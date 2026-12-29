@@ -8,6 +8,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "check:contrast": "node scripts/check-contrast.mjs",
+    "check:updates": "node scripts/check-updates.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

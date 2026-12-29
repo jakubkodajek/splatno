@@ -175,6 +175,62 @@ if (await bankSection.count()) {
     last_error: null, last_error_at: null, earlier_error: null, earlier_error_at: null,
   });
 }
+if (fixtures.update_status) {
+  // Every state of the update section, each after opening the page again,
+  // because the window asks for the status only when it starts.
+  const offer = { phase: "available", version: "0.2.1", notes: "- Oprava zaokrouhlení\n- Rychlejší start" };
+  const failed = { ...offer, phase: "failed" };
+  const states = {
+    "nekontrolovano": { phase: "idle", check_on_start: false },
+    "zjistuji": { phase: "checking" },
+    "aktualni": {},
+    "k-dispozici": offer,
+    "linux": { ...offer, self_install: false },
+    "zaloha-selhala": { ...failed, error: "backup_folder_missing", backup_failed: true },
+    "instalace-selhala": { ...failed, error: "update_install_failed" },
+    "nejde-prepsat": { ...failed, error: "update_not_writable" },
+    "offline": { phase: "failed", error: "update_offline" },
+    "vyvojova": { configured: false },
+  };
+  const open = async (state, info = {}) => {
+    await page.goto(url);
+    // Before the page asks: the fixtures are set up again on every load.
+    await page.addInitScript(([s, i]) => {
+      Object.assign(window.__fixtures.update_status, s);
+      Object.assign(window.__fixtures.app_info, i);
+    }, [{ ...fixtures.update_status, ...state }, { ...fixtures.app_info, ...info }]);
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+  };
+  for (const [name, state] of Object.entries(states)) {
+    await open(state);
+    await nav(/Nastavení/);
+    const updateSection = page.locator("#settings-updates");
+    await updateSection.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await updateSection.screenshot({ path: path.join(outDir, `9-aktualizace-${name}.png`) });
+    console.log(`saved 9-aktualizace-${name}`);
+  }
+  // An install covers the whole window.
+  const steps = {
+    "stahuji": { phase: "downloading", downloaded: 12e6, total: 34e6 },
+    "zalohuji": { phase: "backing_up" },
+    "cekam": { phase: "waiting" },
+    "instaluji": { phase: "installing" },
+  };
+  for (const [name, state] of Object.entries(steps)) {
+    await open({ ...offer, ...state });
+    await shot(`9-aktualizace-${name}`);
+  }
+  await open(offer);
+  await page.getByRole("button", { name: "Nová verze 0.2.1" }).click();
+  await shot("9b-aktualizace-z-listy");
+  // The switch cannot be read there.
+  await open({ ...offer, check_on_start: null }, { db_error: "schema_too_new" });
+  await shot("9c-aktualizace-databaze-nejde-otevrit");
+  await open({}, { db_error: null });
+  await nav(/Nastavení/);
+}
 const tagsSection = page.locator("#tags");
 if (await tagsSection.count()) {
   await tagsSection.scrollIntoViewIfNeeded();

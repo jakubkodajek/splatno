@@ -44,6 +44,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(8, "0008_invoice_designs.sql"),
     migration!(9, "0009_bank_sync.sql"),
     migration!(10, "0010_no_replace.sql"),
+    migration!(11, "0011_update_settings.sql"),
 ];
 
 /// Schema version this build creates and understands.
